@@ -45,7 +45,7 @@ async function signedIn(browser: Browser, who: string, email: string, password: 
       page.waitForURL((u) => !u.pathname.startsWith("/login"), { timeout: 30_000 }).then(() => "in"),
       page.getByText("Too many attempts").waitFor({ timeout: 30_000 }).then(() => "wait"),
     ]);
-    if (r === "in") return page;
+    if (r === "in") { await page.waitForLoadState("networkidle").catch(() => undefined); return page; }
     await page.waitForTimeout(65_000);
   }
   throw new Error(`could not sign in ${who}`);
@@ -367,7 +367,8 @@ test("attendance 4: in at the office, out at another client — saved apart and 
   await page.getByRole("button", { name: "Mark out" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Yes, mark out" }).click();
   await toast(page, /Marked out/);
-  await expect(page.getByText(`Client visit · ${beta}`)).toBeVisible();
+  await expect(page.getByText(`Client visit · ${beta}`).first()).toBeVisible();
+  await expect(page.getByText(`Out: Client visit · ${beta}`)).toBeVisible(); // month table: in and out
   const rec = await pool.query(`SELECT work_location, work_place, time_out_work_location, time_out_work_place FROM attendance_records WHERE employee_id = $1`, [ids.b]);
   expect(rec.rows[0]).toEqual({ work_location: "OFFICE", work_place: null, time_out_work_location: "CLIENT_VISIT", time_out_work_place: beta });
 
