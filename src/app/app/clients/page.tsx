@@ -61,6 +61,7 @@ export default async function ClientsPage({ searchParams }: PageProps<"/app/clie
           <>
             {can(ctx, "clients.approve") && <LinkButton variant="secondary" href="/app/clients/approvals">Approval queue{pendingCount ? ` (${pendingCount})` : ""}</LinkButton>}
             {viewAll && <DownloadButton href={`/app/clients/export${clientFiltersQuery(f)}`}>Export to Excel</DownloadButton>}
+            {can(ctx, "clients.edit") && <LinkButton variant="secondary" href="/app/clients/groups">Client groups</LinkButton>}
             {can(ctx, "clients.import") && <LinkButton variant="secondary" href="/app/clients/import">Import from Excel</LinkButton>}
             {can(ctx, "clients.register") ? <LinkButton href="/app/clients/new">Register a client</LinkButton> : can(ctx, "clients.quick_register") && <LinkButton href="/app/clients/new/quick">Quick registration</LinkButton>}
           </>

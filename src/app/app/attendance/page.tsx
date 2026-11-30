@@ -22,13 +22,15 @@ import { myPlanStatus } from "@/lib/services/daily-plans";
 import { Badge, Card, EmptyState, humanize, Notice, PageHeader, Stat, StatusBadge, TabNav, Table, Td, Th } from "@/components/ui";
 import { ActionButton } from "@/components/action-button";
 import Link from "next/link";
+import { decideLeaveCancelAction, requestLeaveCancelAction, withdrawLeaveAction } from "./actions";
 import { cancelRequestAction, decideLeaveAction, decideMarkRequestAction, decideRequestAction, endVisitAction, escalateMarkRequestAction, lunchAction, markAction, raiseRequestAction, requestLeaveAction, setScheduleAction, shiftLunchAction, startVisitAction } from "./actions";
 import { lunchAllowanceMinutes, lunchMinutes, lunchOverMinutes, markOutReminderDue } from "@/lib/domain/attendance-extras";
 import { pendingPhotoChecks } from "@/lib/services/attendance-proxy";
 import { myVisitsToday, pendencyIfVisible, visitClientOptions } from "@/lib/services/client-visits";
 import { LunchButton, VisitEndForm, VisitStartForm } from "./extra-forms";
 import { OthersTab, PhotosTab, ReviewBadge, Thumb, VisitsTab, WorkersTab } from "./extra-tabs";
-import { LeaveDecisionForm, LeaveRequestForm, LunchShiftForm, RequestDecisionForm, RequestForm, ScheduleForm } from "./forms";
+import { LeaveCancelDecisionForm, LeaveCancelRequestForm, LeaveDecisionForm, LeaveRequestForm, LunchShiftForm, RequestDecisionForm, RequestForm, ScheduleForm } from "./forms";
+import { leaveCancelsToDecide } from "@/lib/services/leave-cancel";
 import { MarkCard } from "./mark-card";
 import { DayFlags } from "./day-flags";
 import { LiveClock } from "@/components/live-clock";
@@ -63,7 +65,7 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
   return (
     <>
       <PageHeader icon={<CalendarDays />} title="Attendance" description="Mark in and out with your location, inform your Team Lead, and see how each day counts under the office rules."
-        actions={<Link href="/app/rules" className="text-sm font-medium text-brand-700 hover:underline">Office rules</Link>} />
+        actions={<span className="flex flex-wrap gap-4"><Link href="/app/notifications?tab=requests" className="text-sm font-medium text-brand-700 hover:underline">All requests in one place</Link><Link href="/app/rules" className="text-sm font-medium text-brand-700 hover:underline">Office rules</Link></span>} />
       <TabNav
         current={tab}
         tabs={[
@@ -283,9 +285,9 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
               <Card title="Morning plan & EOD" actions={<Link href="/app/timesheet?tab=plan" className="text-xs font-medium text-brand-700 hover:underline">Open</Link>}>
                 <ul className="space-y-1.5 text-sm">
                   <li>Morning plan (due {policyRow.morningPlanBy}): {plans.today.plan?.planSubmittedAt ? <><Badge tone={plans.today.planLate ? "warn" : "ok"}>{plans.today.planLate ? "Sent late" : "Sent"} {formatTime(plans.today.plan.planSubmittedAt, tz)}</Badge>{plans.today.plan.approvedAt && <> <Badge tone="ok">Approved</Badge></>}</> : <Badge tone={now > plans.today.planDueBy ? "danger" : "warn"}>Not sent yet</Badge>}</li>
-                  <li>Today&apos;s EOD report: {plans.today.plan?.eodSubmittedAt ? <Badge tone="ok">Filed</Badge> : <span className="text-muted">due by {formatDateTime(plans.today.deadlines.fileBy, tz)}</span>}</li>
+                  <li>Today&apos;s EOD report: {plans.today.plan?.eodSubmittedAt ? <Badge tone="ok">Filed</Badge> : <span className="text-muted">file it today (or next morning within 1 hour of marking in)</span>}</li>
                   {plans.previous && (
-                    <li className="text-danger">EOD for {formatDate(dateOnly(plans.previous.iso))} {plans.previous.view.state === "MISSED" ? `was not filed in time (₹${policyRow.eodPenaltyRupees} fine).` : `is still due: file it before ${formatDateTime(plans.previous.view.deadlines.fileBy, tz)}.`} <Link href={`/app/timesheet?tab=plan&date=${plans.previous.iso}`} className="font-medium underline">File it now</Link></li>
+                    <li className="text-danger">EOD for {formatDate(dateOnly(plans.previous.iso))} {plans.previous.view.state === "MISSED" ? `was not filed in time (₹${policyRow.eodPenaltyRupees} fine).` : plans.previous.view.deadlines.openUntil > plans.previous.view.deadlines.fileBy ? "is still due: file it within 1 hour of marking in today." : `is still due: file it before ${formatDateTime(plans.previous.view.deadlines.fileBy, tz)}.`} <Link href={`/app/timesheet?tab=plan&date=${plans.previous.iso}`} className="font-medium underline">File it now</Link></li>
                   )}
                 </ul>
               </Card>
@@ -659,7 +661,18 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
   }
 
   async function Schedules() {
-    const [rows, siteClients] = await Promise.all([scheduleRows(ctx), placeClientOptions().then((cs) => cs.map((c) => ({ ...c, mine: false })).sort((x, y) => x.name.localeCompare(y.name)))]);
+    const rows = await scheduleRows(ctx);
+    // Only each person's allocated clients (tracker S.No. 124), current or starting later.
+    const allocs = rows.length ? await prisma.teamAllocation.findMany({
+      where: { organizationId: ctx.organization.id, employeeId: { in: rows.map((r) => r.id) }, status: { in: ["ACTIVE", "PLANNED"] } },
+      select: { employeeId: true, client: { select: { tradeName: true, officeOpensAt: true } } },
+    }) : [];
+    const clientsByEmployee: Record<string, { name: string; opens: string | null; mine: boolean }[]> = {};
+    for (const a of allocs) {
+      const list = (clientsByEmployee[a.employeeId] ??= []);
+      if (!list.some((c) => c.name === a.client.tradeName)) list.push({ name: a.client.tradeName, opens: a.client.officeOpensAt, mine: true });
+    }
+    for (const list of Object.values(clientsByEmployee)) list.sort((x, y) => x.name.localeCompare(y.name));
     const office = scheduleOf(policy, null);
     const officeHours = `${hhmm(office.start)}–${hhmm(office.end)}`;
     const editId = typeof sp.edit === "string" ? sp.edit : "";
@@ -695,7 +708,7 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
         <div className="space-y-6">
           <Card title="Set a client-site timing">
             <p id="timing" className="mb-3 scroll-mt-24 text-xs text-muted">For team members working at a client: fix the reporting time from the client&apos;s timing and location, and how many hours their day is (usually {policyRow.onsiteRequiredMinutes / 60} h — change it when the client works shorter or longer). Grace, half-day and overtime times move with it. Office team: {officeHours}.</p>
-            <ScheduleForm key={editId} action={setScheduleAction} employees={options} officeHours={officeHours} firmSiteHours={policyRow.onsiteRequiredMinutes / 60} clients={siteClients}
+            <ScheduleForm key={editId} action={setScheduleAction} employees={options} officeHours={officeHours} firmSiteHours={policyRow.onsiteRequiredMinutes / 60} clientsByEmployee={clientsByEmployee}
               labels={labels}
               defaults={editing ? { employeeId: editing.id, places: editing.allowedWorkLocations.length ? allowedWorkLocations(editing.allowedWorkLocations) : [editing.schedule.site ? "CLIENT_OFFICE" : "OFFICE"], time: editing.siteReportingTime ?? undefined, site: editing.siteName ?? undefined, hours: editing.siteDayMinutes ? editing.siteDayMinutes / 60 : undefined } : undefined} />
           </Card>
@@ -710,7 +723,7 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
 
   async function Leave() {
     const decide = lead;
-    const [mine, pending, used] = await Promise.all([
+    const [mine, pending, used, cancels] = await Promise.all([
       ctx.employee
         ? prisma.leaveRequest.findMany({ where: { employeeId: ctx.employee.id }, orderBy: { fromDate: "desc" }, take: 20 })
         : Promise.resolve([]),
@@ -728,8 +741,10 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
           })
         : Promise.resolve([]),
       leaveUsedThisMonth(ctx),
+      leaveCancelsToDecide(ctx),
     ]);
     const notice = policyRow.plannedLeaveNoticeDays;
+    const monthAgo = addDays(dateOnly(today), -31);
     const earliestPlanned = toIsoDate(addDays(dateOnly(today), notice));
     return (
       <div className="grid gap-6 lg:grid-cols-2">
@@ -749,9 +764,23 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
             {mine.length === 0 ? <p className="text-sm text-muted">No leave requests.</p> : (
               <ul className="divide-y divide-line text-sm">
                 {mine.map((l) => (
-                  <li key={l.id} className="flex items-center justify-between gap-2 py-2">
-                    <span>{formatDate(l.fromDate)}{l.toDate.getTime() !== l.fromDate.getTime() && ` – ${formatDate(l.toDate)}`} · {humanize(l.leaveType)}{l.isHalfDay && ` (half day${l.halfDaySession === "SECOND" ? " – second half" : l.halfDaySession === "FIRST" ? " – first half" : ""})`}{!l.withIntimation && <> · <Badge tone="warn">without prior intimation</Badge></>}</span>
-                    <span className="flex items-center gap-1"><StatusBadge status={l.status} />{canDelete(ctx, "leave") && <DeleteButton entity="leave" id={l.id} variant="ghost" />}</span>
+                  <li key={l.id} className="py-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span>{formatDate(l.fromDate)}{l.toDate.getTime() !== l.fromDate.getTime() && ` – ${formatDate(l.toDate)}`} · {humanize(l.leaveType)}{l.isHalfDay && ` (half day${l.halfDaySession === "SECOND" ? " – second half" : l.halfDaySession === "FIRST" ? " – first half" : ""})`}{!l.withIntimation && <> · <Badge tone="warn">without prior intimation</Badge></>}</span>
+                      <span className="flex items-center gap-1">
+                        <StatusBadge status={l.status} label={l.status === "CANCELLED" && l.cancelStatus === "APPROVED" ? "Cancelled (not taken)" : l.status === "CANCELLED" ? "Withdrawn" : undefined} />
+                        {l.cancelStatus === "PENDING" && <Badge tone="info">Cancellation waiting</Badge>}
+                        {l.status === "PENDING" && <ActionButton variant="ghost" action={withdrawLeaveAction.bind(null, l.id)} confirm="Withdraw this leave request?">Withdraw</ActionButton>}
+                        {canDelete(ctx, "leave") && <DeleteButton entity="leave" id={l.id} variant="ghost" />}
+                      </span>
+                    </div>
+                    {l.cancelStatus === "REJECTED" && <p className="mt-1 text-xs text-muted">Cancellation not accepted{l.cancelNote ? `: ${l.cancelNote}` : ""}.</p>}
+                    {l.status === "APPROVED" && l.cancelStatus !== "PENDING" && l.toDate >= monthAgo && (
+                      <details className="mt-1 text-sm">
+                        <summary className="cursor-pointer text-xs font-medium text-brand-700">Didn&apos;t take this leave? Cancel it</summary>
+                        <div className="mt-2 rounded-md border border-line bg-paper p-3"><LeaveCancelRequestForm action={requestLeaveCancelAction.bind(null, l.id)} /></div>
+                      </details>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -759,6 +788,21 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
           </Card>
         </div>
         {decide && (
+          <div className="space-y-6">
+          {cancels.length > 0 && (
+            <Card title={`Leave cancellations to decide (${cancels.length})`}>
+              <ul className="space-y-4">
+                {cancels.map((l) => (
+                  <li key={l.id} className="rounded-md border border-line p-3 text-sm">
+                    <p className="font-medium">{l.employee.firstName} {l.employee.lastName} · cancel leave of {formatDate(l.fromDate)}{l.toDate.getTime() !== l.fromDate.getTime() && ` – ${formatDate(l.toDate)}`}</p>
+                    <p className="mt-1">{l.cancelReason}</p>
+                    <p className="mt-1 text-xs text-muted">Approving gives the leave back. Days they marked in count as worked{toIsoDate(l.fromDate) < today ? "; tick below to also record past working days without a mark-in as present" : ""}.</p>
+                    <div className="mt-2"><LeaveCancelDecisionForm action={decideLeaveCancelAction.bind(null, l.id)} pastDays={toIsoDate(l.fromDate) < today} /></div>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          )}
           <Card title={`Requests to decide (${pending.length})`}>
             {pending.length === 0 ? <p className="text-sm text-muted">Nothing waiting.</p> : (
               <ul className="space-y-4">
@@ -783,6 +827,7 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
               </ul>
             )}
           </Card>
+          </div>
         )}
       </div>
     );

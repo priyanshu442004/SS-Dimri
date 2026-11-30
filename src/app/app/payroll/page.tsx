@@ -6,11 +6,15 @@ import { can } from "@/lib/permissions";
 import { requireCapability } from "@/lib/session";
 import { dateOnly, formatDate, formatDateTime, isoDateInTz, minutesToHhmm, toIsoDate } from "@/lib/dates";
 import { payrollForMonth, salaryHistory, salaryOverview, salaryScope, validMonth, type PayrollRow } from "@/lib/services/payroll";
+import { advanceRequestsWaiting, myAdvanceRequests } from "@/lib/services/claims";
 import { advancesOf, conveyanceClientOptions, conveyanceForMonth, conveyanceSheet, isOwnVehicle, monthLabel, myConveyance } from "@/lib/services/claims";
 import { prisma } from "@/lib/db";
 import { ActionButton } from "@/components/action-button";
 import { Badge, Card, DetailList, DownloadButton, EmptyState, Notice, PageHeader, Stat, StatusBadge, TabNav, Table, Td, Th } from "@/components/ui";
+import { decideAdvanceRequestAction, previewConveyanceImportAction, previewSalaryImportAction, requestAdvanceAction, runConveyanceImportAction, runSalaryImportAction, withdrawAdvanceRequestAction } from "./actions";
+import { SheetImport } from "@/components/sheet-import";
 import { addAdvanceAction, cancelConveyanceAction, decideConveyanceAction, deleteAdvanceAction, deleteSalaryAction, editAdvanceAction, editSalaryAction, setSalaryAction, submitConveyanceAction } from "./actions";
+import { AdvanceDecisionForm, AdvanceRequestForm } from "./forms";
 import { AdvanceEditForm, AdvanceForm, ConveyanceDecisionForm, ConveyanceForm, SalaryEditForm, SalaryForm } from "./forms";
 import { PrintButton } from "./print-button";
 import { getPolicy } from "@/lib/services/office-rules";
@@ -33,6 +37,7 @@ export default async function PayrollPage({ searchParams }: PageProps<"/app/payr
   const matches = (name: string, code?: string | null) => !q || name.toLowerCase().includes(q.toLowerCase()) || (code ?? "").toLowerCase().includes(q.toLowerCase());
   const searchable = tab === "team" || tab === "salaries" || tab === "advances" || (tab === "conveyance" && manage);
   const requestLimit = (await getPolicy(ctx.organization.id)).row.requestMarksPerMonth;
+  const advanceWaiting = manage ? await prisma.advanceRequest.count({ where: { organizationId: ctx.organization.id, status: "PENDING" } }) : 0;
 
   return (
     <>
@@ -55,7 +60,7 @@ export default async function PayrollPage({ searchParams }: PageProps<"/app/payr
         ...(manage ? [{ key: "team", label: "Team payroll", href: `/app/payroll?tab=team&month=${month}` }] : []),
         ...(salaries ? [{ key: "salaries", label: "Salaries", href: "/app/payroll?tab=salaries" }] : []),
         { key: "conveyance", label: "Conveyance", href: `/app/payroll?tab=conveyance&month=${month}` },
-        ...(manage ? [{ key: "advances", label: "Advances", href: `/app/payroll?tab=advances&month=${month}` }] : []),
+        ...(manage ? [{ key: "advances", label: "Advances", href: `/app/payroll?tab=advances&month=${month}`, ...(advanceWaiting ? { count: advanceWaiting } : {}) }] : []),
       ]} />
       {(tab !== "salaries" || searchable) && (
         <form className="mb-4 flex flex-wrap items-end gap-2 print:hidden" role="search">
@@ -182,21 +187,46 @@ export default async function PayrollPage({ searchParams }: PageProps<"/app/payr
     );
   }
 
+  /** Own advances with deductions and balance, and the request form (tracker S.No. 126). */
   async function MyAdvances() {
     if (!ctx.employee) return null;
-    const rows = await advancesOf(ctx.organization.id, ctx.employee.id, month);
-    if (!rows.length) return null;
+    const [rows, requests] = await Promise.all([advancesOf(ctx.organization.id, ctx.employee.id, month), myAdvanceRequests(ctx)]);
+    const waiting = requests.find((r) => r.status === "PENDING");
+    const balance = rows.filter((a) => !a.settled).reduce((t, a) => t + a.balanceAfter, 0);
     return (
-      <Card title="My advances" className="print:hidden" padded={false}>
-        <Table minWidth={520}>
-          <thead><tr><Th>Given</Th><Th>Advance</Th><Th>Per month</Th><Th>{monthName(month)}</Th><Th>Balance</Th></tr></thead>
-          <tbody>
-            {rows.map((a) => (
-              <tr key={a.id}><Td className="whitespace-nowrap">{formatDate(a.givenOn)}</Td><Td>{inr(a.amount)}</Td><Td>{inr(a.monthlyDeduction)}</Td><Td>{a.thisMonth ? `−${inr(a.thisMonth)}` : "—"}</Td><Td>{a.settled ? <Badge tone="ok">{a.closedMonth ? "Closed" : "Recovered"}</Badge> : inr(a.balanceAfter)}</Td></tr>
-            ))}
-          </tbody>
-        </Table>
+      <section id="advances" className="scroll-mt-24 print:hidden">
+      <Card title="My advances" padded={false} actions={balance > 0 ? <span className="text-sm">Balance after {monthName(month)}: <strong>{inr(balance)}</strong></span> : undefined}>
+        {rows.length > 0 ? (
+          <Table minWidth={520}>
+            <thead><tr><Th>Given</Th><Th>Advance</Th><Th>Per month</Th><Th>Deducted in {monthName(month)}</Th><Th>Recovered so far</Th><Th>Balance</Th></tr></thead>
+            <tbody>
+              {rows.map((a) => (
+                <tr key={a.id}><Td className="whitespace-nowrap">{formatDate(a.givenOn)}<div className="text-xs text-muted">from {monthLabel(a.startMonth)}</div></Td><Td>{inr(a.amount)}</Td><Td>{inr(a.monthlyDeduction)}</Td><Td>{a.thisMonth ? `−${inr(a.thisMonth)}` : "—"}</Td><Td className="text-xs">{inr(Math.round((a.recoveredBefore + a.thisMonth) * 100) / 100)}</Td><Td>{a.settled ? <Badge tone="ok">{a.closedMonth ? "Closed" : "Recovered"}</Badge> : inr(a.balanceAfter)}</Td></tr>
+              ))}
+            </tbody>
+          </Table>
+        ) : <p className="p-4 text-sm text-muted">No advance taken.</p>}
+        <div className="grid gap-6 border-t border-line p-4 lg:grid-cols-2">
+          <div>
+            <h3 className="mb-2 text-sm font-semibold">Request an advance</h3>
+            {waiting ? <Notice tone="info">Your request for {inr(Number(waiting.amount))} ({inr(Number(waiting.monthlyDeduction))} a month) is waiting for an administrator.</Notice> : <AdvanceRequestForm action={requestAdvanceAction} />}
+          </div>
+          <div>
+            <h3 className="mb-2 text-sm font-semibold">My requests</h3>
+            {requests.length === 0 ? <p className="text-sm text-muted">None yet. Once approved, the advance appears above and is deducted from your salary every month until it is recovered.</p> : (
+              <ul className="divide-y divide-line text-sm">
+                {requests.map((r) => (
+                  <li key={r.id} className="flex flex-wrap items-start justify-between gap-2 py-2">
+                    <span className="min-w-0">{inr(Number(r.amount))} · {inr(Number(r.monthlyDeduction))} a month<span className="block text-xs text-muted">{formatDate(r.createdAt)} · {r.reason}{r.decisionNote ? ` · ${r.decidedBy?.name ?? ""}: ${r.decisionNote}` : ""}</span></span>
+                    <span className="flex items-center gap-1"><StatusBadge status={r.status} />{r.status === "PENDING" && <ActionButton variant="ghost" action={withdrawAdvanceRequestAction.bind(null, r.id)} confirm="Withdraw this request?">Withdraw</ActionButton>}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
       </Card>
+      </section>
     );
   }
 
@@ -249,7 +279,7 @@ export default async function PayrollPage({ searchParams }: PageProps<"/app/payr
           </tbody>
         </Table>
         {q && p.rows.length === 0 && <p className="text-sm text-muted">Nobody matches “{q}”.</p>}
-        <p className="text-xs text-muted">Click a name for the full breakdown and the salary slip. Payroll follows the office rules in Settings → Leave &amp; timing policy. The firm owner is not on the payroll.</p>
+        <p className="text-xs text-muted">Click a name for the full breakdown and the salary slip. Payroll follows the office rules in Settings → Leave &amp; timing policy. The firm owner is not on the payroll.{can(ctx, "org.manage") && <> The logo, address, phone and website on the slips are set in <Link href="/app/settings#letterhead" className="underline">Settings → Letterhead</Link>.</>}</p>
       </div>
     );
   }
@@ -278,6 +308,15 @@ export default async function PayrollPage({ searchParams }: PageProps<"/app/payr
               <p className="mb-3 text-sm text-muted">Claim each day&apos;s travel for office work. Once an administrator approves it, it is added to that month&apos;s salary as &ldquo;Any other&rdquo; — no separate sheet needed.</p>
               <ConveyanceForm action={submitConveyanceAction} clients={clients} today={today} minDate={monthBack} rate={rate} commute={me?.commuteKm ? Number(me.commuteKm) : null} />
             </Card>
+          )}
+          {(ctx.employee || manage) && (
+            <section id="conveyance-import" className="scroll-mt-24">
+              <Card title={manage ? "Import conveyance from Excel (SSDA sheet)" : "Import my conveyance sheet from Excel"}>
+                <p className="mb-3 text-sm text-muted">Prefer the Excel sheet? Download the template in the SSDA conveyance-sheet format, fill your trips for the month and upload it — or claim day by day with the form above.</p>
+                <SheetImport templateHref="/app/payroll/conveyance-template" templateLabel="Download the conveyance template" preview={previewConveyanceImportAction} run={runConveyanceImportAction} what="conveyance claims"
+                  options={manage ? <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="approve" className="size-4 accent-brand-700" /> Approve them on import (claims of other team members)</label> : undefined} />
+              </Card>
+            </section>
           )}
           {ctx.employee && (
             <Card title={`My conveyance sheet · ${monthName(month)}`} padded={false} actions={<a href={`/app/payroll/conveyance-export?month=${month}&mine=1`} className="text-xs font-medium text-brand-700 hover:underline">Excel</a>}>
@@ -340,10 +379,13 @@ export default async function PayrollPage({ searchParams }: PageProps<"/app/payr
 
   /** Salary advances (tracker S.No. 85): recorded with a monthly deduction; the balance updates every month. */
   async function Advances() {
-    const [allRows, employees] = await Promise.all([
+    const [allRows, employees, requests] = await Promise.all([
       advancesOf(ctx.organization.id, null, month),
       prisma.employee.findMany({ where: { organizationId: ctx.organization.id, approvalStatus: "APPROVED", employmentStatus: { not: "EXITED" } }, orderBy: { firstName: "asc" }, select: { id: true, firstName: true, lastName: true } }),
+      advanceRequestsWaiting(ctx),
     ]);
+    const [cy, cm] = today.slice(0, 7).split("-").map(Number);
+    const nextMonth = `${cm === 12 ? cy + 1 : cy}-${String(cm === 12 ? 1 : cm + 1).padStart(2, "0")}`;
     const rows = allRows.filter((r) => matches(`${r.employee.firstName} ${r.employee.lastName ?? ""}`));
     const open = rows.filter((r) => !r.settled);
     const editId = typeof sp.edit === "string" ? sp.edit : "";
@@ -376,9 +418,24 @@ export default async function PayrollPage({ searchParams }: PageProps<"/app/payr
           )}
           <p className="p-3 text-xs text-muted">{open.length} open · recovered in {monthName(month)}: {inr(rows.reduce((t, r) => t + r.thisMonth, 0))}. Each month&apos;s deduction appears on the payslip with the balance left; the team member sees it on their payslip.</p>
         </Card>
-        <Card title="Record an advance">
-          <AdvanceForm action={addAdvanceAction} employees={employees.map((e) => ({ value: e.id, label: `${e.firstName} ${e.lastName ?? ""}`.trim() }))} today={today} month={month} />
-        </Card>
+        <div className="min-w-0 space-y-6">
+          <Card title={`Requests from the team (${requests.length})`}>
+            {requests.length === 0 ? <p className="text-sm text-muted">No request waiting. Team members ask for an advance on their payslip page.</p> : (
+              <ul className="space-y-4">
+                {requests.map((r) => (
+                  <li key={r.id} className="rounded-md border border-line p-3 text-sm">
+                    <p className="font-medium">{r.employee.firstName} {r.employee.lastName ?? ""} · {inr(Number(r.amount))} · {inr(Number(r.monthlyDeduction))} a month</p>
+                    <p className="text-xs text-muted">{formatDate(r.createdAt)} · {r.reason}</p>
+                    <div className="mt-2"><AdvanceDecisionForm action={decideAdvanceRequestAction.bind(null, r.id)} amount={Number(r.amount)} emi={Number(r.monthlyDeduction)} startMonth={nextMonth} minMonth={today.slice(0, 7)} /></div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+          <Card title="Record an advance">
+            <AdvanceForm action={addAdvanceAction} employees={employees.map((e) => ({ value: e.id, label: `${e.firstName} ${e.lastName ?? ""}`.trim() }))} today={today} month={month} />
+          </Card>
+        </div>
       </div>
     );
   }
@@ -428,6 +485,12 @@ export default async function PayrollPage({ searchParams }: PageProps<"/app/payr
               </Table>
             </Card>
             <div className="space-y-6">
+              <section id="increments-import" className="scroll-mt-24">
+                <Card title="Increments for many people (Excel)" icon={<TrendingUp />}>
+                  <p className="mb-3 text-sm text-muted">Download the template with everyone&apos;s current salary, fill the new salary (or the increase in % or ₹) and the effective date, and upload it. Every row is checked before anything is saved.</p>
+                  <SheetImport templateHref="/app/payroll/salary-template" preview={previewSalaryImportAction} run={runSalaryImportAction} what="salary changes" />
+                </Card>
+              </section>
               <section id="change" className="scroll-mt-24">
                 <Card title={selected ? `Change ${selected.name}'s salary` : "Fix or change a salary"} icon={<TrendingUp />}>
                   <SalaryForm key={person} action={setSalaryAction} employees={rows.map((r) => ({ value: r.id, label: r.name }))} today={today} current={current} defaultEmployee={person || undefined} />

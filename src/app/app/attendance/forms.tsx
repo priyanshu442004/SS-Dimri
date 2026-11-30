@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { ActionForm, SelectField, SubmitButton, TextArea, TextField, type FormState } from "@/components/form";
+import Link from "next/link";
+import { ActionForm, Checkbox, SelectField, SubmitButton, TextArea, TextField, type FormState } from "@/components/form";
 import { ClientPlacePicker, type PlaceClient } from "./client-place-picker";
 
 type Act = (p: FormState, fd: FormData) => Promise<FormState>;
@@ -43,6 +44,30 @@ export function LeaveDecisionForm({ action }: { action: Act }) {
       <div className="flex gap-2">
         <SubmitButton name="decision" value="approve" size="sm">Approve</SubmitButton>
         <SubmitButton name="decision" value="reject" variant="danger" size="sm">Reject</SubmitButton>
+      </div>
+    </ActionForm>
+  );
+}
+
+/** Ask to cancel an approved leave that was not taken (tracker S.No. 131). */
+export function LeaveCancelRequestForm({ action }: { action: Act }) {
+  return (
+    <ActionForm action={action}>
+      <TextField label="Why is the leave not needed?" name="reason" required placeholder="e.g. Plan changed, came to office" />
+      <SubmitButton size="sm" variant="secondary">Send cancellation to my Team Lead</SubmitButton>
+    </ActionForm>
+  );
+}
+
+/** Team Lead / admin decides a leave cancellation; may record days without a mark-in as present. */
+export function LeaveCancelDecisionForm({ action, pastDays }: { action: Act; pastDays: boolean }) {
+  return (
+    <ActionForm action={action}>
+      <TextField label="Note (optional)" name="note" />
+      {pastDays && <Checkbox name="markPresent" label="Record past working days without a mark-in as Present" defaultChecked />}
+      <div className="flex gap-2">
+        <SubmitButton name="decision" value="approve" size="sm">Approve cancellation</SubmitButton>
+        <SubmitButton name="decision" value="reject" variant="danger" size="sm">Keep the leave</SubmitButton>
       </div>
     </ActionForm>
   );
@@ -145,13 +170,16 @@ type Place = "OFFICE" | "CLIENT_OFFICE" | "CLIENT_VISIT";
  * client and its own reporting time and working hours (25 Nov 2026: the day is not always 8 hours).
  * One tap for the usual lengths, or type any; the leaving time is shown as you choose.
  */
-export function ScheduleForm({ action, employees, officeHours, defaults, firmSiteHours = 8, clients = [], labels }: {
+export function ScheduleForm({ action, employees, officeHours, defaults, firmSiteHours = 8, clientsByEmployee = {}, labels }: {
   action: Act; employees: Option[]; officeHours: string; firmSiteHours?: number;
   defaults?: { employeeId?: string; places?: Place[]; time?: string; site?: string; hours?: number };
-  /** The firm's active clients for the "Client / site" list (client feedback, 26 Nov 2026). */
-  clients?: PlaceClient[];
+  /** Each team member's allocated clients for the "Client / site" list (tracker S.No. 124: only allocated clients). */
+  clientsByEmployee?: Record<string, PlaceClient[]>;
   labels: Record<Place, string>;
 }) {
+  const [employeeId, setEmployeeId] = useState(defaults?.employeeId ?? "");
+  const clients = employeeId ? clientsByEmployee[employeeId] ?? [] : [];
+  const who = employees.find((e) => e.value === employeeId)?.label.split(" — ")[0];
   const [places, setPlaces] = useState<Place[]>(defaults?.places?.length ? defaults.places : ["CLIENT_OFFICE"]);
   const [time, setTime] = useState(defaults?.time ?? "10:00");
   const [hours, setHours] = useState(String(defaults?.hours ?? firmSiteHours));
@@ -167,7 +195,7 @@ export function ScheduleForm({ action, employees, officeHours, defaults, firmSit
   };
   return (
     <ActionForm action={action}>
-      <SelectField label="Team member" name="employeeId" required options={employees} defaultValue={defaults?.employeeId} />
+      <SelectField label="Team member" name="employeeId" required options={employees} value={employeeId} onChange={(e) => setEmployeeId(e.target.value)} />
       <fieldset>
         <legend className="mb-1.5 text-sm font-medium">Works at <span className="font-normal text-muted">(tick one or more)</span></legend>
         <div className="grid gap-2 sm:grid-cols-3">
@@ -188,8 +216,10 @@ export function ScheduleForm({ action, employees, officeHours, defaults, firmSit
             <strong className="text-ink">Client office timing.</strong> Their day follows this timing{places.length > 1 ? " on every day, also when they mark in elsewhere" : ""}.
           </p>
           <div className="sm:col-span-2">
-            <ClientPlacePicker clients={clients} name="siteName" required label="Client / site" defaultValue={defaults?.site} firmStart={officeHours} scheduleHint
+            <ClientPlacePicker key={employeeId} clients={clients} name="siteName" required label={who ? `Client / site — ${who}'s allocated clients` : "Client / site"} defaultValue={employeeId === defaults?.employeeId ? defaults?.site : undefined} firmStart={officeHours} scheduleHint
               onPick={(c) => { if (c.opens) setTime(c.opens); }} />
+            {!employeeId ? <p className="mt-1 text-xs text-muted">Choose the team member first: their allocated clients are listed.</p>
+              : clients.length === 0 && <p className="mt-1 text-xs text-warn">No client is allocated to {who ?? "this person"}. <Link href="/app/allocations" className="font-medium underline">Allocate them on Team allocation</Link> first, or type the site&apos;s name.</p>}
           </div>
           <TextField label="Reporting time" name="siteReportingTime" type="time" required value={time} onChange={(e) => setTime(e.target.value)} />
           <TextField label="Working hours" name="siteDayHours" type="number" required min={1} max={16} step={0.25} value={hours} onChange={(e) => setHours(e.target.value)} hint={ends ? `Day: ${time}–${ends}` : "Hours in the day, e.g. 8 or 8.5"} />

@@ -515,22 +515,24 @@ model User {
   accounts    Account[]
   memberships OrganizationMembership[]
 
-  approvedClients           Client[]               @relation("ClientApprovedBy")
-  rejectedClients           Client[]               @relation("ClientRejectedBy")
-  createdClients            Client[]               @relation("ClientCreatedBy")
-  approvedEmployees         Employee[]             @relation("EmployeeApprovedBy")
-  rejectedEmployees         Employee[]             @relation("EmployeeRejectedBy")
+  approvedClients           Client[]                 @relation("ClientApprovedBy")
+  rejectedClients           Client[]                 @relation("ClientRejectedBy")
+  createdClients            Client[]                 @relation("ClientCreatedBy")
+  approvedEmployees         Employee[]               @relation("EmployeeApprovedBy")
+  rejectedEmployees         Employee[]               @relation("EmployeeRejectedBy")
   uploadedFiles             StoredFile[]
   auditLogs                 AuditLog[]
   createdAllocations        TeamAllocation[]
-  createdTasks              Task[]                 @relation("TaskCreatedBy")
+  createdTasks              Task[]                   @relation("TaskCreatedBy")
   taskActivities            TaskActivity[]
   createdReminders          TaskReminder[]
-  assignedTasks             TaskAssignment[]       @relation("TaskAssignedBy")
-  decidedLeaveRequests      LeaveRequest[]         @relation("LeaveDecidedBy")
-  decidedConveyance         ConveyanceClaim[]      @relation("ConveyanceDecidedBy")
-  advancesGiven             EmployeeAdvance[]      @relation("AdvanceCreatedBy")
-  recordedAttendance        AttendanceRecord[]     @relation("AttendanceRecordedBy")
+  assignedTasks             TaskAssignment[]         @relation("TaskAssignedBy")
+  decidedLeaveRequests      LeaveRequest[]           @relation("LeaveDecidedBy")
+  decidedConveyance         ConveyanceClaim[]        @relation("ConveyanceDecidedBy")
+  advancesGiven             EmployeeAdvance[]        @relation("AdvanceCreatedBy")
+  advanceRequestsDecided    AdvanceRequest[]         @relation("AdvanceRequestDecidedBy")
+  handoversCreated          ResponsibilityHandover[] @relation("HandoverCreatedBy")
+  recordedAttendance        AttendanceRecord[]       @relation("AttendanceRecordedBy")
   createdPendingItems       PendingItem[]
   generatedClientReport     ClientReport[]
   createdSalaryRecords      EmployeeSalaryRecord[]
@@ -539,19 +541,19 @@ model User {
   notifications             Notification[]
   attendanceCorrections     AttendanceCorrection[]
   followUps                 FollowUp[]
-  reviewedTimesheets        TimesheetEntry[]       @relation("TimesheetReviewedBy")
-  uploadedResumes           ResumeSubmission[]     @relation("ResumeUploadedBy")
-  createdObservations       ClientObservation[]    @relation("ObservationCreatedBy")
-  issuedLetters             EmployeeLetter[]       @relation("LetterIssuedBy")
-  createdComplianceEntries  ComplianceEntry[]      @relation("ComplianceCreatedBy")
-  proxyAttendanceIn         AttendanceRecord[]     @relation("AttendanceInProxy")
-  proxyAttendanceOut        AttendanceRecord[]     @relation("AttendanceOutProxy")
-  reviewedAttendancePhotos  AttendanceRecord[]     @relation("AttendancePhotoReviewedBy")
-  markedWorkerDays          DailyWorkerDay[]       @relation("WorkerDayMarkedBy")
-  paidWorkerDays            DailyWorkerDay[]       @relation("WorkerDayPaidBy")
-  decidedAttendanceRequests AttendanceRequest[]    @relation("AttendanceRequestDecidedBy")
-  approvedDailyPlans        DailyPlan[]            @relation("DailyPlanApprovedBy")
-  escalatedDailyPlans       DailyPlan[]            @relation("DailyPlanEscalatedBy")
+  reviewedTimesheets        TimesheetEntry[]         @relation("TimesheetReviewedBy")
+  uploadedResumes           ResumeSubmission[]       @relation("ResumeUploadedBy")
+  createdObservations       ClientObservation[]      @relation("ObservationCreatedBy")
+  issuedLetters             EmployeeLetter[]         @relation("LetterIssuedBy")
+  createdComplianceEntries  ComplianceEntry[]        @relation("ComplianceCreatedBy")
+  proxyAttendanceIn         AttendanceRecord[]       @relation("AttendanceInProxy")
+  proxyAttendanceOut        AttendanceRecord[]       @relation("AttendanceOutProxy")
+  reviewedAttendancePhotos  AttendanceRecord[]       @relation("AttendancePhotoReviewedBy")
+  markedWorkerDays          DailyWorkerDay[]         @relation("WorkerDayMarkedBy")
+  paidWorkerDays            DailyWorkerDay[]         @relation("WorkerDayPaidBy")
+  decidedAttendanceRequests AttendanceRequest[]      @relation("AttendanceRequestDecidedBy")
+  approvedDailyPlans        DailyPlan[]              @relation("DailyPlanApprovedBy")
+  escalatedDailyPlans       DailyPlan[]              @relation("DailyPlanEscalatedBy")
   aiFiles                   AiGeneratedFile[]
 
   @@map("users")
@@ -675,6 +677,16 @@ model Organization {
   contactEmail      String? @map("contact_email")
   contactPhone      String? @map("contact_phone") @db.VarChar(20)
 
+  // Letterhead on salary slips (tracker S.No. 114, 30 Nov 2026): the firm's office details, never a
+  // personal mobile / e-mail. Each falls back to the firm's name / address when left empty.
+  letterheadName    String? @map("letterhead_name") @db.VarChar(120)
+  letterheadTagline String? @map("letterhead_tagline") @db.VarChar(160)
+  letterheadAddress String? @map("letterhead_address") @db.VarChar(300)
+  letterheadPhone   String? @map("letterhead_phone") @db.VarChar(80)
+  letterheadWebsite String? @map("letterhead_website") @db.VarChar(120)
+  /// Logo as a small data: URL (PNG / JPEG, resized in the browser), printed on the slip.
+  letterheadLogo    String? @map("letterhead_logo") @db.Text
+
   accessMode            OrganizationAccessMode @default(SINGLE_USER) @map("access_mode")
   /// Sub-users / licenses: maximum number of active memberships.
   licensedUserLimit     Int                    @default(1) @map("licensed_user_limit")
@@ -729,6 +741,8 @@ model Organization {
   candidateReplies       CandidateReply[]
   conveyanceClaims       ConveyanceClaim[]
   employeeAdvances       EmployeeAdvance[]
+  advanceRequests        AdvanceRequest[]
+  handovers              ResponsibilityHandover[]
   notifications          Notification[]
   followUps              FollowUp[]
   pendingDaysBasis       PendingDaysBasis                @default(CALENDAR) @map("pending_days_basis")
@@ -1379,6 +1393,9 @@ model Employee {
   assetIssues         AssetIssue[]
   conveyanceClaims    ConveyanceClaim[]
   advances            EmployeeAdvance[]
+  advanceRequests     AdvanceRequest[]
+  handoversFrom       ResponsibilityHandover[]     @relation("HandoverFrom")
+  handoversTo         ResponsibilityHandover[]     @relation("HandoverTo")
   memos               EmployeeMemo[]               @relation("MemoEmployee")
   letters             EmployeeLetter[]
   issuedMemos         EmployeeMemo[]               @relation("MemoIssuedBy")
@@ -1459,6 +1476,8 @@ model EmployeeReportingRelationship {
   isPrimary  Boolean   @default(false) @map("is_primary")
   startDate  DateTime? @map("start_date") @db.Date
   endDate    DateTime? @map("end_date") @db.Date
+  /// Set on a temporary line added while someone covers for a Team Lead (responsibility handover).
+  handoverId String?   @map("handover_id") @db.Uuid
   createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt  DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -1724,6 +1743,8 @@ model TeamAllocation {
   status               AllocationStatus     @default(ACTIVE)
   replacesAllocationId String?              @unique @map("replaces_allocation_id") @db.Uuid
   changeReason         String?              @map("change_reason") @db.Text
+  /// Temporary cover while the usual person is away (responsibility handover); ends with it.
+  handoverId           String?              @map("handover_id") @db.Uuid
   createdById          String?              @map("created_by_id") @db.Uuid
   createdAt            DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt            DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -2020,6 +2041,16 @@ model LeaveRequest {
   leaveType      LeaveType    @default(CASUAL) @map("leave_type")
   /// Leave without intimation is treated differently by policy LV-03.
   withIntimation Boolean      @default(true) @map("with_intimation")
+
+  // Cancelling approved leave that was not taken (tracker S.No. 131): the person asks, an
+  // administrator / Team Lead approves → status CANCELLED (leave given back, worked days count as present).
+  /// PENDING while the cancellation waits; REJECTED when refused (the leave stands).
+  cancelStatus      String?   @map("cancel_status") @db.VarChar(10)
+  cancelReason      String?   @map("cancel_reason") @db.Text
+  cancelRequestedAt DateTime? @map("cancel_requested_at") @db.Timestamptz(3)
+  cancelDecidedById String?   @map("cancel_decided_by_id") @db.Uuid
+  cancelDecidedAt   DateTime? @map("cancel_decided_at") @db.Timestamptz(3)
+  cancelNote        String?   @map("cancel_note") @db.Text
 
   @@index([organizationId, status])
   @@index([employeeId, fromDate])
@@ -2982,6 +3013,8 @@ model DailyPlanItem {
   startedAt     DateTime?       @map("started_at") @db.Timestamptz(3)
   /// Minutes already timed on this line (and written to the timesheet).
   workedMinutes Int             @default(0) @map("worked_minutes")
+  /// URGENT, HIGH, MEDIUM or LOW (tracker S.No. 129); the plan is listed by priority, then expected date.
+  priority      String?         @db.VarChar(8)
   createdAt     DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt     DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -3187,13 +3220,79 @@ model EmployeeAdvance {
   createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  employee     Employee     @relation(fields: [employeeId], references: [id], onDelete: Cascade)
-  createdBy    User?        @relation("AdvanceCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  employee     Employee        @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  createdBy    User?           @relation("AdvanceCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  request      AdvanceRequest?
 
   @@index([employeeId])
   @@index([organizationId])
   @@map("employee_advances")
+}
+
+/// A team member asks for an advance from the app (tracker S.No. 126): amount, reason and the monthly
+/// deduction. On approval an EmployeeAdvance is created (Payroll → Advances) and recovered from salary.
+model AdvanceRequest {
+  id               String    @id @default(uuid(7)) @db.Uuid
+  organizationId   String    @map("organization_id") @db.Uuid
+  employeeId       String    @map("employee_id") @db.Uuid
+  amount           Decimal   @db.Decimal(12, 2)
+  monthlyDeduction Decimal   @map("monthly_deduction") @db.Decimal(12, 2)
+  reason           String    @db.Text
+  /// PENDING, APPROVED, REJECTED or CANCELLED.
+  status           String    @default("PENDING") @db.VarChar(12)
+  decidedById      String?   @map("decided_by_id") @db.Uuid
+  decidedAt        DateTime? @map("decided_at") @db.Timestamptz(3)
+  decisionNote     String?   @map("decision_note") @db.Text
+  /// The advance recorded on approval.
+  advanceId        String?   @unique @map("advance_id") @db.Uuid
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  employee     Employee         @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  decidedBy    User?            @relation("AdvanceRequestDecidedBy", fields: [decidedById], references: [id], onDelete: SetNull)
+  advance      EmployeeAdvance? @relation(fields: [advanceId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, status])
+  @@index([employeeId])
+  @@map("advance_requests")
+}
+
+/// Temporary shifting of responsibility (tracker S.No. 128): while someone is away (long leave …),
+/// their clients, open tasks and approvals go to another person from one date to another, then
+/// come back by themselves. What was moved is listed in `moved` so it can be given back exactly.
+model ResponsibilityHandover {
+  id               String    @id @default(uuid(7)) @db.Uuid
+  organizationId   String    @map("organization_id") @db.Uuid
+  fromEmployeeId   String    @map("from_employee_id") @db.Uuid
+  toEmployeeId     String    @map("to_employee_id") @db.Uuid
+  startDate        DateTime  @map("start_date") @db.Date
+  endDate          DateTime  @map("end_date") @db.Date
+  includeClients   Boolean   @default(true) @map("include_clients")
+  includeTasks     Boolean   @default(true) @map("include_tasks")
+  includeApprovals Boolean   @default(true) @map("include_approvals")
+  reason           String?   @db.Text
+  /// SCHEDULED (starts later), ACTIVE, RETURNED (given back) or CANCELLED (stopped before it started).
+  status           String    @default("SCHEDULED") @db.VarChar(12)
+  activatedAt      DateTime? @map("activated_at") @db.Timestamptz(3)
+  returnedAt       DateTime? @map("returned_at") @db.Timestamptz(3)
+  /// { tasks: [{ id, assignment, maker, checker }] } — what was moved, to give back.
+  moved            Json?
+  summary          String?   @db.Text
+  createdById      String?   @map("created_by_id") @db.Uuid
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  fromEmployee Employee     @relation("HandoverFrom", fields: [fromEmployeeId], references: [id], onDelete: Cascade)
+  toEmployee   Employee     @relation("HandoverTo", fields: [toEmployeeId], references: [id], onDelete: Cascade)
+  createdBy    User?        @relation("HandoverCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, status])
+  @@index([fromEmployeeId])
+  @@index([toEmployeeId])
+  @@map("responsibility_handovers")
 }
 
 /// A notice received for a client (GST / Income Tax / TDS …) with its reply due date (tracker S.No. 86):

@@ -309,7 +309,9 @@ export const representativeSchema = z.object({
 });
 /** Adding services: tick one or more (tracker S.No. 99); the terms below apply to each. */
 export const engagementsSchema = z.object({
-  "serviceIds[]": z.array(z.uuid()).min(1, "Tick at least one service").max(60),
+  "serviceIds[]": z.array(z.uuid()).max(60).default([]),
+  /** A nature of service not in the list yet (tracker S.No. 99): one or more names, comma separated. */
+  newServiceNames: zOptionalText(300),
   agreedFee: zMoney.optional(),
   engagementNature: z.enum(["ONE_TIME", "RETAINER"]).optional(),
   startDate: zIsoDate.optional(),
@@ -403,7 +405,26 @@ export async function addEngagement(ctx: AppContext, clientId: string, v: z.infe
 export async function addEngagements(ctx: AppContext, clientId: string, v: z.infer<typeof engagementsSchema>) {
   const client = await getClientForCtx(ctx, clientId);
   if (!client) throw new BusinessRuleError("Client not found.");
-  const services = await prisma.service.findMany({ where: { id: { in: [...new Set(v["serviceIds[]"])] }, organizationId: ctx.organization.id }, select: { id: true, name: true } });
+  // New natures of service typed in: matched to an existing one by name, else added to the firm's list
+  // (only by those who manage services; others are asked to pick from the list).
+  const typed = [...new Set((v.newServiceNames ?? "").split(/[,\n]/).map((x) => x.trim().replace(/\s+/g, " ")).filter((x) => x.length >= 2))].slice(0, 10);
+  if (!v["serviceIds[]"].length && !typed.length) throw new BusinessRuleError("Tick at least one service, or type a new one.");
+  const ids = new Set(v["serviceIds[]"]);
+  if (typed.length) {
+    const existing = await prisma.service.findMany({ where: { organizationId: ctx.organization.id }, select: { id: true, name: true, isActive: true } });
+    for (const name of typed) {
+      const same = existing.find((e) => e.name.toLowerCase() === name.toLowerCase());
+      if (same) { ids.add(same.id); continue; }
+      if (!can(ctx, "services.manage")) throw new BusinessRuleError(`"${name}" is not in the services list. Ask an administrator to add it (Services & departments), or tick one from the list.`);
+      const created = await prisma.$transaction(async (tx) => {
+        const sv = await tx.service.create({ data: { organizationId: ctx.organization.id, name: name.slice(0, 120) } });
+        await audit(tx, ctx, "service.created", "service", sv.id, { from: "client" });
+        return sv;
+      });
+      ids.add(created.id);
+    }
+  }
+  const services = await prisma.service.findMany({ where: { id: { in: [...ids] }, organizationId: ctx.organization.id }, select: { id: true, name: true } });
   if (!services.length) throw new BusinessRuleError("Service not found.");
   const active = new Set((await prisma.clientService.findMany({ where: { clientId: client.id, status: "ACTIVE", serviceId: { in: services.map((s) => s.id) } }, select: { serviceId: true } })).map((s) => s.serviceId));
   const add = services.filter((s) => !active.has(s.id));

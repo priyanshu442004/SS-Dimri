@@ -6,6 +6,8 @@ import { notificationTab, type NotificationTab } from "@/lib/domain/notification
 import { ActionButton } from "@/components/action-button";
 import { EmptyState, PageHeader, TabNav } from "@/components/ui";
 import { Bell } from "lucide-react";
+import { requestsWaitingCount } from "@/lib/services/requests-inbox";
+import { RequestsTab } from "./requests-tab";
 
 const LIMIT = 300;
 
@@ -19,34 +21,37 @@ async function markRead(tab: NotificationTab | "all") {
 }
 
 /**
- * Notifications, in two tabs (tracker S.No. 108): "Notifications" (assigned, approved, decided, reminders …)
+ * Notifications, in three tabs (tracker S.No. 108; Requests added 30 Nov 2026): "Notifications" (assigned, approved, decided, reminders …)
  * and "Observations & error reports" (client observations, missed plans / EOD reports, automatic absent marks,
  * missed mark-outs, overdue work, memos, corrections asked for).
  */
 export default async function NotificationsPage({ searchParams }: PageProps<"/app/notifications">) {
   const ctx = await requireCapability("app.use"); // locked (awaiting approval) accounts cannot read notifications
   const sp = await searchParams;
-  const tab: NotificationTab = sp.tab === "observations" ? "observations" : "notifications";
+  const tab: NotificationTab | "requests" = sp.tab === "observations" ? "observations" : sp.tab === "requests" ? "requests" : "notifications";
+  const waiting = await requestsWaitingCount(ctx);
   const all = await prisma.notification.findMany({
     where: { userId: ctx.user.id, organizationId: ctx.organization.id },
     orderBy: { createdAt: "desc" },
     take: LIMIT,
   });
   const unreadIn = (t: NotificationTab) => all.filter((n) => !n.readAt && notificationTab(n) === t).length;
-  const items = all.filter((n) => notificationTab(n) === tab).slice(0, 150);
+  const items = tab === "requests" ? [] : all.filter((n) => notificationTab(n) === tab).slice(0, 150);
   const unread = items.some((n) => !n.readAt);
   return (
     <>
-      <PageHeader icon={<Bell />} title="Notifications" actions={unread && <ActionButton action={markRead.bind(null, tab)}>Mark these as read</ActionButton>} />
+      <PageHeader icon={<Bell />} title="Notifications" actions={unread && tab !== "requests" && <ActionButton action={markRead.bind(null, tab)}>Mark these as read</ActionButton>} />
       <TabNav
         current={tab}
         tabs={[
           { key: "notifications", label: "Notifications", href: "/app/notifications", ...(unreadIn("notifications") ? { count: unreadIn("notifications") } : {}) },
           { key: "observations", label: "Observations & error reports", href: "/app/notifications?tab=observations", ...(unreadIn("observations") ? { count: unreadIn("observations") } : {}) },
+          { key: "requests", label: "Requests", href: "/app/notifications?tab=requests", ...(waiting ? { count: waiting } : {}) },
         ]}
       />
+      {tab === "requests" && <RequestsTab ctx={ctx} />}
       {tab === "observations" && <p className="mb-3 text-sm text-muted">Things that went wrong or need correcting: client observations, a missed morning plan or EOD report, an automatic absent mark, a missed mark-out, overdue work, memos and corrections asked for.</p>}
-      {items.length === 0 ? <EmptyState kind="inbox" title={tab === "observations" ? "No observations or error reports" : "No notifications yet"} /> : (
+      {tab === "requests" ? null : items.length === 0 ? <EmptyState kind="inbox" title={tab === "observations" ? "No observations or error reports" : "No notifications yet"} /> : (
         <ul className="divide-y divide-line rounded-lg border border-line bg-surface">
           {items.map((n) => (
             <li key={n.id} className={`flex gap-3 px-4 py-3 ${n.readAt ? "" : tab === "observations" ? "bg-warn-bg/60" : "bg-brand-50/50"}`}>

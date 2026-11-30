@@ -249,13 +249,33 @@ describe("§10 leave", () => {
 
 describe("§2 morning plan and EOD report", () => {
   const holidays = new Set(["2026-11-16"]);
-  it("the EOD may be filed until the next working day's reporting time (Sundays and holidays skipped)", () => {
+  it("the EOD may be filed the next working morning within 1 hour of marking in (Sundays and holidays skipped)", () => {
     expect(nextWorkingDay("2026-11-13", new Set())).toBe("2026-11-14"); // Fri → Sat
     expect(nextWorkingDay("2026-11-14", new Set())).toBe("2026-11-16"); // Sat → Mon
     expect(nextWorkingDay("2026-11-14", holidays)).toBe("2026-11-17"); // Mon is a holiday
+    // Not marked in yet: provisionally reporting time + 1 h, but still "due" until the end of that day.
     const d = eodDeadlines("2026-11-14", holidays, 570, 1110, TZ);
-    expect(d.fileBy.toISOString()).toBe(ist("2026-11-17T09:30:00").toISOString());
+    expect(d.fileBy.toISOString()).toBe(ist("2026-11-17T10:30:00").toISOString());
+    expect(d.openUntil.toISOString()).toBe(ist("2026-11-17T18:30:00").toISOString());
     expect(d.escalateBy.toISOString()).toBe(ist("2026-11-17T18:30:00").toISOString());
+    // Marked in at 9:40 → may file until 10:40 without a fine (tracker S.No. 130).
+    const late = eodDeadlines("2026-11-14", holidays, 570, 1110, TZ, ist("2026-11-17T09:40:00"));
+    expect(late.fileBy.toISOString()).toBe(ist("2026-11-17T10:40:00").toISOString());
+    expect(late.openUntil.toISOString()).toBe(late.fileBy.toISOString());
+    // Came in late at 11:15 → until 12:15.
+    expect(eodDeadlines("2026-11-14", holidays, 570, 1110, TZ, ist("2026-11-17T11:15:00")).fileBy.toISOString()).toBe(ist("2026-11-17T12:15:00").toISOString());
+    // Marked in very early (8:00) → never before the reporting time (9:30).
+    expect(eodDeadlines("2026-11-14", holidays, 570, 1110, TZ, ist("2026-11-17T08:00:00")).fileBy.toISOString()).toBe(ist("2026-11-17T09:30:00").toISOString());
+  });
+  it("no fine while the person has not marked in yet that morning; fined once the hour after mark-in is over", () => {
+    const day = "2026-11-20";
+    const noMarkIn = eodDeadlines(day, new Set(), 570, 1110, TZ); // next day: Sat 21 Nov
+    expect(eodState({ day, worked: true, submittedAt: null, fileBy: noMarkIn.fileBy, openUntil: noMarkIn.openUntil, now: ist("2026-11-21T11:00:00") })).toBe("DUE");
+    expect(eodState({ day, worked: true, submittedAt: null, fileBy: noMarkIn.fileBy, openUntil: noMarkIn.openUntil, now: ist("2026-11-21T19:00:00") })).toBe("MISSED");
+    const marked = eodDeadlines(day, new Set(), 570, 1110, TZ, ist("2026-11-21T09:50:00"));
+    expect(eodState({ day, worked: true, submittedAt: ist("2026-11-21T10:45:00"), fileBy: marked.fileBy, openUntil: marked.openUntil, now: ist("2026-11-21T12:00:00") })).toBe("FILED");
+    expect(eodState({ day, worked: true, submittedAt: null, fileBy: marked.fileBy, openUntil: marked.openUntil, now: ist("2026-11-21T10:51:00") })).toBe("MISSED");
+    expect(eodState({ day, worked: true, submittedAt: ist("2026-11-21T11:00:00"), fileBy: marked.fileBy, openUntil: marked.openUntil, now: ist("2026-11-21T12:00:00") })).toBe("FILED_LATE");
   });
   it("filing states and the ₹100 fine", () => {
     const day = "2026-11-20"; // any day after the rule started; only the times below matter

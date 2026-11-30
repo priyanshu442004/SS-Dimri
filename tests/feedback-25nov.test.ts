@@ -103,7 +103,7 @@ describe("salary slip in the SSDA format (Vishal Nagarwal, Oct 2026)", () => {
   });
   it("the slip shows every line of the sample", () => {
     const input = {
-      firm: { name: "S.S. Dimri & Associates", website: "www.ssdimri.com", address: null }, month: "2026-10", daysInMonth: 31, complete: true, payDay: 10,
+      firm: { name: "S.S. Dimri & Associates", tagline: "Financial & Tax Consultants", website: "www.ssdimri.com", address: "B-191, 2nd Floor, Naraina Indl. Area, Ph.-1, Delhi-28", phone: "011-47094120", logo: null }, month: "2026-10", daysInMonth: 31, complete: true, payDay: 10,
       row: { name: "Vishal Nagarwal", code: "08", designation: null, department: null, dateOfJoining: new Date(Date.UTC(2023, 9, 31)), salaryMode: "TRANSFER", monthlySalary: 27500, fixedAllowance: 200, conveyanceClaims: 9, score, pay, fines: { eodMissed: [], leadMissed: [] } },
     };
     const l = slipLines(input);

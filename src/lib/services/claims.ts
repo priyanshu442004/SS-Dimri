@@ -290,5 +290,94 @@ export async function deleteAdvance(ctx: AppContext, id: string) {
   });
 }
 
+// ---------------------------------------------------------------- advance requests (tracker S.No. 126)
+
+export const advanceRequestSchema = z.object({
+  amount: money,
+  monthlyDeduction: money,
+  reason: z.string().trim().min(3, "Give the reason").max(500),
+});
+
+/** A team member asks for an advance; the administrators are told. */
+export async function requestAdvance(ctx: AppContext, v: z.infer<typeof advanceRequestSchema>) {
+  if (!ctx.employee) throw new BusinessRuleError("Your login is not linked to a staff record.");
+  if (v.monthlyDeduction > v.amount) throw new BusinessRuleError("The monthly deduction cannot be more than the advance.");
+  const waiting = await prisma.advanceRequest.count({ where: { employeeId: ctx.employee.id, status: "PENDING" } });
+  if (waiting) throw new BusinessRuleError("You already have an advance request waiting. Withdraw it first to change it.");
+  const months = Math.ceil(v.amount / v.monthlyDeduction);
+  await prisma.$transaction(async (tx) => {
+    const r = await tx.advanceRequest.create({ data: { organizationId: ctx.organization.id, employeeId: ctx.employee!.id, amount: v.amount, monthlyDeduction: v.monthlyDeduction, reason: v.reason } });
+    await audit(tx, ctx, "payroll.advance_requested", "employee", ctx.employee!.id, { requestId: r.id });
+    await notifyRoles(tx, ctx.organization.id, ["OWNER", "ADMIN"], {
+      type: "payroll.advance_requested",
+      title: `Advance request from ${ctx.employee!.firstName}: ₹${v.amount.toLocaleString("en-IN")}`,
+      body: `₹${v.monthlyDeduction.toLocaleString("en-IN")} a month (${months} month${months === 1 ? "" : "s"}) · ${v.reason}`,
+      link: "/app/notifications?tab=requests",
+    }, ctx.user.id);
+  });
+  return months;
+}
+
+export async function withdrawAdvanceRequest(ctx: AppContext, id: string) {
+  const r = await prisma.advanceRequest.updateMany({ where: { id, employeeId: ctx.employee?.id ?? NO_EMPLOYEE, status: "PENDING" }, data: { status: "CANCELLED" } });
+  if (r.count !== 1) throw new BusinessRuleError("Only your own requests that are still waiting can be withdrawn.");
+}
+
+export const advanceDecisionSchema = z.object({
+  decision: z.enum(["approve", "reject"]),
+  amount: z.coerce.number().positive().max(1_000_000).optional(),
+  monthlyDeduction: z.coerce.number().positive().max(1_000_000).optional(),
+  startMonth: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, "Choose the first month to deduct").optional(),
+  note: zOptionalText(500),
+});
+
+/**
+ * An administrator approves (the amount, EMI and first month may be changed) or rejects. Approval
+ * records the advance in Payroll → Advances; it is then deducted from salary every month until recovered.
+ */
+export async function decideAdvanceRequest(ctx: AppContext, id: string, v: z.infer<typeof advanceDecisionSchema>) {
+  if (!can(ctx, "payroll.manage")) throw new BusinessRuleError("Only an administrator can decide advance requests.");
+  const r = await prisma.advanceRequest.findFirst({ where: { id, organizationId: ctx.organization.id, status: "PENDING" }, include: { employee: { select: { firstName: true } } } });
+  if (!r) throw new BusinessRuleError("Request not found or already decided.");
+  if (r.employeeId === ctx.employee?.id && ctx.role !== "OWNER") throw new BusinessRuleError("You cannot approve your own advance.");
+  const approve = v.decision === "approve";
+  const today = toIsoDate(todayDateOnly(ctx.organization.timezone));
+  const amount = v.amount ?? Number(r.amount);
+  const emi = v.monthlyDeduction ?? Number(r.monthlyDeduction);
+  const [y, m] = today.slice(0, 7).split("-").map(Number);
+  const nextMonth = `${m === 12 ? y + 1 : y}-${String(m === 12 ? 1 : m + 1).padStart(2, "0")}`;
+  const startMonth = v.startMonth ?? nextMonth;
+  if (approve && emi > amount) throw new BusinessRuleError("The monthly deduction cannot be more than the advance.");
+  if (approve && startMonth < today.slice(0, 7)) throw new BusinessRuleError("Deductions cannot start before this month.");
+  await prisma.$transaction(async (tx) => {
+    let advanceId: string | null = null;
+    if (approve) {
+      const a = await tx.employeeAdvance.create({ data: { organizationId: ctx.organization.id, employeeId: r.employeeId, givenOn: dateOnly(today), amount, monthlyDeduction: emi, startMonth, note: `On request: ${r.reason}`, createdById: ctx.user.id } });
+      advanceId = a.id;
+    }
+    const res = await tx.advanceRequest.updateMany({ where: { id, status: "PENDING" }, data: { status: approve ? "APPROVED" : "REJECTED", decidedById: ctx.user.id, decidedAt: new Date(), decisionNote: v.note ?? null, advanceId } });
+    if (res.count !== 1) throw new BusinessRuleError("It was decided by someone else meanwhile. Refresh the page.");
+    await audit(tx, ctx, approve ? "payroll.advance_request_approved" : "payroll.advance_request_rejected", "employee", r.employeeId, { requestId: id, advanceId });
+    const months = Math.ceil(amount / emi);
+    await notifyEmployees(tx, ctx.organization.id, [r.employeeId], {
+      type: "payroll.advance",
+      title: approve ? `Your advance of ₹${amount.toLocaleString("en-IN")} is approved` : "Your advance request was not approved",
+      body: [approve ? `₹${emi.toLocaleString("en-IN")} a month is deducted from your salary from ${monthLabel(startMonth)} (${months} month${months === 1 ? "" : "s"}).` : null, v.note].filter(Boolean).join(" ") || undefined,
+      link: "/app/payroll",
+    });
+  });
+  return { approve, name: r.employee.firstName, amount, emi, startMonth };
+}
+
+export async function myAdvanceRequests(ctx: AppContext) {
+  if (!ctx.employee) return [];
+  return prisma.advanceRequest.findMany({ where: { employeeId: ctx.employee.id }, orderBy: { createdAt: "desc" }, take: 20, include: { decidedBy: { select: { name: true } } } });
+}
+
+export async function advanceRequestsWaiting(ctx: AppContext) {
+  if (!can(ctx, "payroll.manage")) return [];
+  return prisma.advanceRequest.findMany({ where: { organizationId: ctx.organization.id, status: "PENDING" }, orderBy: { createdAt: "asc" }, include: { employee: { select: { id: true, firstName: true, lastName: true, permanentEmployeeCode: true, temporaryEmployeeCode: true } } } });
+}
+
 export const monthLabel = (m: string) => new Date(`${m}-01T00:00:00Z`).toLocaleDateString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" });
 export const isoMonth = (d: Date) => toIsoDate(d).slice(0, 7);

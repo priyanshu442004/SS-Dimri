@@ -152,13 +152,22 @@ export default async function AllocationsPage({ searchParams }: PageProps<"/app/
         description={viewAll ? (scope.firm ? "Who works for which client, on which days, and who is free. Changes keep the history." : "Your own allocations and those of everyone in your team (all levels). Changes keep the history.") : "Clients you are allocated to, and on which days."}
         actions={
           <>
-            {manage && <LinkButton href="/app/allocations/bulk">Allocate / transfer many</LinkButton>}
+            {manage && <LinkButton href="/app/allocations/bulk">Bulk allocate / transfer</LinkButton>}
             {viewAll && <LinkButton variant="secondary" href="/app/allocations/report">Allocation reports</LinkButton>}
             {viewAll && <DownloadButton href={`/app/allocations/export${filtersQuery(filters)}`}>Export to Excel</DownloadButton>}
             {manage && <LinkButton variant="secondary" href="/app/allocations/import">Import from Excel</LinkButton>}
           </>
         }
       />
+
+      {manage && (
+        <div className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border border-brand-200 bg-brand-50/60 px-3 py-2 text-sm">
+          <span className="font-medium text-ink">Many clients at once:</span>
+          <Link href="/app/allocations/bulk" className="rounded-md bg-surface px-2.5 py-1 font-medium text-brand-700 ring-1 ring-line hover:bg-subtle">Allocate one person to many clients</Link>
+          <Link href="/app/allocations/bulk?tab=transfer" className="rounded-md bg-surface px-2.5 py-1 font-medium text-brand-700 ring-1 ring-line hover:bg-subtle">Transfer clients to another person</Link>
+          <Link href="/app/allocations/bulk?tab=handover" className="rounded-md bg-surface px-2.5 py-1 font-medium text-brand-700 ring-1 ring-line hover:bg-subtle">Temporary handover (leave)</Link>
+        </div>
+      )}
 
       {viewAll && (
         <TabNav

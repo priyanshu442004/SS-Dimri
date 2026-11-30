@@ -1,6 +1,6 @@
 "use client";
 
-import { useId } from "react";
+import { useId, useState, type ChangeEvent } from "react";
 import { ActionForm, SelectField, SubmitButton, TextArea, TextField, type FormState } from "@/components/form";
 import { TABLE_FILE_ACCEPT } from "@/lib/table-file-accept";
 
@@ -109,7 +109,7 @@ export function PolicyForm({ action, d }: { action: Act; d: D }) {
       <fieldset className="grid gap-3 sm:grid-cols-3">
         <legend className="mb-2 text-sm font-semibold">Morning plan and EOD report (rule 2)</legend>
         {t("Morning plan due by", "morningPlanBy")}
-        {n("Fine for an EOD not filed (₹)", "eodPenaltyRupees", "Filed by the next day's reporting time = no fine")}
+        {n("Fine for an EOD not filed (₹)", "eodPenaltyRupees", "Filed the same day, or next morning within 1 hour of marking in = no fine")}
         {n("Fine for a Team Lead not escalating (₹)", "leadPenaltyRupees")}
       </fieldset>
       <fieldset className="grid gap-3 sm:grid-cols-3">
@@ -190,6 +190,75 @@ export function PreferencesForm({ action, basis, graceDays, penalty }: { action:
         hint="Newly registered businesses can use the client portal for this many days (from registration) before you approve them. 0 = no access until approved. Staff never get access before approval."
       />
       <SubmitButton>Save preferences</SubmitButton>
+    </ActionForm>
+  );
+}
+
+/**
+ * Letterhead printed on salary slips (tracker S.No. 114): name, tagline, office address, office phone,
+ * website and logo, with a live preview. The logo is resized in the browser and saved as a small image.
+ */
+export function LetterheadForm({ action, d }: { action: Act; d: D }) {
+  const [v, setV] = useState({ name: d.letterheadName, tagline: d.letterheadTagline, address: d.letterheadAddress, phone: d.letterheadPhone, website: d.letterheadWebsite });
+  const [logo, setLogo] = useState(d.letterheadLogo);
+  const [error, setError] = useState("");
+  const field = (k: keyof typeof v) => ({ value: v[k], onChange: (e: ChangeEvent<HTMLInputElement>) => setV((x) => ({ ...x, [k]: e.target.value })) });
+  async function pick(file: File | undefined) {
+    setError("");
+    if (!file) return;
+    if (!/^image\/(png|jpeg|webp)$/.test(file.type)) return setError("Choose a PNG or JPEG image.");
+    try {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      await new Promise((ok, fail) => { img.onload = ok; img.onerror = fail; img.src = url; });
+      const scale = Math.min(1, 360 / img.naturalWidth, 240 / img.naturalHeight);
+      const c = document.createElement("canvas");
+      c.width = Math.max(1, Math.round(img.naturalWidth * scale));
+      c.height = Math.max(1, Math.round(img.naturalHeight * scale));
+      c.getContext("2d")!.drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      const data = c.toDataURL("image/png");
+      if (data.length > 500_000) return setError("The logo is too large even after resizing. Choose a simpler image.");
+      setLogo(data);
+    } catch {
+      setError("The image could not be read. Choose another file.");
+    }
+  }
+  const lines = [v.address && (/^office\s*:/i.test(v.address) ? v.address : `Office: ${v.address}`), [v.phone && `Phone: ${v.phone}`, v.website && `Web: ${v.website}`].filter(Boolean).join("   |   ")].filter(Boolean);
+  return (
+    <ActionForm action={action}>
+      <input type="hidden" name="letterheadLogo" value={logo} />
+      <div className="grid gap-3 sm:grid-cols-2">
+        <TextField label="Name on the letterhead" name="letterheadName" placeholder={d.tradeName} hint="Blank = the trade name" {...field("name")} />
+        <TextField label="Tagline" name="letterheadTagline" placeholder="e.g. Financial & Tax Consultants" {...field("tagline")} />
+        <TextField label="Office address (one line)" name="letterheadAddress" className="sm:col-span-2" placeholder="e.g. B-191, 2nd Floor, Naraina Indl. Area, Ph.-1, Delhi-28" {...field("address")} />
+        <TextField label="Office phone" name="letterheadPhone" placeholder="e.g. 011-47094120" hint="The office number only — no personal mobile" {...field("phone")} />
+        <TextField label="Website" name="letterheadWebsite" placeholder="e.g. www.ssdimri.com" {...field("website")} />
+        <div className="sm:col-span-2">
+          <label className="mb-1 block text-sm font-medium" htmlFor="letterhead-logo">Logo</label>
+          <div className="flex flex-wrap items-center gap-3">
+            <input id="letterhead-logo" type="file" accept="image/png,image/jpeg,image/webp" onChange={(e) => pick(e.target.files?.[0])} className="block text-sm file:mr-3 file:rounded-md file:border file:border-line file:bg-surface file:px-3 file:py-1.5 file:text-sm" />
+            {logo && <button type="button" onClick={() => setLogo("")} className="text-sm text-danger hover:underline">Remove logo</button>}
+          </div>
+          {error && <p className="mt-1 text-sm text-danger">{error}</p>}
+        </div>
+      </div>
+      <div aria-label="Preview" className="rounded-lg border border-line bg-white p-4 text-[#1f2937]">
+        <p className="mb-2 text-xs font-medium uppercase tracking-wide text-muted">Preview — top of the salary slip</p>
+        <div className="flex items-end justify-between gap-4 border-b-[3px] border-[#1f3a5f] pb-2">
+          <div className="flex min-w-0 items-center gap-3">
+            {/* eslint-disable-next-line @next/next/no-img-element -- inline data: image, not optimisable */}
+            {logo && <img src={logo} alt="" className="h-14 w-20 shrink-0 object-contain" />}
+            <div className="min-w-0">
+              <p className="text-lg font-bold leading-tight text-[#1f3a5f]">{v.name || d.tradeName}</p>
+              {v.tagline && <p className="text-xs font-bold text-slate-700">{v.tagline}</p>}
+              {lines.map((l) => <p key={l} className="text-[11px] text-slate-500">{l}</p>)}
+            </div>
+          </div>
+          <div className="shrink-0 text-right"><p className="text-sm font-bold tracking-wide text-[#1f3a5f]">SALARY SLIP</p><p className="text-[11px] text-slate-500">For the month of …</p></div>
+        </div>
+      </div>
+      <SubmitButton>Save letterhead</SubmitButton>
     </ActionForm>
   );
 }

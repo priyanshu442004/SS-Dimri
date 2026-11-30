@@ -590,7 +590,7 @@ export default async function TimesheetPage({ searchParams }: PageProps<"/app/ti
           <Stat label="Entries" value={entries.length} icon={<ListChecks />} />
           <Stat label="Team members logging" value={new Set(entries.map((e) => e.employeeId)).size} hint={`of ${employees.length} active`} icon={<Users />} />
           <Stat label="Waiting for review" value={entries.filter((e) => e.status === "SUBMITTED").length} icon={<TimerReset />} href="/app/timesheet?tab=reviews" tone="info" />
-          <Stat label="EOD reports not filed" value={eodTotal} hint="By the next day's reporting time" icon={<CircleAlert />} tone={eodTotal ? "danger" : "neutral"} href="/app/timesheet?tab=team-plans" />
+          <Stat label="EOD reports not filed" value={eodTotal} hint="Within 1 h of the next morning's mark-in" icon={<CircleAlert />} tone={eodTotal ? "danger" : "neutral"} href="/app/timesheet?tab=team-plans" />
         </div>
         <Card title="Penalty summary" icon={<IndianRupee />}>
           <p className="mb-3 text-xs text-muted">Office rules: {inr(policy.row.eodPenaltyRupees)} for each EOD report (timesheet) not filed by the next day&apos;s reporting time, and {inr(policy.row.leadPenaltyRupees)} to the Team Lead who did not escalate it that day. These are deducted in Payroll. Late reviews ({inr(penalty)}, not reviewed within {OVERDUE_HOURS} hours) follow the Team Timesheet workbook and are shown for information.</p>

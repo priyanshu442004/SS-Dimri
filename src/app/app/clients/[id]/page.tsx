@@ -15,7 +15,7 @@ import { GST_TYPES, isGstType } from "@/lib/domain/gst-type";
 import { ActionButton } from "@/components/action-button";
 import { DeleteButton } from "@/components/delete-dialog";
 import { canDelete } from "@/lib/services/deletions";
-import { Badge, Card, DetailList, EmptyState, humanize, Notice, PageHeader, StatusBadge, TabNav, Table, Td, Th } from "@/components/ui";
+import { Badge, buttonClass, Card, DetailList, EmptyState, humanize, Notice, PageHeader, StatusBadge, TabNav, Table, Td, Th } from "@/components/ui";
 import {
   addContactAction, addEngagementAction, addGstinAction, addRepresentativeAction, removeContactAction, removeGstinAction, updateGstinAction,
   removeRepresentativeAction, saveClientDetailsAction, setEngagementStatusAction, transitionClientAction, updateEngagementAction, uploadClientDocumentAction,
@@ -78,6 +78,10 @@ export default async function ClientDetailPage({ params, searchParams }: PagePro
 
       {tab === "details" && edit && (
         <Card className="max-w-4xl">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-paper px-3 py-2 text-sm">
+            <span><span className="font-medium">Nature of services:</span> {c.services.filter((s) => s.status === "ACTIVE").map((s) => s.service.name).join(", ") || <span className="text-muted">none yet</span>}</span>
+            <Link href={`${base}?tab=services#add-services`} className="font-medium text-brand-700 hover:underline">Add / change services</Link>
+          </div>
           <DetailsFormLoader clientId={c.id} c={c} />
         </Card>
       )}
@@ -161,7 +165,7 @@ export default async function ClientDetailPage({ params, searchParams }: PagePro
 
       {tab === "portal" && edit && <PortalTab clientId={c.id} organizationId={ctx.organization.id} canDisable={can(ctx, "clients.approve")} />}
       {tab === "activity" && viewAll && <ActivityTab clientId={c.id} organizationId={ctx.organization.id} />}
-      {tab === "services" && <ServicesTab c={c} edit={edit} organizationId={ctx.organization.id} editId={typeof sp.edit === "string" ? sp.edit : undefined} />}
+      {tab === "services" && <ServicesTab c={c} edit={edit} canAddNew={can(ctx, "services.manage")} organizationId={ctx.organization.id} editId={typeof sp.edit === "string" ? sp.edit : undefined} />}
 
       {tab === "documents" && (
         <div className="grid gap-6 lg:grid-cols-[2fr_1fr]">
@@ -349,6 +353,7 @@ async function Overview({ c, role, edit, viewAll, basis, groupMates }: { basis: 
             {c.approvedAt && <p className="text-muted">Approved {formatDateTime(c.approvedAt)} by {c.approvedBy?.name}</p>}
             {c.rejectedAt && <p className="text-danger">Rejected {formatDateTime(c.rejectedAt)} by {c.rejectedBy?.name}: {c.rejectionReason}</p>}
             {!c.detailsCompletedAt && edit && <p className="text-muted">Remaining registration details are not yet complete.</p>}
+            {!c.group && edit && <p className="text-muted">Not in a client group. <Link href="/app/clients/groups" className="font-medium text-brand-700 hover:underline">Link it to a group</Link></p>}
           </div>
           {edit && actions.length > 0 && (
             <div className="mt-4 border-t border-line pt-4">
@@ -357,7 +362,7 @@ async function Overview({ c, role, edit, viewAll, basis, groupMates }: { basis: 
           )}
         </Card>
         {c.group && (
-          <Card title={`Group · ${c.group.name}`} actions={<Link className="text-sm text-brand-700 hover:underline" href={`/app/clients?group=${c.group.id}`}>All in group</Link>}>
+          <Card title={`Group · ${c.group.name}`} actions={<span className="flex gap-3"><Link className="text-sm text-brand-700 hover:underline" href={`/app/clients?group=${c.group.id}`}>All in group</Link>{edit && <Link className="text-sm text-brand-700 hover:underline" href="/app/clients/groups">Manage groups</Link>}</span>}>
             {groupMates.length === 0 ? <p className="text-sm text-muted">No other client of this group{viewAll ? "" : " that you can see"}.</p> : (
               <ul className="space-y-2 text-sm">
                 {groupMates.map((m) => (
@@ -383,7 +388,7 @@ async function Overview({ c, role, edit, viewAll, basis, groupMates }: { basis: 
             </ul>
           )}
         </Card>
-        <Card title="Services">
+        <Card title="Services" actions={<Link className="text-sm text-brand-700 hover:underline" href={`/app/clients/${c.id}?tab=services${edit ? "#add-services" : ""}`}>{edit ? "Add services" : "All services"}</Link>}>
           {c.services.filter((s) => s.status === "ACTIVE").length === 0 ? <p className="text-sm text-muted">No active services.</p> : (
             <ul className="space-y-1 text-sm">
               {c.services.filter((s) => s.status === "ACTIVE").map((s) => (
@@ -412,15 +417,20 @@ async function getFull(id: string) {
   });
 }
 
-async function ServicesTab({ c, edit, organizationId, editId }: { c: FullClient; edit: boolean; organizationId: string; editId?: string }) {
+async function ServicesTab({ c, edit, canAddNew, organizationId, editId }: { c: FullClient; edit: boolean; canAddNew: boolean; organizationId: string; editId?: string }) {
   const editing = edit && editId ? c.services.find((s) => s.id === editId) : undefined;
   const services = edit
     ? await prisma.service.findMany({ where: { organizationId, isActive: true }, orderBy: { name: "asc" }, select: { id: true, name: true } })
     : [];
+  const activeCount = c.services.filter((s) => s.status === "ACTIVE").length;
   return (
     <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm text-muted">{activeCount} active service{activeCount === 1 ? "" : "s"}{c.services.length > activeCount ? ` · ${c.services.length - activeCount} completed / cancelled` : ""}. A client can take any number of services.</p>
+        {edit && <a href="#add-services" className={buttonClass("primary", "sm")}>+ Add more services</a>}
+      </div>
       {c.services.length === 0 ? (
-        <EmptyState kind="documents" title="No services yet">Add the services this client has engaged the firm for.</EmptyState>
+        <EmptyState kind="documents" title="No services yet">Add the services this client has engaged the firm for{edit ? " — tick one or more below" : ""}.</EmptyState>
       ) : (
         <Table minWidth={900}>
           <thead><tr><Th>Service</Th><Th>Nature</Th><Th>Timeline</Th><Th>Agreed fee</Th><Th>Point of contact</Th><Th>Status</Th><Th /></tr></thead>
@@ -460,6 +470,7 @@ async function ServicesTab({ c, edit, organizationId, editId }: { c: FullClient;
       {edit && editing && (
         <div id="edit-service" className="scroll-mt-6">
           <Card title={`Edit service · ${editing.service.name}`} className="max-w-4xl" actions={<Link href={`/app/clients/${c.id}?tab=services`} className="text-sm text-muted hover:text-ink">Close</Link>}>
+            <p className="mb-3 text-xs text-muted">This changes one service. To give the client more services, use <a href="#add-services" className="font-medium text-brand-700 hover:underline">Add services</a> below and tick as many as needed.</p>
             <EngagementForm
               key={editing.id}
               action={updateEngagementAction.bind(null, c.id, editing.id)}
@@ -476,9 +487,11 @@ async function ServicesTab({ c, edit, organizationId, editId }: { c: FullClient;
         </div>
       )}
       {edit && (
-        <Card title="Add services" className="max-w-4xl">
-          <EngagementForm action={addEngagementAction.bind(null, c.id)} services={services.map((s) => ({ value: s.id, label: s.name }))} today={toIsoDate(new Date())} active={c.services.filter((s) => s.status === "ACTIVE").map((s) => s.serviceId)} />
-        </Card>
+        <section id="add-services" className="scroll-mt-24">
+          <Card title="Add services" className="max-w-4xl">
+            <EngagementForm action={addEngagementAction.bind(null, c.id)} services={services.map((s) => ({ value: s.id, label: s.name }))} today={toIsoDate(new Date())} active={c.services.filter((s) => s.status === "ACTIVE").map((s) => s.serviceId)} canAddNew={canAddNew} />
+          </Card>
+        </section>
       )}
     </div>
   );

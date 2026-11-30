@@ -51,10 +51,12 @@ export default async function TasksPage({ searchParams }: PageProps<"/app/tasks"
   const state = typeof sp.state === "string" ? sp.state : "open";
   const clientId = typeof sp.client === "string" && /^[0-9a-f-]{36}$/i.test(sp.client) ? sp.client : "";
   const priority = sp.priority === "ASAP" || sp.priority === "HIGH" || sp.priority === "MEDIUM" || sp.priority === "LOW" ? sp.priority : "";
-  const sort = sp.sort === "newest" || sp.sort === "title" || sp.sort === "updated" ? sp.sort : "due";
+  // Default (tracker S.No. 129): Urgent (ASAP) first, then High → Medium → Low, then the nearest due date.
+  const sort = sp.sort === "newest" || sp.sort === "title" || sp.sort === "updated" || sp.sort === "due" ? sp.sort : "priority";
   const orderBy: Prisma.TaskOrderByWithRelationInput[] =
     sort === "newest" ? [{ createdAt: "desc" }] : sort === "title" ? [{ title: "asc" }] : sort === "updated" ? [{ updatedAt: "desc" }]
-      : [{ isAsap: "desc" }, { dueAt: { sort: "asc", nulls: "last" } }, { createdAt: "desc" }];
+      : sort === "due" ? [{ isAsap: "desc" }, { dueAt: { sort: "asc", nulls: "last" } }, { createdAt: "desc" }]
+      : [{ isAsap: "desc" }, { priority: "asc" }, { dueAt: { sort: "asc", nulls: "last" } }, { createdAt: "desc" }];
   const page = Math.max(1, Number(sp.page) || 1);
   const today = isoDateInTz(new Date(), ctx.organization.timezone);
   const month = typeof sp.month === "string" && /^\d{4}-\d{2}$/.test(sp.month) ? sp.month : today.slice(0, 7);
@@ -90,7 +92,7 @@ export default async function TasksPage({ searchParams }: PageProps<"/app/tasks"
   ]);
 
   const params = (extra: Record<string, string | number>) => {
-    const p = new URLSearchParams({ scope, state, view, ...(clientId && { client: clientId }), ...(priority && { priority }), ...(sort !== "due" && { sort }) });
+    const p = new URLSearchParams({ scope, state, view, ...(clientId && { client: clientId }), ...(priority && { priority }), ...(sort !== "priority" && { sort }) });
     for (const [k, v] of Object.entries(extra)) p.set(k, String(v));
     return `/app/tasks?${p}`;
   };
@@ -123,14 +125,15 @@ export default async function TasksPage({ searchParams }: PageProps<"/app/tasks"
         </select>
         <select name="priority" defaultValue={priority} aria-label="Priority" className="h-9 rounded-md border border-line bg-surface px-2 text-sm">
           <option value="">Any priority</option>
-          <option value="ASAP">ASAP</option>
+          <option value="ASAP">Urgent (ASAP)</option>
           <option value="HIGH">High</option>
           <option value="MEDIUM">Medium</option>
           <option value="LOW">Low</option>
         </select>
         {view === "list" && (
           <select name="sort" defaultValue={sort} aria-label="Sort" className="h-9 rounded-md border border-line bg-surface px-2 text-sm">
-            <option value="due">ASAP, then due date</option>
+            <option value="priority">Priority, then due date</option>
+            <option value="due">Due date (urgent first)</option>
             <option value="newest">Newest first</option>
             <option value="updated">Recently updated</option>
             <option value="title">Title A–Z</option>
@@ -175,7 +178,7 @@ export default async function TasksPage({ searchParams }: PageProps<"/app/tasks"
                       <Link href={`/app/tasks/${t.id}`} className="block rounded-md border border-line bg-surface p-2.5 text-sm hover:border-brand-200">
                         <span className="font-medium">{t.title}</span>
                         <span className="mt-1 block truncate text-xs text-muted">{t.client?.tradeName ?? "Internal"} · {t.assignments.map((a) => a.employee.firstName).join(", ") || "Unassigned"}</span>
-                        <span className="mt-1.5 flex flex-wrap gap-1">{t.isAsap && <Badge tone="danger">ASAP</Badge>}<StatusBadge status={t.priority} />{isTaskOverdue(t) && <StatusBadge status="OVERDUE" />}{col.title === "Waiting" && <StatusBadge status={t.status} />}</span>
+                        <span className="mt-1.5 flex flex-wrap gap-1">{t.isAsap && <Badge tone="danger">Urgent</Badge>}<StatusBadge status={t.priority} />{isTaskOverdue(t) && <StatusBadge status="OVERDUE" />}{col.title === "Waiting" && <StatusBadge status={t.status} />}</span>
                       </Link>
                     </li>
                   ))}
@@ -198,7 +201,7 @@ export default async function TasksPage({ searchParams }: PageProps<"/app/tasks"
                 <Link href={`/app/tasks/${t.id}`} className="block px-4 py-3">
                   <span className="flex items-start justify-between gap-2"><span className="font-medium text-brand-700">{t.title}</span><StatusBadge status={t.status} /></span>
                   <span className="mt-1 block text-xs text-muted">{t.client?.tradeName ?? "Internal"} · {t.assignments.map((a) => a.employee.firstName).join(", ") || "Unassigned"}</span>
-                  <span className="mt-1.5 flex flex-wrap items-center gap-1 text-xs text-muted">{t.isAsap && <Badge tone="danger">ASAP</Badge>}<StatusBadge status={t.priority} />{isTaskOverdue(t) && <StatusBadge status="OVERDUE" />}{t.dueAt && <span>Due {formatDateTime(t.dueAt)}</span>}</span>
+                  <span className="mt-1.5 flex flex-wrap items-center gap-1 text-xs text-muted">{t.isAsap && <Badge tone="danger">Urgent</Badge>}<StatusBadge status={t.priority} />{isTaskOverdue(t) && <StatusBadge status="OVERDUE" />}{t.dueAt && <span>Due {formatDateTime(t.dueAt)}</span>}</span>
                 </Link>
               </li>
             ))}
@@ -215,7 +218,7 @@ export default async function TasksPage({ searchParams }: PageProps<"/app/tasks"
                   </Td>
                   <Td>{t.client?.tradeName ?? "—"}</Td>
                   <Td className="text-xs">{t.assignments.map((a) => a.employee.firstName).join(", ") || <span className="text-muted">Unassigned</span>}</Td>
-                  <Td><span className="flex gap-1">{t.isAsap && <Badge tone="danger">ASAP</Badge>}<StatusBadge status={t.priority} /></span></Td>
+                  <Td><span className="flex gap-1">{t.isAsap && <Badge tone="danger">Urgent</Badge>}<StatusBadge status={t.priority} /></span></Td>
                   <Td className="text-xs">{formatDateTime(t.dueAt)} {isTaskOverdue(t) && <div><StatusBadge status="OVERDUE" /></div>}</Td>
                   <Td><StatusBadge status={t.status} /></Td>
                   <Td className="text-xs text-muted">

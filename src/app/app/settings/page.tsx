@@ -8,8 +8,8 @@ import { formatDate, formatDateTime, isoDateInTz, toIsoDate } from "@/lib/dates"
 import { getPolicy } from "@/lib/services/attendance";
 import { Card, DetailList, humanize, Notice, PageHeader, Pagination, TabNav, Table, Td, Th } from "@/components/ui";
 import { ActionButton } from "@/components/action-button";
-import { addHolidayAction, uploadHolidaysAction, addListItemAction, removeHolidayAction, saveCertificateAction, saveOrganizationAction, savePolicyAction, savePreferencesAction, toggleListItemAction, uploadLeavePolicyAction } from "./actions";
-import { CertificateForm, HolidayForm, HolidayUploadForm, LeavePolicyDocForm, ListItemForm, OrganizationForm, PolicyForm, PreferencesForm } from "./forms";
+import { addHolidayAction, uploadHolidaysAction, addListItemAction, removeHolidayAction, saveCertificateAction, saveLetterheadAction, saveOrganizationAction, savePolicyAction, savePreferencesAction, toggleListItemAction, uploadLeavePolicyAction } from "./actions";
+import { CertificateForm, HolidayForm, HolidayUploadForm, LeavePolicyDocForm, LetterheadForm, ListItemForm, OrganizationForm, PolicyForm, PreferencesForm } from "./forms";
 import { Settings } from "lucide-react";
 import { DEFAULT_PARAMS, MESSAGE_EVENTS, parseTriggers } from "@/lib/services/messaging";
 import { saveMessagingAction, testMessageAction } from "./messaging-actions";
@@ -109,6 +109,7 @@ export default async function SettingsPage({ searchParams }: PageProps<"/app/set
     const s = (v: string | null) => v ?? "";
     return (
       <div className="grid gap-6 lg:grid-cols-[2fr_1fr]">
+        <div className="min-w-0 space-y-6">
         <Card title="Business registration">
           <OrganizationForm
             action={saveOrganizationAction}
@@ -122,6 +123,19 @@ export default async function SettingsPage({ searchParams }: PageProps<"/app/set
             }}
           />
         </Card>
+        <section id="letterhead" className="scroll-mt-24">
+          <Card title="Letterhead (salary slips)">
+            <p className="mb-3 text-sm text-muted">Printed at the top of every salary slip: the firm&apos;s logo, name, tagline, office address, office phone and website.</p>
+            <LetterheadForm
+              action={saveLetterheadAction}
+              d={{
+                tradeName: org.tradeName, letterheadName: s(org.letterheadName), letterheadTagline: s(org.letterheadTagline), letterheadAddress: s(org.letterheadAddress),
+                letterheadPhone: s(org.letterheadPhone), letterheadWebsite: s(org.letterheadWebsite), letterheadLogo: s(org.letterheadLogo),
+              }}
+            />
+          </Card>
+        </section>
+        </div>
         <div className="space-y-6">
           <Card title="Registration status">
             <DetailList items={[

@@ -4,7 +4,8 @@ import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { BusinessRuleError, zIsoDate } from "@/lib/actions";
 import { addDays, dateOnly, formatDate, hhmmToMinutes, monthRange, toIsoDate, todayDateOnly, zonedDateTime } from "@/lib/dates";
-import { carriesOver, eodDeadlines, eodProblems, eodRuleApplies, eodState, leadFined, needsEscalation, personFined, planIsLate, planRuleApplies, type EodState } from "@/lib/domain/daily-plan";
+import { PLAN_PRIORITY_KEYS, sortByPriority, type PlanPriority } from "@/lib/domain/daily-plan";
+import { carriesOver, nextWorkingDay, eodDeadlines, eodProblems, eodRuleApplies, eodState, leadFined, needsEscalation, personFined, planIsLate, planRuleApplies, type EodState } from "@/lib/domain/daily-plan";
 import type { AppContext } from "@/lib/session";
 import { NO_EMPLOYEE } from "@/lib/ids";
 import { audit } from "./audit";
@@ -27,6 +28,7 @@ const lineSchema = z.object({
   carriedFromId: z.uuid().optional().nullable(),
   status: z.enum(["DONE", "PENDING", "CARRIED_FORWARD"]).optional().nullable(),
   reason: z.string().trim().max(1000).optional().nullable(),
+  priority: z.enum(PLAN_PRIORITY_KEYS).optional().nullable(),
 });
 export type PlanLine = z.infer<typeof lineSchema>;
 
@@ -43,6 +45,17 @@ export function parseLines(raw: FormDataEntryValue | null): PlanLine[] {
   return parsed.data;
 }
 
+/**
+ * Mark-in times on the given days (key "employeeId|YYYY-MM-DD"): the EOD of a day may be filed the
+ * next working morning within 1 hour of marking in (tracker S.No. 130).
+ */
+async function markInsBetween(employeeIds: string[], from: Date, to: Date): Promise<Map<string, Date>> {
+  if (!employeeIds.length) return new Map();
+  const rows = await prisma.attendanceRecord.findMany({ where: { employeeId: { in: employeeIds }, attendanceDate: { gte: from, lte: to }, timeIn: { not: null } }, select: { employeeId: true, attendanceDate: true, timeIn: true } });
+  return new Map(rows.map((r) => [`${r.employeeId}|${toIsoDate(r.attendanceDate)}`, r.timeIn!]));
+}
+const markInAfter = (ins: Map<string, Date>, employeeId: string, iso: string, holidays: ReadonlySet<string>) => ins.get(`${employeeId}|${nextWorkingDay(iso, holidays)}`) ?? null;
+
 // ---------------------------------------------------------------- reading a day
 
 const include = { items: { orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }] }, approvedBy: { select: { name: true } }, escalatedBy: { select: { name: true } } } satisfies Prisma.DailyPlanInclude;
@@ -58,7 +71,7 @@ async function carryCandidates(employeeId: string, day: Date) {
   if (!last) return [];
   // Task lines are not carried: the open task is added to the new day's plan by itself (plan-timer.ts).
   return last.items.filter((i) => !i.taskId && (i.status === null || carriesOver(i.status))).map((i) => ({
-    clientId: i.clientId, clientName: i.clientName, task: i.task, expectedBy: i.expectedBy ? toIsoDate(i.expectedBy) : null,
+    clientId: i.clientId, clientName: i.clientName, task: i.task, expectedBy: i.expectedBy ? toIsoDate(i.expectedBy) : null, priority: (i.priority as PlanPriority | null) ?? null,
     origin: "CARRIED" as const, carriedFromId: i.id, from: toIsoDate(last.planDate), lastStatus: i.status, lastReason: i.reason,
   }));
 }
@@ -77,11 +90,13 @@ export async function dayView(ctx: AppContext, employeeId: string, iso: string) 
     holidaySet(ctx.organization.id, day, addDays(day, 14)),
   ]);
   const schedule = scheduleOf(policy, emp, record);
-  const deadlines = eodDeadlines(iso, holidays, schedule.start, hhmmToMinutes(policy.row.officeEnd), tz);
+  const nextIso = nextWorkingDay(iso, holidays);
+  const nextIn = await prisma.attendanceRecord.findFirst({ where: { employeeId, attendanceDate: dateOnly(nextIso), timeIn: { not: null } }, select: { timeIn: true } });
+  const deadlines = eodDeadlines(iso, holidays, schedule.start, hhmmToMinutes(policy.row.officeEnd), tz, nextIn?.timeIn ?? null);
   const planDueBy = zonedDateTime(iso, hhmmToMinutes(policy.row.morningPlanBy), tz);
   const worked = !!record && (record.status === "PRESENT" || record.status === "HALF_DAY");
   const now = new Date();
-  const state = eodState({ day: iso, worked: worked || !!plan?.items.length, submittedAt: plan?.eodSubmittedAt ?? null, fileBy: deadlines.fileBy, now });
+  const state = eodState({ day: iso, worked: worked || !!plan?.items.length, submittedAt: plan?.eodSubmittedAt ?? null, fileBy: deadlines.fileBy, openUntil: deadlines.openUntil, now });
   const carry = plan?.planSubmittedAt ? [] : (await carryCandidates(employeeId, day)).filter((c) => !plan?.items.some((i) => i.carriedFromId === c.carriedFromId));
   return {
     employee: emp, plan, record, worked, carry, deadlines, planDueBy, state, off: isOffDay(iso, holidays),
@@ -99,13 +114,15 @@ async function writeLines(tx: Prisma.TransactionClient, planId: string, lines: P
   // Lines of assigned tasks, and lines already timed, stay even if a form left them out.
   const gone = existing.filter((e) => !keep.has(e.id) && !e.taskId && !e.startedAt && !e.workedMinutes).map((e) => e.id);
   if (gone.length) await tx.dailyPlanItem.deleteMany({ where: { id: { in: gone }, planId } });
-  for (const [i, l] of lines.entries()) {
+  // Listed by priority, then expected date (tracker S.No. 129).
+  for (const [i, l] of sortByPriority(lines).entries()) {
     const clientName = l.clientId ? (clients.get(l.clientId) ?? l.clientName ?? null) : l.clientName?.trim() || null;
     const base = {
       clientId: l.clientId && clients.has(l.clientId) ? l.clientId : null,
       clientName,
       task: l.task,
       expectedBy: l.expectedBy ? dateOnly(l.expectedBy) : null,
+      priority: l.priority ?? null,
       sortOrder: i,
       ...(mode === "eod" ? { status: l.status ?? null, reason: l.status && l.status !== "DONE" ? l.reason?.trim() || null : null } : {}),
     };
@@ -271,6 +288,7 @@ export type TeamPlanRow = {
   state: EodState;
   escalate: boolean;
   fileBy: Date;
+  openUntil: Date;
   escalateBy: Date;
 };
 
@@ -294,16 +312,17 @@ async function plansFor(organizationId: string, tz: string, ids: string[], iso: 
   ]);
   const now = new Date();
   const planDueBy = zonedDateTime(iso, hhmmToMinutes(policy.row.morningPlanBy), tz);
+  const ins = await markInsBetween(ids, dateOnly(nextWorkingDay(iso, holidays)), dateOnly(nextWorkingDay(iso, holidays)));
   return employees.map((e) => {
     const plan = plans.find((p) => p.employeeId === e.id) ?? null;
     const rec = records.find((r) => r.employeeId === e.id) ?? null;
     const worked = !!rec && (rec.status === "PRESENT" || rec.status === "HALF_DAY");
-    const d = eodDeadlines(iso, holidays, scheduleOf(policy, e, rec).start, hhmmToMinutes(policy.row.officeEnd), tz);
-    const state = eodState({ day: iso, worked: worked || !!plan?.items.length, submittedAt: plan?.eodSubmittedAt ?? null, fileBy: d.fileBy, now });
+    const d = eodDeadlines(iso, holidays, scheduleOf(policy, e, rec).start, hhmmToMinutes(policy.row.officeEnd), tz, markInAfter(ins, e.id, iso, holidays));
+    const state = eodState({ day: iso, worked: worked || !!plan?.items.length, submittedAt: plan?.eodSubmittedAt ?? null, fileBy: d.fileBy, openUntil: d.openUntil, now });
     return {
       employee: { id: e.id, firstName: e.firstName, lastName: e.lastName }, plan, attendance: rec?.status ?? null, worked,
       planLate: planIsLate(iso, plan?.planSubmittedAt ?? null, planDueBy), state,
-      escalate: needsEscalation({ state, escalatedAt: plan?.escalatedAt ?? null }), fileBy: d.fileBy, escalateBy: d.escalateBy,
+      escalate: needsEscalation({ state, escalatedAt: plan?.escalatedAt ?? null }), fileBy: d.fileBy, openUntil: d.openUntil, escalateBy: d.escalateBy,
     };
   });
 }
@@ -334,7 +353,7 @@ export async function toEscalate(ctx: AppContext) {
 export type Fines = { eodMissed: string[]; leadMissed: { employee: string; date: string }[]; amount: number };
 
 /**
- * Fines for days worked in a month: ₹100 for each EOD not filed by the next day's reporting time,
+ * Fines for days worked in a month: ₹100 for each EOD not filed by 1 hour after the next working morning's mark-in,
  * and ₹200 to the Team Lead (the first person someone reports to) for each one still missing and
  * not escalated by the end of that next day.
  */
@@ -354,6 +373,7 @@ export async function finesForMonth(organizationId: string, tz: string, month: s
     leadsOf(ids),
   ]);
   const now = new Date();
+  const ins = await markInsBetween(ids, start, addDays(end, 14));
   const empBy = new Map(employees.map((e) => [e.id, e]));
   const planBy = new Map(plans.map((x) => [`${x.employeeId}|${toIsoDate(x.planDate)}`, x]));
   for (const r of records) {
@@ -361,8 +381,8 @@ export async function finesForMonth(organizationId: string, tz: string, month: s
     if (!e) continue;
     const iso = toIsoDate(r.attendanceDate);
     const plan = planBy.get(`${r.employeeId}|${iso}`);
-    const d = eodDeadlines(iso, holidays, scheduleOf(p, e, r).start, hhmmToMinutes(p.row.officeEnd), tz);
-    const state = eodState({ day: iso, worked: true, submittedAt: plan?.eodSubmittedAt ?? null, fileBy: d.fileBy, now });
+    const d = eodDeadlines(iso, holidays, scheduleOf(p, e, r).start, hhmmToMinutes(p.row.officeEnd), tz, markInAfter(ins, r.employeeId, iso, holidays));
+    const state = eodState({ day: iso, worked: true, submittedAt: plan?.eodSubmittedAt ?? null, fileBy: d.fileBy, openUntil: d.openUntil, now });
     if (!personFined(state)) continue;
     const f = get(r.employeeId);
     f.eodMissed.push(iso);
@@ -423,16 +443,17 @@ export async function sweepPlanFlags(organizationId: string, tz: string) {
     }
   }
 
-  // 2. EOD not filed by the next working day's reporting time (last 7 days).
+  // 2. EOD not filed within 1 hour of the next working morning's mark-in (last 7 days).
   const worked = await prisma.attendanceRecord.findMany({
     where: { employeeId: { in: ids }, attendanceDate: { gte: addDays(today, -7), lt: today }, status: { in: ["PRESENT", "HALF_DAY"] } },
     select: { employeeId: true, attendanceDate: true, scheduledStart: true, scheduledEnd: true, employee: { select: { attendanceProfile: true, siteReportingTime: true, siteDayMinutes: true } } },
   });
+  const ins = await markInsBetween([...new Set(worked.map((w) => w.employeeId))], addDays(today, -7), today);
   for (const r of worked) {
     const day = toIsoDate(r.attendanceDate);
     if (!eodRuleApplies(day)) continue;
-    const d = eodDeadlines(day, holidays, scheduleOf(policy, r.employee, r).start, hhmmToMinutes(policy.row.officeEnd), tz);
-    if (now <= d.fileBy) continue;
+    const d = eodDeadlines(day, holidays, scheduleOf(policy, r.employee, r).start, hhmmToMinutes(policy.row.officeEnd), tz, markInAfter(ins, r.employeeId, day, holidays));
+    if (now <= d.openUntil) continue;
     const plan = await prisma.dailyPlan.upsert({ where: { employeeId_planDate: { employeeId: r.employeeId, planDate: r.attendanceDate } }, update: {}, create: { organizationId, employeeId: r.employeeId, planDate: r.attendanceDate } });
     if (plan.eodSubmittedAt || plan.eodFlaggedAt) continue;
     const claimed = await prisma.dailyPlan.updateMany({ where: { id: plan.id, eodFlaggedAt: null, eodSubmittedAt: null }, data: { eodFlaggedAt: now } });
@@ -441,7 +462,7 @@ export async function sweepPlanFlags(organizationId: string, tz: string) {
     await prisma.$transaction((tx) => notifyEmployees(tx, organizationId, [r.employeeId], {
       type: "daily_plan.eod_missing",
       title: `EOD report for ${formatDate(r.attendanceDate)} not filed`,
-      body: `It was due by the reporting time today. A fine of ₹${policy.row.eodPenaltyRupees} applies. File it now.`,
+      body: `It had to be filed within 1 hour of marking in this morning. A fine of ₹${policy.row.eodPenaltyRupees} applies. File it now.`,
       link: `/app/timesheet?tab=plan&date=${day}`,
     }));
     tell(r.employeeId, "eods", `${names.get(r.employeeId) ?? "—"} (${formatDate(r.attendanceDate)})`);

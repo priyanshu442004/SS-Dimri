@@ -38,7 +38,7 @@ export function EditTaskForm({ action, clients, d }: { action: Act; clients: Opt
       <SearchSelect label="Client" name="clientId" defaultValue={d.clientId} options={clients} placeholder="Search clients…" emptyLabel="No client (internal)" />
       <div className="grid grid-cols-2 gap-3">
         <SelectField label="Priority" name="priority" placeholder={null} defaultValue={d.priority} options={[{ value: "HIGH", label: "High" }, { value: "MEDIUM", label: "Medium" }, { value: "LOW", label: "Low" }]} />
-        <div className="pt-7"><Checkbox name="isAsap" label="ASAP" defaultChecked={d.isAsap === "on"} /></div>
+        <div className="pt-7"><Checkbox name="isAsap" label="Urgent (ASAP)" defaultChecked={d.isAsap === "on"} /></div>
         <TextField label="Start" name="startAt" type="datetime-local" defaultValue={d.startAt} />
         <TextField label="Due by" name="dueAt" type="datetime-local" defaultValue={d.dueAt} />
       </div>

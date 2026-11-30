@@ -182,3 +182,50 @@ export function AdvanceEditForm({ action, emi, closed }: { action: Act; emi: num
     </ActionForm>
   );
 }
+
+/** A team member asks for an advance (tracker S.No. 126): amount, monthly deduction (or months) and reason. */
+export function AdvanceRequestForm({ action }: { action: Act }) {
+  const [amount, setAmount] = useState("");
+  const [emi, setEmi] = useState("");
+  const a = Number(amount);
+  const e = Number(emi);
+  const months = a > 0 && e > 0 ? Math.ceil(a / e) : 0;
+  const byMonths = (n: number) => setEmi(a > 0 ? String(Math.ceil(a / n)) : "");
+  return (
+    <ActionForm action={action} resetOnSuccess>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <TextField label="Advance needed (₹)" name="amount" type="number" min={1} required value={amount} onChange={(x) => setAmount(x.target.value)} />
+        <TextField label="Deduct from my salary every month (₹)" name="monthlyDeduction" type="number" min={1} required value={emi} onChange={(x) => setEmi(x.target.value)}
+          hint={months ? `Recovered in ${months} month${months === 1 ? "" : "s"}${e > a ? " — more than the advance" : ""}` : "Or pick the number of months below"} />
+      </div>
+      {a > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 text-xs" role="group" aria-label="Number of months">
+          <span className="text-muted">Repay in</span>
+          {[1, 2, 3, 4, 6, 10, 12].map((n) => (
+            <button key={n} type="button" onClick={() => byMonths(n)} className={`rounded-full border px-2.5 py-1 font-medium ${months === n ? "border-ink bg-ink text-paper" : "border-line bg-surface text-muted hover:text-ink"}`}>{n} month{n === 1 ? "" : "s"}</button>
+          ))}
+        </div>
+      )}
+      <TextField label="Reason" name="reason" required placeholder="e.g. Medical expenses, house shifting" />
+      <SubmitButton>Request advance</SubmitButton>
+    </ActionForm>
+  );
+}
+
+/** Administrator: approve (amount, EMI and first month can be changed) or reject an advance request. */
+export function AdvanceDecisionForm({ action, amount, emi, startMonth, minMonth }: { action: Act; amount: number; emi: number; startMonth: string; minMonth: string }) {
+  return (
+    <ActionForm action={action}>
+      <div className="grid gap-2 sm:grid-cols-3">
+        <TextField label="Amount (₹)" name="amount" type="number" min={1} defaultValue={String(amount)} />
+        <TextField label="Per month (₹)" name="monthlyDeduction" type="number" min={1} defaultValue={String(emi)} />
+        <TextField label="First month to deduct" name="startMonth" type="month" min={minMonth} defaultValue={startMonth} />
+      </div>
+      <TextField label="Note (optional)" name="note" />
+      <div className="flex gap-2">
+        <SubmitButton name="decision" value="approve" size="sm">Approve</SubmitButton>
+        <SubmitButton name="decision" value="reject" variant="danger" size="sm">Reject</SubmitButton>
+      </div>
+    </ActionForm>
+  );
+}

@@ -207,6 +207,8 @@ export async function sweepAllFirms() {
     // Temporary rights whose last day has passed are removed (the person and the administrators are told).
     await expireTemporaryRights(o.id, o.timezone).catch((e) => console.error("rights expiry failed", e instanceof Error ? e.message : e));
     // Team allocation: end lapsed allocations and remind people of tomorrow's visits.
+    // Temporary handovers (tracker S.No. 128): start on the first day, give everything back after the last.
+    await import("./handovers").then((m) => m.sweepHandovers(o.id, o.timezone)).catch((e) => console.error("handover sweep failed", e instanceof Error ? e.message : e));
     visitReminders += (await sweepAllocations(o.id, o.timezone).catch(() => ({ reminders: 0 }))).reminders;
   }
   // Safety net for the 18:00 IST AI report: if the evening call was missed, the next sweep makes and mails it.

@@ -3,8 +3,12 @@
 import { revalidatePath } from "next/cache";
 import { parseForm, safeAction, type ActionState } from "@/lib/actions";
 import { actionContext } from "@/lib/session";
-import { addAdvance, advanceEditSchema, advanceSchema, cancelConveyance, conveyanceDecisionSchema, conveyanceSchema, decideConveyance, deleteAdvance, editAdvance, submitConveyance } from "@/lib/services/claims";
+import { addAdvance, advanceDecisionSchema, advanceEditSchema, advanceRequestSchema, advanceSchema, cancelConveyance, conveyanceDecisionSchema, conveyanceSchema, decideAdvanceRequest, decideConveyance, deleteAdvance, editAdvance, requestAdvance, submitConveyance, withdrawAdvanceRequest } from "@/lib/services/claims";
 import { deleteSalary, editSalary, salaryEditSchema, salarySchema, setSalary } from "@/lib/services/payroll";
+import { previewSalaryImport, runSalaryImport } from "@/lib/services/salary-import";
+import { previewConveyanceImport, runConveyanceImport } from "@/lib/services/conveyance-import";
+import { hasFile } from "@/lib/services/files";
+import type { SheetPreview, SheetPreviewResult, SheetRunResult } from "@/components/sheet-import";
 
 const inr = (n: number) => `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 
@@ -70,6 +74,7 @@ export async function decideConveyanceAction(id: string, _p: ActionState, fd: Fo
     const ctx = await actionContext("payroll.manage");
     await decideConveyance(ctx, id, parsed.data);
     revalidatePath("/app/payroll");
+    revalidatePath("/app/notifications");
     return { ok: true, message: parsed.data.decision === "approve" ? "Approved: it is added to that month's salary." : "Claim rejected." };
   });
 }
@@ -103,4 +108,87 @@ export async function deleteAdvanceAction(id: string): Promise<ActionState> {
     revalidatePath("/app/payroll");
     return { ok: true, message: "Advance removed." };
   });
+}
+
+// ---------------------------------------------------------------- advance requests (tracker S.No. 126)
+
+export async function requestAdvanceAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  const parsed = parseForm(advanceRequestSchema, fd);
+  if (!parsed.success) return parsed.state;
+  return safeAction(async () => {
+    const ctx = await actionContext("payroll.view_own");
+    const months = await requestAdvance(ctx, parsed.data);
+    revalidatePath("/app/payroll");
+    return { ok: true, message: `Advance request of ${inr(parsed.data.amount)} sent (${inr(parsed.data.monthlyDeduction)} a month, ${months} month${months === 1 ? "" : "s"}). You are told when it is decided.` };
+  });
+}
+
+export async function withdrawAdvanceRequestAction(id: string): Promise<ActionState> {
+  return safeAction(async () => {
+    const ctx = await actionContext("payroll.view_own");
+    await withdrawAdvanceRequest(ctx, id);
+    revalidatePath("/app/payroll");
+    return { ok: true, message: "Request withdrawn." };
+  });
+}
+
+export async function decideAdvanceRequestAction(id: string, _p: ActionState, fd: FormData): Promise<ActionState> {
+  const parsed = parseForm(advanceDecisionSchema, fd);
+  if (!parsed.success) return parsed.state;
+  return safeAction(async () => {
+    const ctx = await actionContext("payroll.manage");
+    const r = await decideAdvanceRequest(ctx, id, parsed.data);
+    revalidatePath("/app/payroll");
+    revalidatePath("/app/notifications");
+    return { ok: true, message: r.approve ? `Approved: ${inr(r.amount)} for ${r.name}, ${inr(r.emi)} a month from ${r.startMonth}. It is now in Payroll → Advances.` : "Request rejected." };
+  });
+}
+
+// ---------------------------------------------------------------- Excel imports (tracker S.No. 103, 127)
+
+async function sheetPreview(fd: FormData, run: (ctx: Awaited<ReturnType<typeof actionContext>>, file: File) => Promise<SheetPreview>, cap: "payroll.view_own" | "payroll.manage"): Promise<SheetPreviewResult> {
+  let preview: SheetPreview | null = null;
+  const r = await safeAction(async () => {
+    const ctx = await actionContext(cap);
+    const file = fd.get("file");
+    if (!hasFile(file)) return { ok: false, message: "Choose an Excel or CSV file first." };
+    preview = await run(ctx, file);
+  });
+  if (r.ok === false || !preview) return { ok: false, message: r.message ?? "Something went wrong. Please try again." };
+  return { ok: true, preview };
+}
+
+export async function previewSalaryImportAction(fd: FormData): Promise<SheetPreviewResult> {
+  return sheetPreview(fd, previewSalaryImport, "payroll.view_own");
+}
+
+export async function runSalaryImportAction(fd: FormData): Promise<SheetRunResult> {
+  let failures: { row: number; message: string }[] = [];
+  const r = await safeAction(async () => {
+    const ctx = await actionContext("payroll.view_own");
+    const file = fd.get("file");
+    if (!hasFile(file)) return { ok: false, message: "Choose an Excel or CSV file first." };
+    const out = await runSalaryImport(ctx, file);
+    failures = out.failures;
+    revalidatePath("/app/payroll");
+    return { ok: out.saved > 0, message: `${out.saved} salar${out.saved === 1 ? "y" : "ies"} changed.${out.failures.length ? ` ${out.failures.length} not saved — see below.` : ""} Each person is notified.` };
+  });
+  return { ok: r.ok !== false, message: r.message ?? "Something went wrong. Please try again.", failures };
+}
+
+export async function previewConveyanceImportAction(fd: FormData): Promise<SheetPreviewResult> {
+  return sheetPreview(fd, previewConveyanceImport, "payroll.view_own");
+}
+
+export async function runConveyanceImportAction(fd: FormData): Promise<SheetRunResult> {
+  const r = await safeAction(async () => {
+    const ctx = await actionContext("payroll.view_own");
+    const file = fd.get("file");
+    if (!hasFile(file)) return { ok: false, message: "Choose an Excel or CSV file first." };
+    const out = await runConveyanceImport(ctx, file, fd.get("approve") === "on");
+    revalidatePath("/app/payroll");
+    revalidatePath("/app/notifications");
+    return { ok: true, message: `${out.saved} claim${out.saved === 1 ? "" : "s"} imported (${inr(out.total)}).${out.approved ? " Approved: added to that month's salary." : " Sent for approval."}` };
+  });
+  return { ok: r.ok !== false, message: r.message ?? "Something went wrong. Please try again." };
 }

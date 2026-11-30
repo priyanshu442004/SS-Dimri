@@ -86,7 +86,7 @@ export function TaskForm({ employees, clients, defaultClient, now: initialNow, t
             <SelectField label="Priority" name="priority" placeholder={null} defaultValue="MEDIUM" options={[
               { value: "HIGH", label: "High" }, { value: "MEDIUM", label: "Medium" }, { value: "LOW", label: "Low" },
             ]} />
-            <div className="pt-7"><Checkbox name="isAsap" label="ASAP" /></div>
+            <div className="pt-7"><Checkbox name="isAsap" label="Urgent (ASAP)" /></div>
           </div>
           <div>
             <TextField

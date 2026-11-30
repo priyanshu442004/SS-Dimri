@@ -157,7 +157,7 @@ export default async function EmployeeDetailPage({ params, searchParams }: PageP
                 )}
               </Card>
             )}
-            <AllottedWork employeeId={e.id} />
+            <AllottedWork employeeId={e.id} manage={can(ctx, "allocations.manage")} />
           </div>
 
           {(seesPersonal || invite) && (
@@ -295,7 +295,7 @@ async function WorkSummary({ employeeId, timezone }: { employeeId: string; timez
  * members under them — reporting to them, or allotted to a client with them as reviewer / team leader
  * (client feedback, 26 Nov 2026).
  */
-async function AllottedWork({ employeeId }: { employeeId: string }) {
+async function AllottedWork({ employeeId, manage = false }: { employeeId: string; manage?: boolean }) {
   const live = { status: { in: ["ACTIVE", "PLANNED"] as ("ACTIVE" | "PLANNED")[] } };
   const person = { id: true, firstName: true, lastName: true, designation: { select: { name: true } } } as const;
   const [allocations, reportees, underOnClients] = await Promise.all([
@@ -318,7 +318,12 @@ async function AllottedWork({ employeeId }: { employeeId: string }) {
   const members = [...team.values()].sort((x, y) => x.e.firstName.localeCompare(y.e.firstName));
   const nm = (x: { firstName: string; lastName: string | null }) => `${x.firstName} ${x.lastName ?? ""}`.trim();
   return (
-    <Card title="Allotted clients & team">
+    <Card title="Allotted clients & team" actions={manage && clients.length > 0 && (
+      <span className="flex flex-wrap gap-3 text-xs">
+        <Link href={`/app/allocations/bulk?tab=transfer&from=${employeeId}`} className="font-medium text-brand-700 hover:underline">Transfer clients</Link>
+        <Link href={`/app/allocations/bulk?tab=handover&from=${employeeId}`} className="font-medium text-brand-700 hover:underline">Hand over while away</Link>
+      </span>
+    )}>
       <h3 className="mb-1 text-sm font-semibold">Allotted clients ({clients.length})</h3>
       {clients.length === 0 ? <p className="text-sm text-muted">No client is allotted. Allot clients in <Link href="/app/allocations" className="font-medium text-brand-700 hover:underline">Team allocation</Link>.</p> : (
         <ul className="divide-y divide-line text-sm">

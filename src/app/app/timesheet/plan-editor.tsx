@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useState } from "react";
-import { Plus, Trash2 } from "lucide-react";
+import { ArrowDownUp, Plus, Trash2 } from "lucide-react";
 import { ActionForm, inputCls, SubmitButton, type FormState } from "@/components/form";
 import { Badge } from "@/components/ui";
 
@@ -14,6 +14,8 @@ export type EditorLine = {
   clientName?: string | null;
   task: string;
   expectedBy?: string | null;
+  /** URGENT, HIGH, MEDIUM or LOW (tracker S.No. 129). */
+  priority?: string | null;
   origin: "PLANNED" | "CARRIED" | "NEW";
   carriedFromId?: string | null;
   status?: Status | null;
@@ -21,6 +23,14 @@ export type EditorLine = {
   /** Shown only: where an old-work line came from. */
   note?: string | null;
 };
+
+const PRIORITY: { value: string; label: string; cls: string }[] = [
+  { value: "URGENT", label: "Urgent", cls: "border-danger/40 bg-danger-bg text-danger" },
+  { value: "HIGH", label: "High", cls: "border-marigold bg-warn-bg text-warn" },
+  { value: "MEDIUM", label: "Medium", cls: "border-line bg-surface text-ink" },
+  { value: "LOW", label: "Low", cls: "border-line bg-paper text-muted" },
+];
+const RANK: Record<string, number> = { URGENT: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
 
 const STATUS: { value: Status; label: string }[] = [
   { value: "DONE", label: "Done" },
@@ -59,11 +69,13 @@ export function PlanEditor({ action, mode, lines: initial, clients, today, submi
   const byLabel = new Map(clients.map((c) => [c.label.toLowerCase(), c.value]));
   const eod = mode === "eod";
   const update = (k: string, patch: Partial<EditorLine>) => setLines((ls) => ls.map((l) => (l._k === k ? { ...l, ...patch } : l)));
-  const add = () => setLines((ls) => [...ls, { _k: key(), task: "", origin: eod ? "NEW" : "PLANNED", clientName: "", expectedBy: today, status: eod ? "DONE" : null }]);
+  const add = () => setLines((ls) => [...ls, { _k: key(), task: "", origin: eod ? "NEW" : "PLANNED", clientName: "", expectedBy: today, priority: "MEDIUM", status: eod ? "DONE" : null }]);
+  // Urgent first, then High, Medium, Low; then the nearest expected date (also done on save).
+  const sortLines = () => setLines((ls) => ls.map((l, i) => ({ l, i })).sort((a, b) => (RANK[a.l.priority ?? "MEDIUM"] ?? 2) - (RANK[b.l.priority ?? "MEDIUM"] ?? 2) || (a.l.expectedBy || "9999").localeCompare(b.l.expectedBy || "9999") || a.i - b.i).map((x) => x.l));
   const payload = JSON.stringify(
     lines.filter((l) => l.task.trim()).map(({ _k: _key, note: _note, ...l }) => {
       const id = byLabel.get((l.clientName ?? "").trim().toLowerCase());
-      return { ...l, clientId: id ?? null, clientName: l.clientName?.trim() || null, expectedBy: l.expectedBy || null };
+      return { ...l, clientId: id ?? null, clientName: l.clientName?.trim() || null, expectedBy: l.expectedBy || null, priority: l.priority || null };
     }),
   );
 
@@ -84,7 +96,7 @@ export function PlanEditor({ action, mode, lines: initial, clients, today, submi
                 <Trash2 className="size-3.5" aria-hidden /> Remove
               </button>
             </div>
-            <div className="grid gap-2 sm:grid-cols-[1fr_2fr_10rem]">
+            <div className="grid gap-2 sm:grid-cols-[1fr_2fr_10rem_8rem]">
               <label className="text-xs font-medium">Client
                 <input list={listId} value={l.clientName ?? ""} onChange={(e) => update(l._k, { clientName: e.target.value })} placeholder="Client or 'Internal'" className={`${inputCls} mt-1`} autoComplete="off" />
               </label>
@@ -93,6 +105,11 @@ export function PlanEditor({ action, mode, lines: initial, clients, today, submi
               </label>
               <label className="text-xs font-medium">Expected completion
                 <input type="date" value={l.expectedBy ?? ""} onChange={(e) => update(l._k, { expectedBy: e.target.value })} className={`${inputCls} mt-1`} />
+              </label>
+              <label className="text-xs font-medium">Priority
+                <select value={l.priority ?? "MEDIUM"} onChange={(e) => update(l._k, { priority: e.target.value })} className={`${inputCls} mt-1 ${PRIORITY.find((p) => p.value === (l.priority ?? "MEDIUM"))?.cls ?? ""}`}>
+                  {PRIORITY.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
+                </select>
               </label>
             </div>
             {eod && (
@@ -118,9 +135,16 @@ export function PlanEditor({ action, mode, lines: initial, clients, today, submi
           </li>
         ))}
       </ol>
-      <button type="button" onClick={add} className="inline-flex items-center gap-1.5 rounded-lg border border-dashed border-ink/30 px-3 py-2 text-sm font-medium hover:bg-paper">
-        <Plus className="size-4" aria-hidden /> {eod ? "Add work not in the plan" : "Add a task"}
-      </button>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" onClick={add} className="inline-flex items-center gap-1.5 rounded-lg border border-dashed border-ink/30 px-3 py-2 text-sm font-medium hover:bg-paper">
+          <Plus className="size-4" aria-hidden /> {eod ? "Add work not in the plan" : "Add a task"}
+        </button>
+        {lines.length > 1 && (
+          <button type="button" onClick={sortLines} className="inline-flex items-center gap-1.5 rounded-lg border border-line px-3 py-2 text-sm font-medium hover:bg-paper" title="Urgent first, then High, Medium, Low; then the nearest expected date">
+            <ArrowDownUp className="size-4" aria-hidden /> Sort by priority
+          </button>
+        )}
+      </div>
       {eod && (
         <label className="block text-sm font-medium">Note for your Team Lead (optional)
           <textarea name="eodNote" defaultValue={note ?? ""} rows={2} className={`${inputCls} mt-1`} />

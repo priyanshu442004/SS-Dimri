@@ -28,7 +28,7 @@ const SEGMENT_LABELS: Record<string, string> = {
   attendance: "Attendance", timesheet: "Timesheet", "day-reports": "Day reports", pending: "Pending tracker", reports: "Reports",
   services: "Services & departments", compliances: "Compliance", payroll: "Payroll", import: "Import from Excel", settings: "Settings", notifications: "Notifications",
   onboarding: "My employee record", profile: "My profile", observations: "Client observations", dues: "Fees & dues", search: "Search", "no-access": "No access", assistant: "AI assistant", reporting: "AI reporting",
-  "ai-products": "Workflow automation", report: "Allocation reports", reminders: "Reminders", assets: "Assets", careers: "Careers",
+  "ai-products": "Workflow automation", report: "Allocation reports", reminders: "Reminders", assets: "Assets", careers: "Careers", bulk: "Bulk allocate / transfer", groups: "Client groups",
   ...Object.fromEntries(AI_PRODUCTS.map((p) => [p.slug, p.short])),
 };
 
@@ -103,8 +103,11 @@ export function AppShell({
   const collapsed = useSyncExternalStore(collapseStore.subscribe, collapseStore.get, () => false);
   const initials = userName.split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase();
 
+  // The most specific menu entry wins: on /app/allocations/bulk only "Bulk allocate / transfer" is lit, not "Team allocation" too.
+  const under = (href: string) => pathname === href || pathname.startsWith(`${href}/`) || pathname.startsWith(`${href}?`);
   const isActive = (href: string) =>
-    href === "/app" ? pathname === "/app" || /^\/app\/(admin|manager|senior|workspace)$/.test(pathname) : pathname.startsWith(href);
+    href === "/app" ? pathname === "/app" || /^\/app\/(admin|manager|senior|workspace)$/.test(pathname)
+      : under(href) && !nav.some((n) => n.href !== href && n.href.length > href.length && n.href.startsWith(`${href}/`) && under(n.href));
   const sections = [...new Set(nav.map((n) => n.section))];
   const countFor = (n: NavItem) => (n.icon === "bell" ? unread : badges[n.href] ?? 0);
   const tabs = TAB_PRIORITY.map((h) => nav.find((n) => n.href === h)).filter((n): n is NavItem => !!n).slice(0, 4);

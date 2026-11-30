@@ -258,7 +258,7 @@ export function MyDay({ ctx, data, withDue }: { ctx: AppContext; data: Mine; wit
           <Stat label="Time logged today" value={minutesToHhmm(data.timesheetMinutes)} hint={`${data.timesheetEntries} entries`} href="/app/timesheet?tab=daily" icon={<Clock />} />
         )}
         {plan ? (
-          <Stat label="EOD report today" value={plan.plan?.eodSubmittedAt ? "Filed" : "Due"} hint={plan.plan?.eodSubmittedAt ? undefined : `By ${formatDateTime(plan.deadlines.fileBy, tz)}`} href="/app/timesheet?tab=plan" icon={<FileText />} tone={plan.plan?.eodSubmittedAt ? "ok" : "neutral"} />
+          <Stat label="EOD report today" value={plan.plan?.eodSubmittedAt ? "Filed" : "Due"} hint={plan.plan?.eodSubmittedAt ? undefined : plan.deadlines.openUntil > plan.deadlines.fileBy ? "Today, or within 1 h of next mark-in" : `By ${formatDateTime(plan.deadlines.fileBy, tz)}`} href="/app/timesheet?tab=plan" icon={<FileText />} tone={plan.plan?.eodSubmittedAt ? "ok" : "neutral"} />
         ) : (
           <Stat label="Day report" value={data.dayReport ? data.dayReport.status.charAt(0) + data.dayReport.status.slice(1).toLowerCase() : "Not started"} href="/app/day-reports" icon={<FileText />} tone={data.dayReport ? "ok" : "neutral"} />
         )}

@@ -1,8 +1,9 @@
 // Morning plan and EOD report (policy §2, §4), as pure rules.
 //
 // - The plan is due by 10:30; a later plan is accepted and shown as late.
-// - The EOD report is the timesheet. A day worked needs one; it may be filed until the next
-//   working day's reporting time. After that it is "not filed": a fine for the person.
+// - The EOD report is the timesheet. A day worked needs one. Not filed the same day, it may still be
+//   filed the next working morning within 1 hour of marking in (tracker S.No. 130, 30 Nov 2026) —
+//   never earlier than the reporting time. After that it is "not filed": a fine for the person.
 // - The Team Lead must escalate a missing EOD the next day. If it is still missing at the end of
 //   that day and nobody escalated it, the Team Lead is fined too.
 // - Pending and Carried Forward lines need a reason; both come back as "old work" the next day.
@@ -27,18 +28,35 @@ export function nextWorkingDay(iso: string, holidays: ReadonlySet<string>): stri
   return toIsoDate(d);
 }
 
+/** Minutes after the next morning's mark-in within which yesterday's EOD may still be filed without a fine. */
+export const EOD_GRACE_AFTER_MARK_IN = 60;
+
 export type EodDeadlines = {
-  /** Last moment to file the EOD without a fine: the next working day's reporting time. */
+  /**
+   * Last moment to file the EOD without a fine: 1 hour after marking in on the next working day (not
+   * before that day's reporting time). Until the person marks in, the reporting time + 1 hour.
+   */
   fileBy: Date;
+  /** Until when a missing EOD is still "due" (not yet fined): the deadline, or — while the person has
+   *  not marked in yet on the next working day — the end of that day. */
+  openUntil: Date;
   /** The Team Lead escalates a missing EOD by this time (end of that next working day). */
   escalateBy: Date;
   /** The next working day (when the deadline falls). */
   nextDay: string;
 };
 
-export function eodDeadlines(planIso: string, holidays: ReadonlySet<string>, reportingMinutes: number, endMinutes: number, tz: string): EodDeadlines {
+export function eodDeadlines(planIso: string, holidays: ReadonlySet<string>, reportingMinutes: number, endMinutes: number, tz: string, nextDayMarkIn: Date | null = null): EodDeadlines {
   const nextDay = nextWorkingDay(planIso, holidays);
-  return { nextDay, fileBy: zonedDateTime(nextDay, reportingMinutes, tz), escalateBy: zonedDateTime(nextDay, endMinutes, tz) };
+  const reporting = zonedDateTime(nextDay, reportingMinutes, tz);
+  const escalateBy = zonedDateTime(nextDay, endMinutes, tz);
+  if (nextDayMarkIn) {
+    const afterIn = new Date(nextDayMarkIn.getTime() + EOD_GRACE_AFTER_MARK_IN * 60_000);
+    const fileBy = afterIn > reporting ? afterIn : reporting;
+    return { nextDay, fileBy, openUntil: fileBy, escalateBy };
+  }
+  const fileBy = new Date(reporting.getTime() + EOD_GRACE_AFTER_MARK_IN * 60_000);
+  return { nextDay, fileBy, openUntil: escalateBy > fileBy ? escalateBy : fileBy, escalateBy };
 }
 
 export type EodState = "NOT_NEEDED" | "FILED" | "FILED_LATE" | "DUE" | "MISSED";
@@ -47,11 +65,11 @@ export type EodState = "NOT_NEEDED" | "FILED" | "FILED_LATE" | "DUE" | "MISSED";
  * Where one day's EOD stands. Only days actually worked need one, and only from the day the rule
  * started (`day`, YYYY-MM-DD): before that an EOD is optional, so filing one any time counts as filed.
  */
-export function eodState(v: { day: string; worked: boolean; submittedAt: Date | null; fileBy: Date; now: Date }): EodState {
+export function eodState(v: { day: string; worked: boolean; submittedAt: Date | null; fileBy: Date; openUntil?: Date; now: Date }): EodState {
   if (!eodRuleApplies(v.day)) return v.submittedAt ? "FILED" : "NOT_NEEDED";
   if (v.submittedAt) return v.submittedAt <= v.fileBy ? "FILED" : "FILED_LATE";
   if (!v.worked) return "NOT_NEEDED";
-  return v.now <= v.fileBy ? "DUE" : "MISSED";
+  return v.now <= (v.openUntil ?? v.fileBy) ? "DUE" : "MISSED";
 }
 
 /** The person is fined when the EOD was not filed in time (filing it later does not undo it). */
@@ -89,3 +107,21 @@ export function eodProblems(lines: EodLine[]): string[] {
 export const carriesOver = (status: string | null) => status === "PENDING" || status === "CARRIED_FORWARD";
 
 const short = (s: string) => (s.length > 40 ? `${s.slice(0, 39)}…` : s);
+
+// ---------------------------------------------------------------- priority (tracker S.No. 129)
+
+export const PLAN_PRIORITIES = { URGENT: "Urgent", HIGH: "High", MEDIUM: "Medium", LOW: "Low" } as const;
+export type PlanPriority = keyof typeof PLAN_PRIORITIES;
+export const PLAN_PRIORITY_KEYS = Object.keys(PLAN_PRIORITIES) as [PlanPriority, ...PlanPriority[]];
+const RANK: Record<string, number> = { URGENT: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
+/** Unset counts as Medium. */
+export const priorityRank = (p: string | null | undefined) => RANK[p ?? "MEDIUM"] ?? 2;
+
+/** A task's priority as a plan line's: an ASAP task is Urgent. */
+export const taskPlanPriority = (t: { isAsap: boolean; priority: string }): PlanPriority => (t.isAsap ? "URGENT" : (t.priority as PlanPriority) in PLAN_PRIORITIES ? (t.priority as PlanPriority) : "MEDIUM");
+
+/** Lines by priority (Urgent first), then the nearest expected date (none last); equal lines keep their order. */
+export function sortByPriority<T extends { priority?: string | null; expectedBy?: string | Date | null }>(lines: T[]): T[] {
+  const day = (d: string | Date | null | undefined) => (d == null ? "9999-12-31" : typeof d === "string" ? d : toIsoDate(d));
+  return lines.map((l, i) => ({ l, i })).sort((a, b) => priorityRank(a.l.priority) - priorityRank(b.l.priority) || day(a.l.expectedBy).localeCompare(day(b.l.expectedBy)) || a.i - b.i).map((x) => x.l);
+}

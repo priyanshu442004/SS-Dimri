@@ -1,5 +1,6 @@
 // The salary slip in the firm's own format (SSDA sample "08_Vishal_Nagarwal_Salary_Slip_Oct-2026",
-// 25 Nov 2026): firm header, employee block, attendance summary, earnings, deductions, net salary in
+// 25 Nov 2026; letterhead header from the 30 Nov sample — logo, name, tagline, office address,
+// phone and website, never a personal mobile / e-mail): firm header, employee block, attendance summary, earnings, deductions, net salary in
 // figures and words, and the payment footer. Every figure comes from the month's payroll row (the same
 // one the Payroll page shows), so the slip and the payroll never differ. Pure: builds the HTML that is
 // printed to PDF (lib/pdf) or shown in the browser.
@@ -24,8 +25,11 @@ export type SlipRow = {
   fines: { eodMissed: unknown[]; leadMissed: unknown[] };
 };
 
+/** The letterhead printed at the top of the slip (Settings → Organization → Letterhead). */
+export type SlipFirm = { name: string; tagline: string | null; address: string | null; phone: string | null; website: string | null; logo: string | null };
+
 export type SlipInput = {
-  firm: { name: string; website: string | null; address: string | null };
+  firm: SlipFirm;
   month: string; // YYYY-MM
   daysInMonth: number;
   complete: boolean;
@@ -53,6 +57,18 @@ export function lengthOfService(joined: Date | null, month: string): string {
   const m = months % 12;
   if (!y && !m) return "Less than a month";
   return [y ? `${y} yr${y === 1 ? "" : "s"}` : "", m ? `${m} mth${m === 1 ? "" : "s"}` : ""].filter(Boolean).join(" ");
+}
+
+/** Only an inline image (data: URL) may be printed as the logo: nothing is fetched while printing. */
+export function safeLogo(logo: string | null | undefined): string | null {
+  return logo && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(logo) && logo.length <= 600_000 ? logo : null;
+}
+
+/** "Office: …", "Phone: … | Web: …" lines of the letterhead, as plain text. */
+export function letterheadLines(f: SlipFirm): string[] {
+  const office = f.address ? (/^office\s*:/i.test(f.address) ? f.address : `Office: ${f.address}`) : null;
+  const contact = [f.phone && `Phone: ${f.phone}`, f.website && `Web: ${f.website}`].filter(Boolean).join("   |   ");
+  return [office, contact].filter((x): x is string => !!x);
 }
 
 /** The website shown under the firm's name: the firm's own e-mail domain (not a public mail service). */
@@ -99,9 +115,13 @@ export function salarySlipHtml(i: SlipInput): string {
   @page { size: A4; }
   * { box-sizing: border-box; }
   body { margin: 0; font-family: "DejaVu Sans", "Segoe UI", Arial, sans-serif; color: #1f2937; font-size: 11.5px; }
-  .head { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 3px solid #1f3a5f; padding-bottom: 8px; }
-  .firm { font-size: 22px; font-weight: 700; color: #1f3a5f; }
+  .head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; border-bottom: 3px solid #1f3a5f; padding-bottom: 8px; }
+  .brand { display: flex; align-items: center; gap: 14px; min-width: 0; }
+  .logo { width: 96px; max-height: 72px; object-fit: contain; flex: none; }
+  .firm { font-size: 22px; font-weight: 700; color: #1f3a5f; line-height: 1.15; }
+  .tag { font-size: 12.5px; font-weight: 700; color: #334155; margin-top: 2px; }
   .site { color: #6b7280; font-size: 11px; margin-top: 2px; }
+  .title { flex: none; }
   .title { text-align: right; } .title b { font-size: 17px; color: #1f3a5f; letter-spacing: .5px; } .title div { color: #6b7280; font-size: 11px; margin-top: 3px; }
   table { width: 100%; border-collapse: collapse; }
   .info { margin-top: 16px; } .info td { border: 1px solid #d5dbe3; padding: 7px 10px; }
@@ -118,7 +138,7 @@ export function salarySlipHtml(i: SlipInput): string {
   .foot { position: fixed; bottom: 0; left: 0; right: 0; border-top: 1px solid #d5dbe3; padding-top: 6px; text-align: center; color: #6b7280; font-size: 10px; }
   .note { color: #9a6700; font-size: 10.5px; margin-top: 10px; }
 </style></head><body>
-<div class="head"><div><div class="firm">${esc(firm.name)}</div>${firm.website || firm.address ? `<div class="site">${esc(firm.website ?? firm.address)}</div>` : ""}</div>
+<div class="head"><div class="brand">${safeLogo(firm.logo) ? `<img class="logo" src="${safeLogo(firm.logo)}" alt="">` : ""}<div><div class="firm">${esc(firm.name)}</div>${firm.tagline ? `<div class="tag">${esc(firm.tagline)}</div>` : ""}${letterheadLines(firm).map((l) => `<div class="site">${esc(l)}</div>`).join("")}</div></div>
 <div class="title"><b>SALARY SLIP</b><div>For the month of ${esc(monthLong(month))}</div></div></div>
 <table class="info"><tr>${cell("Employee Name", esc(row.name))}${cell("Employee No.", esc(row.code))}</tr>
 <tr>${cell("Date of Joining", row.dateOfJoining ? esc(dmy(row.dateOfJoining)) : "—")}${cell("Length of Service", esc(lengthOfService(row.dateOfJoining, month)))}</tr>

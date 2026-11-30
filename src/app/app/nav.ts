@@ -16,6 +16,8 @@ const ITEMS: (NavItem & { cap?: Capability })[] = [
   { href: "/app/reports/clients", label: "Client reports", icon: "chart", section: "Clients", cap: "reports.client" },
   { href: "/app/dues", label: "Fees & dues", icon: "wallet", section: "Clients", cap: "dues.manage" },
   { href: "/app/allocations", label: "Team allocation", icon: "users", section: "Work", cap: "allocations.use" },
+  // Tracker S.No. 105, 106, 128: bulk allocation, transfer of clients and temporary handover, one click away.
+  { href: "/app/allocations/bulk", label: "Bulk allocate / transfer", icon: "users", section: "Work", cap: "allocations.manage" },
   { href: "/app/allocations/report", label: "Allocation reports", icon: "chart", section: "Work", cap: "allocations.view_all" },
   { href: "/app/tasks", label: "Tasks", icon: "list", section: "Work", cap: "tasks.use" },
   { href: "/app/timesheet", label: "Timesheet", icon: "clock", section: "Work", cap: "timesheet.fill_own" },

@@ -1,9 +1,10 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { parseForm, safeAction } from "@/lib/actions";
+import { parseForm, safeAction, type ActionState } from "@/lib/actions";
 import { actionContext } from "@/lib/session";
 import { bulkAllocate, bulkAllocateSchema, bulkTransfer, bulkTransferSchema } from "@/lib/services/allocation-bulk";
+import { createHandover, endHandover, handoverSchema } from "@/lib/services/handovers";
 import type { BulkState } from "./forms";
 
 const summary = (results: { ok: boolean }[], what: string) => {
@@ -35,4 +36,26 @@ export async function bulkTransferAction(_p: BulkState, fd: FormData): Promise<B
     return { ok: results.some((r) => r.ok), message: summary(results, "Transfer") };
   });
   return { ...state, results };
+}
+
+// ---------------------------------------------------------------- temporary handover (tracker S.No. 128)
+
+export async function createHandoverAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  const parsed = parseForm(handoverSchema, fd);
+  if (!parsed.success) return parsed.state;
+  return safeAction(async () => {
+    const ctx = await actionContext("allocations.manage");
+    const r = await createHandover(ctx, parsed.data);
+    revalidatePath("/app/allocations", "layout");
+    return { ok: true, message: `${r.to} covers for ${r.from} ${r.startsNow ? "from today" : `from ${parsed.data.startDate}`} to ${parsed.data.endDate}. Everything goes back by itself after the last day.` };
+  });
+}
+
+export async function endHandoverAction(id: string): Promise<ActionState> {
+  return safeAction(async () => {
+    const ctx = await actionContext("allocations.manage");
+    const r = await endHandover(ctx, id);
+    revalidatePath("/app/allocations", "layout");
+    return { ok: true, message: r === "cancelled" ? "Handover cancelled before it started." : "Ended: open tasks, clients and approvals are back with the person." };
+  });
 }

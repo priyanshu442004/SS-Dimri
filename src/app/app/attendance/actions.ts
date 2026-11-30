@@ -6,6 +6,7 @@ import { BusinessRuleError, parseForm, safeAction, type ActionState } from "@/li
 import { actionContext } from "@/lib/session";
 import { decideLeave, ensureAdminEmployee, leaveSchema, markAttendance, markLunch, markSchema, requestLeave } from "@/lib/services/attendance";
 import { cancelRequest, decideRequest, decideSchema as requestDecisionSchema, raiseRequest, requestSchema } from "@/lib/services/attendance-requests";
+import { decideLeaveCancel, leaveCancelDecisionSchema, leaveCancelSchema, requestLeaveCancel, withdrawLeave } from "@/lib/services/leave-cancel";
 import { lunchShiftSchema, scheduleSchema, setSchedule, shiftLunch } from "@/lib/services/team-schedules";
 import { proxyMark, proxyMarkSchema, reviewPhoto, reviewSchema } from "@/lib/services/attendance-proxy";
 import { endVisit, startVisit, visitEndSchema, visitSchema } from "@/lib/services/client-visits";
@@ -53,6 +54,7 @@ export async function decideLeaveAction(requestId: string, _p: ActionState, fd: 
     const ctx = await actionContext("leave.request"); // Team Lead = whom they report to; checked in the service
     await decideLeave(ctx, requestId, parsed.data.decision === "approve", parsed.data.note);
     revalidatePath("/app/attendance");
+    revalidatePath("/app/notifications");
     return { ok: true, message: "Decision saved." };
   });
 }
@@ -193,6 +195,7 @@ export async function decideRequestAction(id: string, _p: ActionState, fd: FormD
     const ctx = await actionContext("leave.request"); // Team Lead = whom they report to; checked in the service
     const name = await decideRequest(ctx, id, parsed.data);
     revalidatePath("/app/attendance");
+    revalidatePath("/app/notifications");
     return { ok: true, message: `Saved. ${name} is notified.` };
   });
 }
@@ -205,6 +208,7 @@ export async function decideMarkRequestAction(id: string, _p: ActionState, fd: F
     const ctx = await actionContext("leave.request"); // seniors up the line / administrators: checked in the service
     const message = await decideMarkRequest(ctx, id, parsed.data.decision === "approve", parsed.data.note);
     revalidatePath("/app/attendance");
+    revalidatePath("/app/notifications");
     return { ok: true, message };
   });
 }
@@ -238,5 +242,40 @@ export async function shiftLunchAction(_p: ActionState, fd: FormData): Promise<A
     const name = await shiftLunch(ctx, parsed.data);
     revalidatePath("/app/attendance");
     return { ok: true, message: `${name}'s lunch is moved for today and they are notified.` };
+  });
+}
+
+// ---------------------------------------------------------------- cancelling leave (tracker S.No. 131)
+
+export async function withdrawLeaveAction(id: string): Promise<ActionState> {
+  return safeAction(async () => {
+    const ctx = await actionContext("leave.request");
+    await withdrawLeave(ctx, id);
+    revalidatePath("/app/attendance");
+    revalidatePath("/app/notifications");
+    return { ok: true, message: "Leave request withdrawn." };
+  });
+}
+
+export async function requestLeaveCancelAction(id: string, _p: ActionState, fd: FormData): Promise<ActionState> {
+  const parsed = parseForm(leaveCancelSchema, fd);
+  if (!parsed.success) return parsed.state;
+  return safeAction(async () => {
+    const ctx = await actionContext("leave.request");
+    await requestLeaveCancel(ctx, id, parsed.data);
+    revalidatePath("/app/attendance");
+    return { ok: true, message: "Cancellation sent to your Team Lead. Once approved, the leave is given back." };
+  });
+}
+
+export async function decideLeaveCancelAction(id: string, _p: ActionState, fd: FormData): Promise<ActionState> {
+  const parsed = parseForm(leaveCancelDecisionSchema, fd);
+  if (!parsed.success) return parsed.state;
+  return safeAction(async () => {
+    const ctx = await actionContext("leave.request");
+    const r = await decideLeaveCancel(ctx, id, parsed.data);
+    revalidatePath("/app/attendance");
+    revalidatePath("/app/notifications");
+    return { ok: true, message: r.approve ? `Leave cancelled.${r.marked ? ` ${r.marked} day${r.marked === 1 ? "" : "s"} without a mark-in recorded as present.` : ""}` : "Cancellation not accepted: the leave stands." };
   });
 }

@@ -54,6 +54,37 @@ export async function saveOrganizationAction(_p: ActionState, fd: FormData): Pro
   });
 }
 
+const letterheadSchema = z.object({
+  letterheadName: zOptionalText(120),
+  letterheadTagline: zOptionalText(160),
+  letterheadAddress: zOptionalText(300),
+  letterheadPhone: zOptionalText(80),
+  letterheadWebsite: zOptionalText(120),
+  letterheadLogo: z.string().max(600_000, "The logo is too large").regex(/^(data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+)?$/, "The logo could not be read. Choose the image again.").optional(),
+});
+
+/** Letterhead on salary slips (tracker S.No. 114): office details and logo, never a personal mobile / e-mail. */
+export async function saveLetterheadAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  const parsed = parseForm(letterheadSchema, fd);
+  if (!parsed.success) return parsed.state;
+  return safeAction(async () => {
+    const ctx = await actionContext("org.manage");
+    const v = parsed.data;
+    await prisma.$transaction(async (tx) => {
+      await tx.organization.update({
+        where: { id: ctx.organization.id },
+        data: {
+          letterheadName: v.letterheadName ?? null, letterheadTagline: v.letterheadTagline ?? null, letterheadAddress: v.letterheadAddress ?? null,
+          letterheadPhone: v.letterheadPhone ?? null, letterheadWebsite: v.letterheadWebsite ?? null, letterheadLogo: v.letterheadLogo || null,
+        },
+      });
+      await audit(tx, ctx, "organization.letterhead_updated", "organization", ctx.organization.id);
+    });
+    revalidatePath("/app/settings");
+    return { ok: true, message: "Letterhead saved. Salary slips now print it." };
+  });
+}
+
 const certSchema = z.object({
   certificateName: zOptionalText(200),
   certificateNumber: zOptionalText(100),

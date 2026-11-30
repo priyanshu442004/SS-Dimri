@@ -5,6 +5,7 @@ import { BusinessRuleError } from "@/lib/actions";
 import { addDays, dateOnly, hhmmToMinutes, isoDateInTz, minutesOfDayInTz, todayDateOnly, toIsoDate, zonedDateTime } from "@/lib/dates";
 import { hhmm } from "@/lib/domain/attendance-policy";
 import { TIMER_WORK } from "@/lib/domain/task-time";
+import { taskPlanPriority } from "@/lib/domain/daily-plan";
 import type { AppContext } from "@/lib/session";
 import { getPolicy, plansApplyTo } from "./office-rules";
 import { loadTaskForCtx, performTaskAction, taskActionsFor } from "./tasks";
@@ -32,7 +33,7 @@ export async function syncAssignedTasks(ctx: AppContext): Promise<number> {
     },
     orderBy: [{ isAsap: "desc" }, { dueAt: { sort: "asc", nulls: "last" } }],
     take: 40,
-    select: { id: true, title: true, clientId: true, dueAt: true, client: { select: { tradeName: true } } },
+    select: { id: true, title: true, clientId: true, dueAt: true, priority: true, isAsap: true, client: { select: { tradeName: true } } },
   });
   if (!tasks.length) return 0;
   return prisma.$transaction(async (tx) => {
@@ -51,6 +52,7 @@ export async function syncAssignedTasks(ctx: AppContext): Promise<number> {
         data: {
           planId: plan.id, taskId: t.id, clientId: t.clientId, clientName: t.client?.tradeName ?? null, task: t.title,
           expectedBy: t.dueAt ? dateOnly(isoDateInTz(t.dueAt, tz)) : null,
+          priority: taskPlanPriority(t),
           origin: plan.planSubmittedAt ? "NEW" : "PLANNED", sortOrder: order++,
         },
       });

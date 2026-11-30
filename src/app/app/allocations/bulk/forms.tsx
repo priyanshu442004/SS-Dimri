@@ -2,7 +2,7 @@
 
 import { useActionState, useMemo, useState } from "react";
 import { clsx } from "clsx";
-import { ErrorsContext, SelectField, TextField, Checkbox, useSubmitWithoutReset } from "@/components/form";
+import { ActionForm, ErrorsContext, SelectField, SubmitButton, TextField, Checkbox, useSubmitWithoutReset, type FormState } from "@/components/form";
 import { SearchSelect } from "@/components/pickers";
 import { buttonClass } from "@/components/ui";
 import type { DayCapacity } from "@/lib/domain/allocation";
@@ -175,5 +175,28 @@ export function BulkTransferForm({ action, employees, from, rows, today }: { act
         <Submit pending={pending}>Move {selected.size} client{selected.size === 1 ? "" : "s"}</Submit>
       </form>
     </ErrorsContext.Provider>
+  );
+}
+
+/** Temporary handover (tracker S.No. 128): who is away, who covers, from – to, and what moves. */
+export function HandoverForm({ action, employees, today, defaultFrom }: { action: (p: FormState, fd: FormData) => Promise<FormState>; employees: Option[]; today: string; defaultFrom?: string }) {
+  const [start, setStart] = useState(today);
+  return (
+    <ActionForm action={action} resetOnSuccess>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <SelectField label="Who is away" name="fromEmployeeId" required options={employees} defaultValue={defaultFrom} />
+        <SelectField label="Who covers for them" name="toEmployeeId" required options={employees} />
+        <TextField label="From" name="startDate" type="date" required min={today} value={start} onChange={(e) => setStart(e.target.value)} />
+        <TextField label="To (last day)" name="endDate" type="date" required min={start || today} hint="The day after, everything goes back automatically" />
+      </div>
+      <fieldset className="space-y-1.5">
+        <legend className="mb-1 text-sm font-medium">What moves to the cover</legend>
+        <Checkbox name="includeClients" label="Clients — a temporary allocation on each of their clients, with the same days and hours" defaultChecked />
+        <Checkbox name="includeTasks" label="Open tasks — assigned to them, or where they are maker / checker" defaultChecked />
+        <Checkbox name="includeApprovals" label="Approvals — leave, late / half-day and other requests, plans and EOD reports of their team, and their reviewer duties" defaultChecked />
+      </fieldset>
+      <TextField label="Reason" name="reason" placeholder="e.g. Medical leave, marriage leave" />
+      <SubmitButton>Hand over</SubmitButton>
+    </ActionForm>
   );
 }

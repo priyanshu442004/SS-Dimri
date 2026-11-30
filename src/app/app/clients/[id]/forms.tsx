@@ -196,15 +196,22 @@ export function RepresentativeForm({ action, defaultRole }: { action: Act; defau
   );
 }
 
-/** Tick one or more services (tracker S.No. 99); ones already active on the client are marked. */
-function ServiceChecklist({ services, active }: { services: Option[]; active: string[] }) {
+/**
+ * Tick one or more services (tracker S.No. 99); ones already active on the client are marked. A nature
+ * of service that is not in the list can be typed in (added to the firm's list for those who manage services).
+ */
+function ServiceChecklist({ services, active, canAddNew }: { services: Option[]; active: string[]; canAddNew: boolean }) {
   const [q, setQ] = useState("");
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const shown = services.filter((s) => !q.trim() || s.label.toLowerCase().includes(q.trim().toLowerCase()));
   return (
     <fieldset className="sm:col-span-3">
-      <legend className="mb-1.5 text-sm font-medium">Services <span className="font-normal text-muted">· tick one or more ({picked.size} ticked)</span></legend>
-      {services.length > 8 && <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search services" aria-label="Search services" className="mb-2 h-9 w-full max-w-xs rounded-md border border-line bg-surface px-3 text-sm" />}
+      <legend className="mb-1.5 text-sm font-medium">Nature of services <span className="font-normal text-muted">· tick one or more ({picked.size} ticked)</span></legend>
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        {services.length > 8 && <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search services" aria-label="Search services" className="h-9 w-full max-w-xs rounded-md border border-line bg-surface px-3 text-sm" />}
+        <button type="button" onClick={() => setPicked(new Set(shown.filter((s) => !active.includes(s.value)).map((s) => s.value)))} className="h-9 rounded-md border border-line px-3 text-xs font-medium hover:bg-subtle">Tick all shown</button>
+        {picked.size > 0 && <button type="button" onClick={() => setPicked(new Set())} className="h-9 rounded-md px-2 text-xs text-muted hover:text-ink">Clear</button>}
+      </div>
       <div className="grid max-h-64 gap-1.5 overflow-y-auto sm:grid-cols-2">
         {shown.map((s) => {
           const on = active.includes(s.value);
@@ -216,17 +223,22 @@ function ServiceChecklist({ services, active }: { services: Option[]; active: st
           );
         })}
       </div>
+      {shown.length === 0 && <p className="text-sm text-muted">No service matches “{q}”.</p>}
       <FormError name="serviceIds[]" />
+      <div className="mt-3">
+        <TextField label={canAddNew ? "Another nature of service, not in the list" : "Another nature of service (must be in the firm's list)"} name="newServiceNames"
+          placeholder="e.g. Project report, Trademark registration" hint={canAddNew ? "Type one or more, separated by commas: each is added to the services list and to this client." : "Ask an administrator to add a new service under Services & departments."} />
+      </div>
     </fieldset>
   );
 }
 
 /** Add one or more services, or (with `d`) correct one already on the client. */
-export function EngagementForm({ action, services, today, d, active = [] }: { action: Act; services: Option[]; today: string; d?: Record<string, string>; active?: string[] }) {
+export function EngagementForm({ action, services, today, d, active = [], canAddNew = false }: { action: Act; services: Option[]; today: string; d?: Record<string, string>; active?: string[]; canAddNew?: boolean }) {
   return (
     <ActionForm action={action} resetOnSuccess={!d}>
       <div className="grid gap-3 sm:grid-cols-3">
-        {d ? <SelectField label="Service" name="serviceId" required options={services} defaultValue={d?.serviceId} className="sm:col-span-2" /> : <ServiceChecklist services={services} active={active} />}
+        {d ? <SelectField label="Service" name="serviceId" required options={services} defaultValue={d?.serviceId} className="sm:col-span-2" /> : <ServiceChecklist services={services} active={active} canAddNew={canAddNew} />}
         <SelectField label="Engagement" name="engagementNature" defaultValue={d?.engagementNature} options={[{ value: "ONE_TIME", label: "One time" }, { value: "RETAINER", label: "Retainer" }]} />
         <TextField label="Agreed fee (₹)" name="agreedFee" type="number" min={0} step="0.01" inputMode="decimal" defaultValue={d?.agreedFee} />
         <TextField label="Start date" name="startDate" type="date" defaultValue={d ? d.startDate : today} />
