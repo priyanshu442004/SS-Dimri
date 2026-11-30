@@ -125,7 +125,7 @@ export function salarySlipHtml(i: SlipInput): string {
   .title { text-align: right; } .title b { font-size: 17px; color: #1f3a5f; letter-spacing: .5px; } .title div { color: #6b7280; font-size: 11px; margin-top: 3px; }
   table { width: 100%; border-collapse: collapse; }
   .info { margin-top: 16px; } .info td { border: 1px solid #d5dbe3; padding: 7px 10px; }
-  .info .k { color: #6b7280; } .info .v { text-align: right; font-weight: 700; }
+  .info .k { color: #6b7280; border-right: 0; } .info .v { text-align: right; font-weight: 700; border-left: 0; }
   h2 { font-size: 11.5px; letter-spacing: 1px; color: #1f3a5f; margin: 18px 0 6px; text-transform: uppercase; }
   .att td { border: 1px solid #d5dbe3; padding: 7px 10px; } .att .k { color: #4b5563; width: 30%; } .att .v { font-weight: 700; width: 20%; }
   .lines th { background: #eef2f8; color: #1f3a5f; text-align: left; padding: 7px 10px; border: 1px solid #d5dbe3; }
