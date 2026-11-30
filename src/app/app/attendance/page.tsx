@@ -5,11 +5,11 @@ import { lineIds, seesFirm } from "@/lib/hierarchy";
 import { prisma } from "@/lib/db";
 import { can } from "@/lib/permissions";
 import { requireCapability } from "@/lib/session";
-import { addDays, dateOnly, formatDate, formatDateTime, formatTime, hhmmToMinutes, minutesOfDayInTz, minutesToHhmm, monthRange, toIsoDate } from "@/lib/dates";
+import { addDays, dateOnly, formatDate, formatDateTime, formatTime, hhmmToMinutes, minutesOfDayInTz, minutesToHhmm, monthRange, toIsoDate, zonedDateTime } from "@/lib/dates";
 import { DownloadButton } from "@/components/ui";
 import { DeleteButton } from "@/components/delete-dialog";
 import { canDelete } from "@/lib/services/deletions";
-import { CalendarCheck2, CalendarOff, Camera, CircleSlash, Clock4, LogOut, MapPin, MoonStar, UserCheck, Users, UtensilsCrossed } from "lucide-react";
+import { CalendarCheck2, CalendarOff, Camera, CircleCheck, CircleSlash, Clock4, LogOut, MapPin, MoonStar, UserCheck, Users, UtensilsCrossed } from "lucide-react";
 import { allowedWorkLocations, hhmm, noLeaveBonusDays, noticeDays } from "@/lib/domain/attendance-policy";
 import { leaveUsedThisMonth, parseTeamFilters, teamAttendanceRows, todayIso, type AttendanceFilter } from "@/lib/services/attendance";
 import { getPolicy, hasAcceptedRules, holidaySet, isOffDay, reporteeIds, scheduleOf, workLocationLabels } from "@/lib/services/office-rules";
@@ -32,6 +32,7 @@ import { OthersTab, PhotosTab, ReviewBadge, Thumb, VisitsTab, WorkersTab } from 
 import { LeaveCancelDecisionForm, LeaveCancelRequestForm, LeaveDecisionForm, LeaveRequestForm, LunchShiftForm, RequestDecisionForm, RequestForm, ScheduleForm } from "./forms";
 import { leaveCancelsToDecide } from "@/lib/services/leave-cancel";
 import { MarkCard } from "./mark-card";
+import { DayFlow, DayStep, LockedButton } from "./day-flow";
 import { DayFlags } from "./day-flags";
 import { LiveClock } from "@/components/live-clock";
 import { CalendarDays } from "lucide-react";
@@ -60,6 +61,8 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
   const policy = await getPolicy(ctx.organization.id);
   const policyRow = policy.row;
   const labels = workLocationLabels(policyRow.officeName);
+  /** "Client visit · Tri International" — where someone was at mark-in or mark-out. */
+  const placeText = (loc: keyof typeof labels, place?: string | null) => `${labels[loc]}${loc !== "OFFICE" && place ? ` · ${place}` : ""}`;
   const lunchAllowance = lunchAllowanceMinutes(policyRow.lunchStart, policyRow.lunchEnd);
 
   return (
@@ -92,6 +95,21 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
       {tab === "leave" && <Leave />}
     </>
   );
+
+  /** Where the day started and, when it ended somewhere else, where it ended (1 Dec 2026). */
+  function WhereCell({ r }: { r: { workLocation: keyof typeof labels | null; workPlace: string | null; timeOut: Date | null; timeOutWorkLocation: keyof typeof labels | null; timeOutWorkPlace: string | null } }) {
+    if (!r.workLocation) return <>—</>;
+    const inText = placeText(r.workLocation, r.workPlace);
+    const outLoc = r.timeOutWorkLocation ?? r.workLocation;
+    const outText = placeText(outLoc, r.timeOutWorkPlace ?? (outLoc === r.workLocation ? r.workPlace : null));
+    if (!r.timeOut || outText === inText) return <>{inText}</>;
+    return (
+      <span className="block space-y-0.5">
+        <span className="block"><span className="text-muted">In:</span> {inText}</span>
+        <span className="block"><span className="text-muted">Out:</span> {outText}</span>
+      </span>
+    );
+  }
 
   /** Every active client of the firm for "Client office / Client visit", the person's allocated ones first. */
   async function placeClientOptions() {
@@ -204,68 +222,92 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
             ) : off && !todayRec?.timeIn ? (
               <Notice tone="info">{weeklyOff ? "Today is your weekly off (approved)." : "Today is a Sunday or office holiday."} If you are working, you can still mark in{weeklyOff ? "" : " — send the “Worked on Sunday / holiday” form to have it paid as an extra day"}.</Notice>
             ) : null}
-            {!todayRec?.timeIn ? (
-              !todayRec?.autoAbsentAt && todayRec?.status !== "LEAVE" && (!pastCutoff || leaveToday || lateOk) ? (
+            {(() => {
+              const canMarkIn = !todayRec?.timeIn && !todayRec?.autoAbsentAt && todayRec?.status !== "LEAVE" && (!pastCutoff || !!leaveToday || lateOk);
+              if (!todayRec?.timeIn && !canMarkIn) {
+                return !todayRec && pastCutoff && !off ? (
+                  <Notice tone="danger">It is past {hhmm(schedule.absentAt)} and you have not marked in, so today counts as <strong>Absent</strong>. <Link href="/app/attendance?tab=leave" className="font-medium underline">Raise a leave request</Link> if you are on leave, or <Link href="/app/attendance?tab=requests&kind=LATE_ARRIVAL" className="font-medium underline">send a late / half-day form</Link> if you are coming.</Notice>
+                ) : null;
+              }
+              const inAt = todayRec?.timeIn ?? null;
+              const outAt = todayRec?.timeOut ?? null;
+              const inPlace = todayRec?.workLocation ? placeText(todayRec.workLocation, todayRec.workPlace) : null;
+              const outLoc = todayRec?.timeOutWorkLocation ?? todayRec?.workLocation ?? null;
+              const outPlace = outLoc ? placeText(outLoc, todayRec?.timeOutWorkPlace ?? (outLoc === todayRec?.workLocation ? todayRec?.workPlace : null)) : null;
+              const onLunch = !!todayRec?.lunchOutAt && !todayRec.lunchInAt;
+              const worked = inAt && outAt ? minutesToHhmm((outAt.getTime() - inAt.getTime()) / 60000) : null;
+              const dayScore = scoreBy.get(today);
+              return (
                 <>
-                  {nowMin < schedule.start && !form("LATE_ARRIVAL") && (
-                    <p className="mb-3 text-sm">Running late? <Link href="/app/attendance?tab=requests&kind=LATE_ARRIVAL" className="font-medium text-brand-700 hover:underline">Inform your Team Lead before {hhmm(schedule.start)}</Link>.</p>
+                  <DayFlow>
+                    {/* 1 · Mark in */}
+                    <DayStep n={1} title="Mark in" state={inAt ? "done" : "active"} hint={inAt ? undefined : `Day ${hhmm(schedule.start)}–${hhmm(schedule.end)}`}
+                      summary={inAt ? <>
+                        <span className="font-medium">{formatTime(inAt, tz)}</span>{inPlace && <> · {inPlace}</>}
+                        {todayRec?.timeInProxyBy && <span className="block text-xs">Recorded for you by {todayRec.timeInProxyBy.name} with your photo.</span>}
+                        {todayRec?.markedOnRequest && <span className="block text-xs">Marked on your request.</span>}
+                        {!outAt && dayScore && <span className="mt-1 block"><DayFlags s={dayScore} halfDayAt={hhmm(schedule.halfDayBefore)} /></span>}
+                      </> : undefined}>
+                      {nowMin < schedule.start && !form("LATE_ARRIVAL") && (
+                        <p className="mb-3 text-sm">Running late? <Link href="/app/attendance?tab=requests&kind=LATE_ARRIVAL" className="font-medium text-brand-700 hover:underline">Inform your Team Lead before {hhmm(schedule.start)}</Link>.</p>
+                      )}
+                      {lateForm && <p className="mb-3 text-sm text-muted">You told your Team Lead you would arrive at {lateForm.atTime}{lateForm.status === "REJECTED" ? " (not accepted)" : ""}.</p>}
+                      {!pastCutoff && (() => {
+                        const markForm = form("MARK_ATTENDANCE");
+                        return markForm?.status === "PENDING" ? (
+                          <div className="mb-3"><Notice tone="info">Your request to mark your attendance (reached {markForm.atTime}) is with {markForm.escalatedAt ? "the administrators" : "your seniors"}. It must be marked before {hhmm(schedule.absentAt)}. <Link href="/app/attendance?tab=requests" className="font-medium underline">{markForm.escalatedAt ? "See it" : "Send it to the admin"}</Link></Notice></div>
+                        ) : markForm?.status === "REJECTED" ? (
+                          <p className="mb-3 text-sm text-danger">Your request to mark attendance was not accepted{markForm.decisionNote ? `: ${markForm.decisionNote}` : ""}. Mark in yourself below.</p>
+                        ) : (
+                          <p className="mb-3 text-sm">Forgot, or can&apos;t mark in (phone, location, network)? <Link href="/app/attendance?tab=requests&kind=MARK_ATTENDANCE" className="font-medium text-brand-700 hover:underline">Ask your seniors to mark your attendance</Link> — before {hhmm(schedule.absentAt)}.</p>
+                        );
+                      })()}
+                      {emp.allowedWorkLocations.length > 0 && <p className="mb-2 text-xs text-muted">Your Team Lead has set where you work: {myPlaces.map((l) => labels[l]).join(", ")}.</p>}
+                      <MarkCard action={markAction.bind(null, "in")} kind="in" showLateReason={lateNow} labels={myLabels} clients={clientNames} firmStart={policyRow.officeStart} photo={policyRow.attendancePhoto} defaultLocation={myPlaces.length === 1 ? myPlaces[0] : emp.attendanceProfile === "ONSITE" && myPlaces.includes("CLIENT_OFFICE") ? "CLIENT_OFFICE" : null} defaultPlace={emp.siteName}
+                        warning={lateNow ? `It is past ${hhmm(schedule.graceUntil)}, so this counts as a late arrival${nowMin - schedule.start > policy.numbers.veryLateAfterMinutes ? " of more than an hour (a half day)" : ""}.` : null} />
+                    </DayStep>
+
+                    {/* 2 · Lunch */}
+                    <DayStep n={2} title="Lunch" hint={`${lunchFrom}–${lunchTo} · ${lunchAllowance} min${todayRec?.lunchShiftedTo ? " · moved by your Team Lead" : ""}`}
+                      state={!inAt ? "locked" : outAt || todayRec?.lunchInAt ? "done" : "active"}
+                      summary={!inAt ? <>Opens after you mark in.<br /><LockedButton><UtensilsCrossed className="size-4" aria-hidden /> Start lunch</LockedButton></>
+                        : todayRec?.lunchInAt ? <>
+                          <span className="font-medium">{formatTime(todayRec.lunchOutAt, tz)} – {formatTime(todayRec.lunchInAt, tz)}</span> · {minutesToHhmm(lunchTaken ?? 0)}
+                          {lunchOverMinutes(lunchTaken, lunchAllowance) > 0 && <> · <Badge tone="warn">{minutesToHhmm(lunchOverMinutes(lunchTaken, lunchAllowance))} over</Badge></>}
+                        </>
+                        : outAt ? "No lunch break taken."
+                        : onLunch ? <>On lunch since <strong className="text-ink">{formatTime(todayRec!.lunchOutAt, tz)}</strong> ({minutesToHhmm(lunchTaken ?? 0)} so far).</>
+                        : <>Never more than {lunchAllowance} minutes.</>}>
+                      <LunchButton action={lunchAction.bind(null, onLunch ? "in" : "out")} kind={onLunch ? "in" : "out"} />
+                    </DayStep>
+
+                    {/* 3 · Mark out */}
+                    <DayStep n={3} title="Mark out" last state={!inAt ? "locked" : outAt ? "done" : "active"} hint={outAt ? undefined : `Day ends ${hhmm(schedule.end)}`}
+                      summary={!inAt ? <>Opens after you mark in. Choose where you are at the end of the day — it can be another place.<br /><LockedButton tone="out"><MapPin className="size-4" aria-hidden /> Mark out</LockedButton></>
+                        : outAt ? <><span className="font-medium">{formatTime(outAt, tz)}</span>{outPlace && <> · {outPlace}</>} · worked <strong className="text-ink">{worked}</strong></>
+                        : undefined}>
+                      {reminderDue && <div className="mb-3"><Notice tone="warn">It is past {policyRow.markOutReminderAt}. Remember to mark out before you leave, so your hours and salary are worked out correctly.</Notice></div>}
+                      <div className="mb-3 flex flex-wrap gap-x-4 gap-y-1 text-sm">
+                        {early ? <span className="text-muted">Leave early at {early.atTime}: <StatusBadge status={early.status} /></span>
+                          : nowMin < schedule.end && <Link href="/app/attendance?tab=requests&kind=EARLY_LEAVE" className="font-medium text-brand-700 hover:underline">Need to leave early?</Link>}
+                        {ot ? <span className="text-muted">Overtime{ot.atTime ? ` till ${ot.atTime}` : ""}: <StatusBadge status={ot.status} /></span>
+                          : nowMin < schedule.overtimeAfter && <Link href="/app/attendance?tab=requests&kind=OVERTIME" className="font-medium text-brand-700 hover:underline">Need to stay after {hhmm(schedule.overtimeAfter)}?</Link>}
+                      </div>
+                      {onLunch && <p className="mb-3 rounded-lg bg-info-bg px-3 py-2 text-xs text-info">You are on lunch: marking out also ends your lunch break.</p>}
+                      <MarkCard action={markAction.bind(null, "out")} kind="out" showLateReason={false} labels={outLabels} clients={clientNames} firmStart={policyRow.officeStart} photo={policyRow.attendancePhoto} defaultLocation={todayRec!.workLocation} defaultPlace={todayRec!.workPlace} warning={outWarning}
+                        early={{ endsAt: zonedDateTime(today, schedule.end, tz).getTime(), endText: hhmm(schedule.end), halfDayAt: zonedDateTime(today, schedule.halfDayBefore, tz).getTime(), halfDayText: hhmm(schedule.halfDayBefore), permission: early ? (early.status === "APPROVED" ? "APPROVED" : early.status === "PENDING" ? "PENDING" : early.status === "REJECTED" ? "REJECTED" : null) : null, permissionAt: early?.atTime ?? null, tz }} />
+                    </DayStep>
+                  </DayFlow>
+                  {outAt && inAt && (
+                    <div className="mt-4 rounded-xl border border-ok/25 bg-ok-bg/50 p-3.5">
+                      <p className="flex items-center gap-2 text-sm font-semibold text-ok"><CircleCheck className="size-4" aria-hidden /> Day complete</p>
+                      <p className="mt-1 text-sm text-ink">{formatTime(inAt, tz)} – {formatTime(outAt, tz)} · <strong>{worked}</strong> worked{todayRec?.lunchInAt ? <> · lunch {minutesToHhmm(lunchTaken ?? 0)}</> : null}</p>
+                      {dayScore && <div className="mt-2"><DayFlags s={dayScore} halfDayAt={hhmm(schedule.halfDayBefore)} /></div>}
+                    </div>
                   )}
-                  {lateForm && <p className="mb-3 text-sm text-muted">You told your Team Lead you would arrive at {lateForm.atTime}{lateForm.status === "REJECTED" ? " (not accepted)" : ""}.</p>}
-                  {!pastCutoff && (() => {
-                    const markForm = form("MARK_ATTENDANCE");
-                    return markForm?.status === "PENDING" ? (
-                      <div className="mb-3"><Notice tone="info">Your request to mark your attendance (reached {markForm.atTime}) is with {markForm.escalatedAt ? "the administrators" : "your seniors"}. It must be marked before {hhmm(schedule.absentAt)}. <Link href="/app/attendance?tab=requests" className="font-medium underline">{markForm.escalatedAt ? "See it" : "Send it to the admin"}</Link></Notice></div>
-                    ) : markForm?.status === "REJECTED" ? (
-                      <p className="mb-3 text-sm text-danger">Your request to mark attendance was not accepted{markForm.decisionNote ? `: ${markForm.decisionNote}` : ""}. Mark in yourself below.</p>
-                    ) : (
-                      <p className="mb-3 text-sm">Forgot, or can&apos;t mark in (phone, location, network)? <Link href="/app/attendance?tab=requests&kind=MARK_ATTENDANCE" className="font-medium text-brand-700 hover:underline">Ask your seniors to mark your attendance</Link> — before {hhmm(schedule.absentAt)}.</p>
-                    );
-                  })()}
-                  {emp.allowedWorkLocations.length > 0 && <p className="mb-2 text-xs text-muted">Your Team Lead has set where you work: {myPlaces.map((l) => labels[l]).join(", ")}.</p>}
-                  <MarkCard action={markAction.bind(null, "in")} kind="in" showLateReason={lateNow} labels={myLabels} clients={clientNames} firmStart={policyRow.officeStart} photo={policyRow.attendancePhoto} defaultLocation={myPlaces.length === 1 ? myPlaces[0] : emp.attendanceProfile === "ONSITE" && myPlaces.includes("CLIENT_OFFICE") ? "CLIENT_OFFICE" : null} defaultPlace={emp.siteName}
-                    warning={lateNow ? `It is past ${hhmm(schedule.graceUntil)}, so this counts as a late arrival${nowMin - schedule.start > policy.numbers.veryLateAfterMinutes ? " of more than an hour (a half day)" : ""}.` : null} />
                 </>
-              ) : !todayRec && pastCutoff && !off ? (
-                <Notice tone="danger">It is past {hhmm(schedule.absentAt)} and you have not marked in, so today counts as <strong>Absent</strong>. <Link href="/app/attendance?tab=leave" className="font-medium underline">Raise a leave request</Link> if you are on leave, or <Link href="/app/attendance?tab=requests&kind=LATE_ARRIVAL" className="font-medium underline">send a late / half-day form</Link> if you are coming.</Notice>
-              ) : null
-            ) : !todayRec.timeOut ? (
-              <>
-                <p className="mb-1 text-sm">Marked in at <strong>{formatTime(todayRec.timeIn, tz)}</strong>{todayRec.workLocation && <> · {labels[todayRec.workLocation]}{todayRec.workPlace ? ` (${todayRec.workPlace})` : ""}</>}.</p>
-                {scoreBy.get(today) && <div className="mb-3"><DayFlags s={scoreBy.get(today)!} halfDayAt={hhmm(schedule.halfDayBefore)} /></div>}
-                {todayRec.timeInProxyBy && <p className="mb-3 text-xs text-muted">Recorded for you by {todayRec.timeInProxyBy.name} with your photo.</p>}
-                {todayRec.markedOnRequest && <p className="mb-3 text-xs text-muted">Marked on your request. Mark out yourself when you leave.</p>}
-                {reminderDue && <div className="mb-3"><Notice tone="warn">It is past {policyRow.markOutReminderAt}. Remember to mark out before you leave, so your hours and salary are worked out correctly.</Notice></div>}
-                <div className="mb-4 rounded-lg border border-line bg-paper p-3">
-                  <p className="mb-2 flex items-center gap-1.5 text-sm font-medium"><UtensilsCrossed className="size-4 text-muted" aria-hidden /> Lunch</p>
-                  {!todayRec.lunchOutAt ? (
-                    <><p className="mb-2 text-xs text-muted">{lunchFrom}–{lunchTo} ({lunchAllowance} minutes){todayRec.lunchShiftedTo && " · moved by your Team Lead today"}. Never more than {lunchAllowance} minutes.</p><LunchButton action={lunchAction.bind(null, "out")} kind="out" /></>
-                  ) : !todayRec.lunchInAt ? (
-                    <><p className="mb-2 text-sm">On lunch since <strong>{formatTime(todayRec.lunchOutAt, tz)}</strong> ({minutesToHhmm(lunchTaken ?? 0)} so far).</p><LunchButton action={lunchAction.bind(null, "in")} kind="in" /></>
-                  ) : (
-                    <p className="text-sm">
-                      Lunch {formatTime(todayRec.lunchOutAt, tz)} – {formatTime(todayRec.lunchInAt, tz)} · <strong>{minutesToHhmm(lunchTaken ?? 0)}</strong>
-                      {lunchOverMinutes(lunchTaken, lunchAllowance) > 0 && <> · <Badge tone="warn">{minutesToHhmm(lunchOverMinutes(lunchTaken, lunchAllowance))} over</Badge></>}
-                    </p>
-                  )}
-                </div>
-                <div className="mb-4 flex flex-wrap gap-x-4 gap-y-1 text-sm">
-                  {early ? <span className="text-muted">Leave early at {early.atTime}: <StatusBadge status={early.status} /></span>
-                    : nowMin < schedule.end && <Link href="/app/attendance?tab=requests&kind=EARLY_LEAVE" className="font-medium text-brand-700 hover:underline">Need to leave early?</Link>}
-                  {ot ? <span className="text-muted">Overtime{ot.atTime ? ` till ${ot.atTime}` : ""}: <StatusBadge status={ot.status} /></span>
-                    : nowMin < schedule.overtimeAfter && <Link href="/app/attendance?tab=requests&kind=OVERTIME" className="font-medium text-brand-700 hover:underline">Need to stay after {hhmm(schedule.overtimeAfter)}?</Link>}
-                </div>
-                <MarkCard action={markAction.bind(null, "out")} kind="out" showLateReason={false} labels={outLabels} clients={clientNames} firmStart={policyRow.officeStart} photo={policyRow.attendancePhoto} defaultLocation={todayRec.workLocation} defaultPlace={todayRec.workPlace} warning={outWarning} />
-              </>
-            ) : (
-              <div className="space-y-2">
-                <p className="text-sm">
-                  In {formatTime(todayRec.timeIn, tz)} · Out {formatTime(todayRec.timeOut, tz)} ·{" "}
-                  <strong>{minutesToHhmm((todayRec.timeOut.getTime() - todayRec.timeIn.getTime()) / 60000)}</strong>
-                  {todayRec.lunchOutAt && <> · lunch {minutesToHhmm(lunchTaken ?? 0)}</>}
-                </p>
-                {scoreBy.get(today) && <DayFlags s={scoreBy.get(today)!} halfDayAt={hhmm(schedule.halfDayBefore)} />}
-              </div>
-            )}
+              );
+            })()}
           </Card>
           <div className="space-y-4">
             {s && (
@@ -349,7 +391,7 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
                     <tr key={r.id}>
                       <Td className="whitespace-nowrap">{formatDate(r.attendanceDate)}</Td>
                       <Td><StatusBadge status={r.status} />{r.autoAbsentAt && <div className="text-xs text-muted">by the ERP at {formatTime(r.autoAbsentAt, tz)}</div>}</Td>
-                      <Td className="text-xs">{r.workLocation ? labels[r.workLocation] : "—"}{r.workPlace && <div className="text-muted">{r.workPlace}</div>}</Td>
+                      <Td className="text-xs"><WhereCell r={r} /></Td>
                       <Td>{formatTime(r.timeIn, tz)}</Td>
                       <Td>{formatTime(r.timeOut, tz)}</Td>
                       <Td>{sc?.times?.workedMinutes != null ? minutesToHhmm(sc.times.workedMinutes) : "—"}</Td>
@@ -615,7 +657,7 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
                         {r ? <StatusBadge status={r.status} /> : approvedLeave ? <StatusBadge status="LEAVE" label={x.halfDayLeave ? "Half-day leave" : "Approved leave"} /> : <span className="text-xs text-muted">Not marked</span>}
                         {r?.autoAbsentAt && <div className="text-xs text-muted">by the ERP</div>}
                       </Td>
-                      <Td className="text-xs">{r?.workLocation ? labels[r.workLocation] : "—"}{r?.workPlace && <div className="text-muted">{r.workPlace}</div>}</Td>
+                      <Td className="text-xs">{r ? <WhereCell r={r} /> : "—"}</Td>
                       <Td>
                         {formatTime(r?.timeIn, tz)}
                         {x.isLate && <div><Badge tone={x.lateBand === "VERY_LATE" ? "danger" : "warn"}>Late {x.lateMinutes} min</Badge></div>}

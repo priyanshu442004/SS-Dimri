@@ -1,7 +1,7 @@
 import "server-only";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
-import { BusinessRuleError, zCheckbox, zIsoDate, zOptionalText } from "@/lib/actions";
+import { BusinessRuleError, ConfirmRequired, zCheckbox, zIsoDate, zOptionalText } from "@/lib/actions";
 import { addDays, dateOnly, formatDate, hhmmToMinutes, isoDateInTz, minutesOfDayInTz, monthRange, toIsoDate, todayDateOnly } from "@/lib/dates";
 import { allowedWorkLocations, hhmm, leaveWithIntimation, noticeDays, scheduleFor, timesOfDay, WORK_LOCATION_WORDS } from "@/lib/domain/attendance-policy";
 import { isMissingTimeOut, lunchAllowanceMinutes, lunchMinutes, lunchOverMinutes, markOutReminderDue } from "@/lib/domain/attendance-extras";
@@ -22,6 +22,8 @@ export const markSchema = z.object({
   lateReason: zOptionalText(500),
   workLocation: z.enum(["OFFICE", "CLIENT_OFFICE", "CLIENT_VISIT"]).optional(),
   workPlace: zOptionalText(200),
+  /** Mark-out before the day's end time: the person confirmed it in the "leaving early?" dialog. */
+  confirmEarly: z.literal("on").optional(),
 });
 
 /**
@@ -79,7 +81,9 @@ export async function markAttendance(ctx: AppContext, kind: "in" | "out", v: z.i
   if (location && location !== existing?.workLocation && !allowedWorkLocations(emp.allowedWorkLocations).includes(location)) {
     throw new BusinessRuleError(`Your Team Lead has set where you work: ${allowedWorkLocations(emp.allowedWorkLocations).map((l) => WORK_LOCATION_WORDS[l]).join(", ")}. Choose one of these.`);
   }
-  if (location && location !== "OFFICE" && !v.workPlace && !(kind === "out" && existing?.workPlace)) {
+  // At mark-out the client marked in at is kept when the place is the same kind; any other place needs its client.
+  const outPlaceFallback = kind === "out" && location === existing?.workLocation ? existing?.workPlace ?? null : null;
+  if (location && location !== "OFFICE" && !v.workPlace?.trim() && !outPlaceFallback) {
     throw new BusinessRuleError(location === "CLIENT_OFFICE" ? "Enter the client whose office you are at." : "Enter the client you are visiting.");
   }
   // Validate before uploading, so a rejected attempt leaves no orphaned photo.
@@ -88,6 +92,12 @@ export async function markAttendance(ctx: AppContext, kind: "in" | "out", v: z.i
   if (kind === "in" && existing && existing.status !== "PRESENT") throw new BusinessRuleError(`Today is recorded as ${existing.status === "LEAVE" ? "leave" : existing.status === "ABSENT" ? "absent" : "a half day"}.`);
   if (kind === "out" && !existing?.timeIn) throw new BusinessRuleError("Mark in first.");
   if (kind === "out" && existing?.timeOut) throw new BusinessRuleError("You have already marked out today.");
+  // Leaving before the day's end (1 Dec 2026): never by accident — the page asks first, and so does the server.
+  if (kind === "out" && !v.confirmEarly) {
+    const s = scheduleOf(policy, emp, existing);
+    const nowMin = minutesOfDayInTz(now, tz);
+    if (nowMin < s.end) throw new ConfirmRequired(earlyLeaveQuestion(nowMin, s.end, s.halfDayBefore));
+  }
   // Reporting straight to a client whose office opening time is set (tracker S.No. 75): late-coming is
   // checked against the client's time, not the firm's office time; the day keeps that schedule.
   const clientOpens = kind === "in" && location && location !== "OFFICE" && v.workPlace
@@ -147,13 +157,19 @@ export async function markAttendance(ctx: AppContext, kind: "in" | "out", v: z.i
     data: {
       timeOut: now, timeOutLatitude: v.latitude, timeOutLongitude: v.longitude, timeOutPhotoFileId: photoId,
       timeOutWorkLocation: location,
-      ...(v.workPlace && location !== "OFFICE" && location !== existing!.workLocation ? { workPlace: v.workPlace } : {}),
+      // Where the day ended; the mark-in place stays as it was.
+      timeOutWorkPlace: location === "OFFICE" ? null : v.workPlace?.trim() || outPlaceFallback,
     },
   });
   if (res.count !== 1) throw duplicate;
   await closeDayExtras(existing!.id, ctx.employee.id, now, v);
   const times = timesOfDay({ timeIn: existing!.timeIn, timeOut: now }, iso, schedule, policy.numbers.veryLateAfterMinutes, tz);
   return { late: false, lateMinutes: 0, band: "ON_TIME" as const, early: times.leftEarly, halfDay: times.earlyHalfDay };
+}
+
+/** The question asked before marking out early (the page shows the same in its dialog). */
+export function earlyLeaveQuestion(nowMin: number, endMin: number, halfDayBeforeMin: number) {
+  return `Your day ends at ${hhmm(endMin)} and it is ${hhmm(nowMin)} now${nowMin < halfDayBeforeMin ? ` — leaving before ${hhmm(halfDayBeforeMin)} counts as a half day` : ""}. Mark out anyway?`;
 }
 
 export const NO_LOCATION = "Turn on location for this site and try again. Attendance without the map location is not considered (office rule 1).";

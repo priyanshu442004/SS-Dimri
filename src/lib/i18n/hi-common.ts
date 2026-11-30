@@ -2,6 +2,18 @@
 export const HI_COMMON: Record<string, string> = {
   // Navigation
   Dashboard: "डैशबोर्ड", Notifications: "सूचनाएँ", Clients: "क्लाइंट", "Client observations": "क्लाइंट की टिप्पणियाँ", "Client reports": "क्लाइंट रिपोर्ट",
+  // 1 Dec 2026: attendance day flow
+  "Day complete": "दिन पूरा", "Opens after you mark in.": "मार्क इन के बाद खुलेगा।", "Leaving before your day ends?": "दिन ख़त्म होने से पहले जा रहे हैं?",
+  "No, stay marked in": "नहीं, मार्क इन रहने दें", "Yes, mark out": "हाँ, मार्क आउट करें", "Where are you marking out from?": "आप कहाँ से मार्क आउट कर रहे हैं?",
+  "No lunch break taken.": "लंच ब्रेक नहीं लिया।",
+  // 1 Dec 2026: Careers open positions
+  "Open positions": "खुले पद", "Open position": "खुला पद", "New position": "नया पद", "New open position": "नया खुला पद", "Create position": "पद बनाएँ",
+  "Create a position": "पद बनाएँ", "Upload candidate resume": "उम्मीदवार का बायोडाटा अपलोड करें", "About the role": "पद के बारे में", "Job description": "कार्य विवरण",
+  "Job description (JD)": "कार्य विवरण (JD)", "JD document": "JD दस्तावेज़", "Expected salary": "अपेक्षित वेतन", "Salary range": "वेतन सीमा",
+  "Position / job title": "पद / नौकरी का नाम", "Close position": "पद बंद करें", "Open again": "फिर से खोलें", Publish: "प्रकाशित करें",
+  "My uploads": "मेरे अपलोड", "All resumes": "सभी बायोडाटा", "Uploaded by me": "मेरे द्वारा अपलोड", "Is this resume shared by someone else?": "क्या यह बायोडाटा किसी और ने दिया है?",
+  "Mobile number": "मोबाइल नंबर", "Other contact details": "अन्य संपर्क विवरण", "Their name": "उनका नाम", Referral: "रेफ़रल", "Any position": "कोई भी पद",
+  "View & upload resume": "देखें और बायोडाटा अपलोड करें", "Remove this position": "यह पद हटाएँ", "Save changes": "बदलाव सहेजें",
   // 30 Nov 2026 additions (tracker S.No. 99–131)
   "Bulk allocate / transfer": "एक साथ आवंटन / ट्रांसफ़र", "Client groups": "क्लाइंट समूह", Requests: "अनुरोध", "All requests in one place": "सभी अनुरोध एक जगह",
   "Temporary handover (leave)": "अस्थायी हैंडओवर (छुट्टी)", "Transfer clients to another person": "क्लाइंट दूसरे व्यक्ति को ट्रांसफ़र करें", "Allocate one person to many clients": "एक व्यक्ति को कई क्लाइंट पर आवंटित करें",

@@ -19,9 +19,10 @@ export async function GET(request: Request) {
     name: "Resumes",
     title: `${ctx.organization.tradeName} – Resumes · ${today}`,
     rows: [
-      ["Uploaded on", "Ref", "Candidate", "Email", "Phone", "Referred by", "Self / other", "Uploaded by", "Email status", "Emailed on", "Replied on", "Current CTC", "Expected CTC", "Notice period", "Interview slots", "Current location", "Status", "Note"],
+      ["Uploaded on", "Ref", "Position", "Designation", "Candidate", "Email", "Phone", "Referred by", "Self / other", "Referrer mobile", "Referrer address", "Referrer other details", "Uploaded by", "Email status", "Emailed on", "Replied on", "Current CTC", "Expected CTC", "Notice period", "Interview slots", "Current location", "Status", "Note"],
       ...rows.map((r) => [
-        r.createdAt, r.ref, r.candidateName, r.candidateEmail, r.candidatePhone ?? "", r.referrerName, r.referredBy === "SELF" ? "Self" : "Other",
+        r.createdAt, r.ref, r.position?.title ?? "General", r.position?.designation ?? "", r.candidateName, r.candidateEmail, r.candidatePhone ?? "", r.referrerName, r.referredBy === "SELF" ? "Self" : "Other",
+        r.referrerPhone ?? "", r.referrerAddress ?? "", r.referrerOther ?? "",
         r.uploadedBy?.name ?? "", label(MAIL_STATUSES, r.mailStatus), r.mailedAt, r.lastReplyAt,
         r.currentCtc ?? "", r.expectedCtc ?? "", r.noticePeriod ?? "", r.interviewSlots ?? "", r.currentLocation ?? "", label(CAREER_STATUSES, r.status), r.adminNote ?? "",
       ]),

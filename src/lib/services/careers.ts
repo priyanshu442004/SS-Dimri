@@ -19,6 +19,8 @@ import { audit } from "./audit";
 import { storeUpload, validateUpload } from "./files";
 import { senderAddress, sendMail } from "./mailer";
 import { notifyUsers } from "./notifications";
+import { positionForUpload } from "./job-openings";
+import { REFERRER_PHONE } from "@/lib/domain/job-openings";
 
 // Careers (client request 28 Nov 2026). Every team member can upload a resume — one at a time — and
 // say who referred the candidate (themself or someone else). The candidate is emailed at once, at
@@ -143,10 +145,16 @@ export const submitSchema = z.object({
   candidateEmail: z.string({ error: "Choose or enter the candidate's email" }).trim().toLowerCase().refine(isEmailShape, "Enter a valid email address"),
   referredBy: z.enum(["SELF", "OTHER"], { error: "Choose who referred this candidate" }),
   referrerName: z.string().trim().max(200).optional(),
+  // Feedback 1 Dec 2026: the open position, and how to reach whoever shared the resume.
+  positionId: z.union([z.uuid("Choose the position again"), z.literal("")]).optional().transform((s) => s || undefined),
+  referrerPhone: z.string().trim().max(20).optional().transform((s) => (s ? s.replace(/[\s-]/g, "") : undefined)),
+  referrerAddress: z.string().trim().max(500).optional().transform((s) => s || undefined),
+  referrerOther: z.string().trim().max(500).optional().transform((s) => s || undefined),
   confirmed: z.literal("on").optional(),
   addressChecked: z.literal("on").optional(),
 }).superRefine((v, c) => {
-  if (v.referredBy === "OTHER" && (!v.referrerName || v.referrerName.length < 2)) c.addIssue({ code: "custom", path: ["referrerName"], message: "Enter the name of the person who referred this candidate" });
+  if (v.referredBy === "OTHER" && (!v.referrerName || v.referrerName.length < 2)) c.addIssue({ code: "custom", path: ["referrerName"], message: "Enter the name of the person who shared this resume" });
+  if (v.referredBy === "OTHER" && !REFERRER_PHONE.test(v.referrerPhone ?? "")) c.addIssue({ code: "custom", path: ["referrerPhone"], message: "Enter their mobile number (10 digits)" });
 });
 
 const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -166,6 +174,7 @@ function underLimit(userId: string) {
 export async function submitResume(ctx: AppContext, files: File[], v: z.infer<typeof submitSchema>) {
   if (files.length !== 1) throw new BusinessRuleError(files.length ? "Upload one resume at a time." : "Choose the resume file.");
   const file = files[0];
+  const position = await positionForUpload(ctx, v.positionId);
   const { text } = await readFile(file);
   const scan = scanOf(text);
   const email = v.candidateEmail;
@@ -195,6 +204,7 @@ export async function submitResume(ctx: AppContext, files: File[], v: z.infer<ty
 
   const stored = await storeUpload(ctx, file, { area: "careers", ownerId: ctx.user.id });
   const referrerName = v.referredBy === "SELF" ? fullName(ctx) : v.referrerName!;
+  const other = v.referredBy === "OTHER";
   const sub = await prisma.$transaction(async (tx) => {
     let ref = newRef();
     for (let i = 0; i < 5 && (await tx.resumeSubmission.findFirst({ where: { organizationId: ctx.organization.id, ref }, select: { id: true } })); i++) ref = newRef();
@@ -202,16 +212,17 @@ export async function submitResume(ctx: AppContext, files: File[], v: z.infer<ty
       data: {
         organizationId: ctx.organization.id, ref, fileId: stored.id, candidateName: v.candidateName, candidateEmail: email,
         candidatePhone: scan.phone, emailSource: source, emailsFound: scan.candidates.map((c) => c.email),
-        referredBy: v.referredBy, referrerName, uploadedById: ctx.user.id,
+        referredBy: v.referredBy, referrerName, uploadedById: ctx.user.id, positionId: position?.id ?? null,
+        referrerPhone: other ? (v.referrerPhone ?? null) : null, referrerAddress: other ? (v.referrerAddress ?? null) : null, referrerOther: other ? (v.referrerOther ?? null) : null,
         mailStatus: recentlyMailed ? "SKIPPED" : "PENDING",
         mailError: recentlyMailed ? `Already emailed on ${formatDate(earlier!.mailedAt!)}; not sent again.` : null,
       },
     });
-    await audit(tx, ctx, "careers.resume_uploaded", "resume_submission", s.id, { ref, source, referredBy: v.referredBy });
+    await audit(tx, ctx, "careers.resume_uploaded", "resume_submission", s.id, { ref, source, referredBy: v.referredBy, positionId: position?.id ?? null });
     const admins = await tx.organizationMembership.findMany({ where: { organizationId: ctx.organization.id, status: "ACTIVE", role: { in: ["OWNER", "ADMIN"] }, userId: { not: ctx.user.id } }, select: { userId: true } });
     await notifyUsers(tx, ctx.organization.id, admins.map((a) => a.userId), {
-      type: "careers.resume", title: `New resume: ${v.candidateName}`,
-      body: `Uploaded by ${fullName(ctx)}${v.referredBy === "OTHER" ? `, referred by ${referrerName}` : ""}.`, link: `/app/careers?view=${s.id}`,
+      type: "careers.resume", title: `New resume: ${v.candidateName}${position ? ` for ${position.title}` : ""}`,
+      body: `Uploaded by ${fullName(ctx)}${other ? `, shared by ${referrerName}${v.referrerPhone ? ` (${v.referrerPhone})` : ""}` : ""}.`, link: `/app/careers?view=${s.id}`,
     });
     return s;
   });
@@ -221,11 +232,11 @@ export async function submitResume(ctx: AppContext, files: File[], v: z.infer<ty
 
 /** Send (or send again) the careers email for one resume; records the result on it. */
 export async function sendAck(submissionId: string, to?: string) {
-  const s = await prisma.resumeSubmission.findUnique({ where: { id: submissionId }, include: { organization: { select: { tradeName: true } } } });
+  const s = await prisma.resumeSubmission.findUnique({ where: { id: submissionId }, include: { organization: { select: { tradeName: true } }, position: { select: { title: true } } } });
   if (!s) throw new BusinessRuleError("Resume not found.");
   const address = to ?? s.candidateEmail;
   const firm = firmDisplayName(s.organization.tradeName);
-  const mail = resumeAckEmail({ name: s.candidateName, firm, ref: s.ref });
+  const mail = resumeAckEmail({ name: s.candidateName, firm, ref: s.ref, position: s.position?.title });
   const box = careersMailbox();
   const domain = (box?.address ?? senderAddress()).split("@")[1] || "localhost";
   const messageId = `<careers.${s.ref.toLowerCase()}.${randomBytes(6).toString("hex")}@${domain}>`;
@@ -364,7 +375,7 @@ export async function deleteResume(ctx: AppContext, id: string) {
 
 // ---------------------------------------------------------------- lists
 
-export type ResumeFilters = { q: string; status: string; mail: string; replied: string; page: number };
+export type ResumeFilters = { q: string; status: string; mail: string; replied: string; position: string; page: number };
 
 export function parseResumeFilters(sp: Record<string, string | string[] | undefined>): ResumeFilters {
   const one = (k: string) => (typeof sp[k] === "string" ? (sp[k] as string).trim() : "");
@@ -373,6 +384,8 @@ export function parseResumeFilters(sp: Record<string, string | string[] | undefi
     status: one("status") in CAREER_STATUSES ? one("status") : "",
     mail: ["SENT", "FAILED", "BOUNCED", "SKIPPED"].includes(one("mail")) ? one("mail") : "",
     replied: ["yes", "no"].includes(one("replied")) ? one("replied") : "",
+    // An open position's id, or "none" for resumes not uploaded against a position.
+    position: one("position") === "none" || /^[0-9a-f-]{36}$/i.test(one("position")) ? one("position") : "",
     page: Math.max(1, Number.parseInt(one("page"), 10) || 1),
   };
 }
@@ -385,10 +398,12 @@ function whereFor(ctx: AppContext, f: ResumeFilters, all: boolean): Prisma.Resum
     ...(f.status ? { status: f.status } : {}),
     ...(f.mail ? { mailStatus: f.mail } : {}),
     ...(f.replied === "yes" ? { replyCount: { gt: 0 } } : f.replied === "no" ? { replyCount: 0 } : {}),
+    ...(f.position === "none" ? { positionId: null } : f.position ? { positionId: f.position } : {}),
     ...(q ? { OR: [
       { candidateName: { contains: q, mode: "insensitive" } }, { candidateEmail: { contains: q, mode: "insensitive" } },
       { candidatePhone: { contains: q.replace(/\s/g, "") } }, { referrerName: { contains: q, mode: "insensitive" } },
-      { ref: { contains: q, mode: "insensitive" } }, ...(all ? [{ uploadedBy: { name: { contains: q, mode: "insensitive" as const } } }] : []),
+      { ref: { contains: q, mode: "insensitive" } }, { referrerPhone: { contains: q.replace(/\s/g, "") } },
+      { position: { title: { contains: q, mode: "insensitive" } } }, ...(all ? [{ uploadedBy: { name: { contains: q, mode: "insensitive" as const } } }] : []),
     ] } : {}),
   };
 }
@@ -400,7 +415,7 @@ export async function listResumes(ctx: AppContext, f: ResumeFilters, opts: { all
   const [rows, total] = await Promise.all([
     prisma.resumeSubmission.findMany({
       where, orderBy: { createdAt: "desc" }, skip: opts.take ? 0 : (f.page - 1) * PAGE_SIZE, take: opts.take ?? PAGE_SIZE,
-      include: { uploadedBy: { select: { name: true } }, file: { select: { id: true, originalFileName: true, deletedAt: true } } },
+      include: { uploadedBy: { select: { name: true } }, file: { select: { id: true, originalFileName: true, deletedAt: true } }, position: { select: { id: true, title: true, designation: true, status: true } } },
     }),
     prisma.resumeSubmission.count({ where }),
   ]);
@@ -429,6 +444,7 @@ export async function resumeDetail(ctx: AppContext, id: string) {
       file: { select: { id: true, originalFileName: true, sizeBytes: true, deletedAt: true } },
       replies: { orderBy: { receivedAt: "asc" } },
       organization: { select: { tradeName: true } },
+      position: { select: { id: true, title: true, designation: true, status: true } },
     },
   });
   if (!s) return null;
@@ -436,7 +452,7 @@ export async function resumeDetail(ctx: AppContext, id: string) {
     where: { organizationId: ctx.organization.id, template: { in: ["careers.resume_ack", "careers.follow_up"] }, toEmail: { in: [...new Set([s.candidateEmail, s.mailTo ?? s.candidateEmail])], mode: "insensitive" }, createdAt: { gte: s.createdAt } },
     orderBy: { createdAt: "desc" }, take: 20, select: { id: true, template: true, toEmail: true, status: true, error: true, createdAt: true },
   });
-  const email = resumeAckEmail({ name: s.candidateName, firm: firmDisplayName(s.organization.tradeName), ref: s.ref });
+  const email = resumeAckEmail({ name: s.candidateName, firm: firmDisplayName(s.organization.tradeName), ref: s.ref, position: s.position?.title });
   return { ...s, attempts, email, replyTo: careersMailbox()?.address ?? null };
 }
 
@@ -447,11 +463,13 @@ export async function resumeDetail(ctx: AppContext, id: string) {
 export async function careersVersion(ctx: AppContext): Promise<string> {
   const all = canManageCareers(ctx);
   const where = { organizationId: ctx.organization.id, ...(all ? {} : { uploadedById: ctx.user.id }) };
-  const [agg, replies] = await Promise.all([
+  const [agg, replies, positions] = await Promise.all([
     prisma.resumeSubmission.aggregate({ where, _max: { updatedAt: true }, _count: { _all: true } }),
     all ? prisma.candidateReply.aggregate({ where: { organizationId: ctx.organization.id }, _max: { updatedAt: true }, _count: { _all: true } }) : null,
+    // A position published, edited or closed shows up for everyone without a reload.
+    prisma.jobOpening.aggregate({ where: { organizationId: ctx.organization.id, ...(all ? {} : { status: "OPEN" }) }, _max: { updatedAt: true }, _count: { _all: true } }),
   ]);
-  return [agg._count._all, agg._max.updatedAt?.getTime() ?? 0, replies?._count._all ?? 0, replies?._max.updatedAt?.getTime() ?? 0].join(".");
+  return [agg._count._all, agg._max.updatedAt?.getTime() ?? 0, replies?._count._all ?? 0, replies?._max.updatedAt?.getTime() ?? 0, positions._count._all, positions._max.updatedAt?.getTime() ?? 0].join(".");
 }
 
 /** Replies received since `since` (for the "new reply" toast on the open page). */

@@ -543,6 +543,7 @@ model User {
   followUps                 FollowUp[]
   reviewedTimesheets        TimesheetEntry[]         @relation("TimesheetReviewedBy")
   uploadedResumes           ResumeSubmission[]       @relation("ResumeUploadedBy")
+  createdJobOpenings        JobOpening[]             @relation("JobOpeningCreatedBy")
   createdObservations       ClientObservation[]      @relation("ObservationCreatedBy")
   issuedLetters             EmployeeLetter[]         @relation("LetterIssuedBy")
   createdComplianceEntries  ComplianceEntry[]        @relation("ComplianceCreatedBy")
@@ -738,6 +739,7 @@ model Organization {
   clientNotices          ClientNotice[]
   officeAssets           OfficeAsset[]
   resumeSubmissions      ResumeSubmission[]
+  jobOpenings            JobOpening[]
   candidateReplies       CandidateReply[]
   conveyanceClaims       ConveyanceClaim[]
   employeeAdvances       EmployeeAdvance[]
@@ -916,6 +918,7 @@ model StoredFile {
   followUp                   FollowUp?                   @relation("FollowUpFile")
   conveyanceBill             ConveyanceClaim?            @relation("ConveyanceBill")
   resumeSubmission           ResumeSubmission?           @relation("ResumeFile")
+  jobOpeningJd               JobOpening?                 @relation("JobOpeningJd")
 
   @@index([organizationId])
   @@map("stored_files")
@@ -1977,6 +1980,9 @@ model AttendanceRecord {
   workLocation        WorkLocation? @map("work_location")
   timeOutWorkLocation WorkLocation? @map("time_out_work_location")
   workPlace           String?       @map("work_place")
+  /// The client / place at mark-out when not at the office (1 Dec 2026): someone may mark in on a client
+  /// visit and mark out at the office or another client. The mark-in place above is never overwritten.
+  timeOutWorkPlace    String?       @map("time_out_work_place")
   /// The schedule in force that day ("HH:MM"), so a later schedule change never re-scores past days.
   scheduledStart      String?       @map("scheduled_start") @db.VarChar(5)
   scheduledEnd        String?       @map("scheduled_end") @db.VarChar(5)
@@ -3434,6 +3440,12 @@ model ResumeSubmission {
   /// SELF or OTHER.
   referredBy      String    @map("referred_by") @db.VarChar(6)
   referrerName    String    @map("referrer_name") @db.VarChar(200)
+  /// When someone else shared the resume (feedback 1 Dec 2026): their mobile, address and other contact details.
+  referrerPhone   String?   @map("referrer_phone") @db.VarChar(20)
+  referrerAddress String?   @map("referrer_address") @db.VarChar(500)
+  referrerOther   String?   @map("referrer_other") @db.VarChar(500)
+  /// The open position the candidate is put forward for (null: a general resume, or the position was removed).
+  positionId      String?   @map("position_id") @db.Uuid
   uploadedById    String?   @map("uploaded_by_id") @db.Uuid
   /// NEW, SHORTLISTED, INTERVIEW, SELECTED, REJECTED or ON_HOLD (administrators only).
   status          String    @default("NEW") @db.VarChar(12)
@@ -3461,13 +3473,46 @@ model ResumeSubmission {
   organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   file         StoredFile?      @relation("ResumeFile", fields: [fileId], references: [id], onDelete: SetNull)
   uploadedBy   User?            @relation("ResumeUploadedBy", fields: [uploadedById], references: [id], onDelete: SetNull)
+  position     JobOpening?      @relation(fields: [positionId], references: [id], onDelete: SetNull)
   replies      CandidateReply[]
 
   @@unique([organizationId, ref])
   @@index([organizationId, createdAt])
   @@index([organizationId, candidateEmail])
   @@index([uploadedById, createdAt])
+  @@index([positionId])
   @@map("resume_submissions")
+}
+
+/// An open position in Careers (feedback 1 Dec 2026): created by an administrator, visible to the whole
+/// team once published; team members upload candidates' resumes against it.
+model JobOpening {
+  id               String    @id @default(uuid(7)) @db.Uuid
+  organizationId   String    @map("organization_id") @db.Uuid
+  title            String    @db.VarChar(200)
+  designation      String    @db.VarChar(200)
+  /// Salary range in rupees; both null = "Not specified".
+  salaryMin        Int?      @map("salary_min")
+  salaryMax        Int?      @map("salary_max")
+  /// MONTH or YEAR.
+  salaryPeriod     String    @default("MONTH") @map("salary_period") @db.VarChar(5)
+  description      String    @db.Text
+  jdFileId         String?   @unique @map("jd_file_id") @db.Uuid
+  /// DRAFT (only administrators see it), OPEN (published) or CLOSED (no longer taking resumes).
+  status           String    @default("DRAFT") @db.VarChar(6)
+  publishedAt      DateTime? @map("published_at") @db.Timestamptz(3)
+  closedAt         DateTime? @map("closed_at") @db.Timestamptz(3)
+  createdById      String?   @map("created_by_id") @db.Uuid
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  jdFile       StoredFile?        @relation("JobOpeningJd", fields: [jdFileId], references: [id], onDelete: SetNull)
+  createdBy    User?              @relation("JobOpeningCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  submissions  ResumeSubmission[]
+
+  @@index([organizationId, status, createdAt])
+  @@map("job_openings")
 }
 
 /// A message from the careers mailbox that belongs to a resume: the candidate's reply, an

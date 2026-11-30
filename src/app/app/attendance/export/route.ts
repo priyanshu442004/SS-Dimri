@@ -43,7 +43,8 @@ export async function GET(request: Request) {
   // New columns go at the end so the existing column order stays the same.
   const header = ["Date", "Employee ID", "Team member", "Designation", "Department", "Status", "Late", "Time in", "Time out", "Hours worked", "Latitude (in)", "Longitude (in)", "Notes",
     "Lunch out", "Lunch in", "Lunch (minutes)", "No time out", "Marked by (colleague)", "Photo check", "Client visits",
-    "Work location", "Client / place", "Late (minutes)", "Late intimation", "Left early", "Stayed after 18:45 (minutes)", "Overtime approved", "Marked absent by the ERP"];
+    "Work location", "Client / place", "Late (minutes)", "Late intimation", "Left early", "Stayed after 18:45 (minutes)", "Overtime approved", "Marked absent by the ERP",
+    "Mark-out location", "Mark-out client / place"];
   const body = rows.map(({ key, date, employee: e, record: r, approvedLeave, state, isLate, workedMinutes, lunchMinutes, missingTimeOut, lateMinutes, lateIntimation, leftEarly, earlyHalfDay, earlyApproved, stayedMinutes, otApproved }) => [
     date,
     e.permanentEmployeeCode ?? e.temporaryEmployeeCode,
@@ -73,6 +74,8 @@ export async function GET(request: Request) {
     stayedMinutes || null,
     stayedMinutes ? (otApproved ? "Yes" : "No") : "",
     r?.autoAbsentAt ? "Yes" : "",
+    r?.timeOut ? labels[r.timeOutWorkLocation ?? r.workLocation ?? "OFFICE"] : "",
+    r?.timeOut && (r.timeOutWorkLocation ?? r.workLocation) !== "OFFICE" ? r.timeOutWorkPlace ?? ((r.timeOutWorkLocation ?? r.workLocation) === r.workLocation ? r.workPlace ?? "" : "") : "",
   ]);
   const period = f.from === f.to ? formatDate(new Date(`${f.from}T00:00:00Z`)) : `${formatDate(new Date(`${f.from}T00:00:00Z`))} to ${formatDate(new Date(`${f.to}T00:00:00Z`))}`;
   return xlsxResponse(`attendance-${f.from}${f.from === f.to ? "" : `-to-${f.to}`}.xlsx`, [

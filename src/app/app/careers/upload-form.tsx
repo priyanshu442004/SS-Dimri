@@ -3,11 +3,12 @@
 import { useRef, useState, useTransition, type DragEvent, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { clsx } from "clsx";
-import { CircleAlert, FileText, MailCheck, RotateCcw, ScanText, Sparkles, TriangleAlert, UploadCloud, UserRound, Users, X } from "lucide-react";
+import { BriefcaseBusiness, CircleAlert, FileText, MailCheck, RotateCcw, ScanText, Sparkles, TriangleAlert, UploadCloud, UserRound, X } from "lucide-react";
 import { inputCls, type FormState } from "@/components/form";
 import { buttonClass } from "@/components/ui";
 import { toast } from "@/components/toaster";
 import type { EmailCandidate } from "@/lib/careers/email-extract";
+import { REFERRER_PHONE } from "@/lib/domain/job-openings";
 import { scanResumeAction, submitResumeAction, type ScanState } from "./actions";
 
 // Upload one resume. As soon as a file is chosen it is read on the server and the email address in
@@ -20,6 +21,9 @@ import { scanResumeAction, submitResumeAction, type ScanState } from "./actions"
 const ACCEPT = ".pdf,.docx,.jpg,.jpeg,.png,.webp";
 const MB = 1024 * 1024;
 const OTHER = "__other__";
+const GENERAL = "__none__";
+
+export type UploadPosition = { id: string; title: string; designation: string };
 
 type Scan = NonNullable<ScanState["scan"]>;
 
@@ -34,7 +38,11 @@ function hintFor(c: EmailCandidate): string | null {
   return null;
 }
 
-export function UploadForm({ selfName, team }: { selfName: string; team: string[] }) {
+/**
+ * `positions`: the open positions to choose from; `fixed`: the position whose page this form is on
+ * (feedback 1 Dec 2026 — resumes are uploaded against an open position).
+ */
+export function UploadForm({ selfName, team, positions = [], fixed }: { selfName: string; team: string[]; positions?: UploadPosition[]; fixed?: UploadPosition }) {
   const router = useRouter();
   const formRef = useRef<HTMLFormElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -48,8 +56,12 @@ export function UploadForm({ selfName, team }: { selfName: string; team: string[
   const [typed, setTyped] = useState("");
   const [checked, setChecked] = useState(false);
   const [name, setName] = useState("");
-  const [referredBy, setReferredBy] = useState<"SELF" | "OTHER">("SELF");
+  const [position, setPosition] = useState<string>(fixed?.id ?? "");
+  const [shared, setShared] = useState(false);
   const [referrer, setReferrer] = useState("");
+  const [refPhone, setRefPhone] = useState("");
+  const [refAddress, setRefAddress] = useState("");
+  const [refOther, setRefOther] = useState("");
   const [errors, setErrors] = useState<Record<string, string | undefined>>({});
   const [done, setDone] = useState<string | null>(null);
 
@@ -63,7 +75,8 @@ export function UploadForm({ selfName, team }: { selfName: string; team: string[
   function reset() {
     formRef.current?.reset();
     setFile(null); setScan(null); setScanError(null); setChoice(""); setTyped(""); setChecked(false);
-    setName(""); setReferredBy("SELF"); setReferrer(""); setErrors({});
+    setName(""); setShared(false); setReferrer(""); setRefPhone(""); setRefAddress(""); setRefOther(""); setErrors({});
+    if (!fixed) setPosition("");
     if (inputRef.current) inputRef.current.value = "";
   }
 
@@ -106,11 +119,13 @@ export function UploadForm({ selfName, team }: { selfName: string; team: string[
   function submit(e: FormEvent<HTMLFormElement>, confirmed = false) {
     e.preventDefault();
     const errs: Record<string, string> = {};
+    if (!fixed && positions.length > 0 && !position) errs.positionId = "Choose the position this candidate is for";
     if (!file) errs.resume = "Choose the resume file";
     if (!email) errs.candidateEmail = candidates.length > 1 ? "Choose the candidate's email address" : "Enter the candidate's email address";
     if (needsCheck && !checked) errs.checked = "Tick that you checked this address against the resume";
     if (name.trim().length < 2) errs.candidateName = "Enter the candidate's name";
-    if (referredBy === "OTHER" && referrer.trim().length < 2) errs.referrerName = "Enter who referred this candidate";
+    if (shared && referrer.trim().length < 2) errs.referrerName = "Enter the name of the person who shared this resume";
+    if (shared && !REFERRER_PHONE.test(refPhone.replace(/[\s-]/g, ""))) errs.referrerPhone = "Enter their mobile number (10 digits)";
     setErrors(errs);
     if (Object.keys(errs).length) { toast(Object.values(errs)[0], "error"); return; }
     send(confirmed);
@@ -121,8 +136,14 @@ export function UploadForm({ selfName, team }: { selfName: string; team: string[
     fd.set("resume", file!);
     fd.set("candidateEmail", email);
     fd.set("candidateName", name.trim());
-    fd.set("referredBy", referredBy);
-    if (referredBy === "OTHER") fd.set("referrerName", referrer.trim());
+    fd.set("referredBy", shared ? "OTHER" : "SELF");
+    if (position && position !== GENERAL) fd.set("positionId", position);
+    if (shared) {
+      fd.set("referrerName", referrer.trim());
+      fd.set("referrerPhone", refPhone.trim());
+      if (refAddress.trim()) fd.set("referrerAddress", refAddress.trim());
+      if (refOther.trim()) fd.set("referrerOther", refOther.trim());
+    }
     if (needsCheck && checked) fd.set("addressChecked", "on");
     if (confirmed) fd.set("confirmed", "on");
     startSend(async () => {
@@ -152,6 +173,24 @@ export function UploadForm({ selfName, team }: { selfName: string; team: string[
           <button type="button" onClick={() => setDone(null)} aria-label="Dismiss" className="text-ok/70 hover:text-ok"><X className="size-4" /></button>
         </div>
       )}
+
+      {/* 0 · the open position */}
+      {fixed ? (
+        <p className="flex items-center gap-2 rounded-xl border border-brand-100 bg-brand-50/60 px-3 py-2.5 text-sm">
+          <BriefcaseBusiness className="size-4 shrink-0 text-brand-700" aria-hidden />
+          <span className="min-w-0">For the position <strong className="text-ink">{fixed.title}</strong> <span className="text-muted">· {fixed.designation}</span></span>
+        </p>
+      ) : positions.length > 0 ? (
+        <label className="block text-sm">
+          <span className="mb-1.5 flex items-center gap-1.5 font-medium"><BriefcaseBusiness className="size-4 text-muted" aria-hidden /> Open position <span className="text-danger">*</span></span>
+          <select value={position} onChange={(e) => setPosition(e.target.value)} aria-invalid={!!errors.positionId} className={inputCls}>
+            <option value="">Choose the position this candidate is for…</option>
+            {positions.map((p) => <option key={p.id} value={p.id}>{p.title} — {p.designation}</option>)}
+            <option value={GENERAL}>Not for a listed position (general resume)</option>
+          </select>
+          {errors.positionId && <span className="mt-1 block text-xs text-danger">{errors.positionId}</span>}
+        </label>
+      ) : null}
 
       {/* 1 · the file */}
       <div>
@@ -268,24 +307,37 @@ export function UploadForm({ selfName, team }: { selfName: string; team: string[
           </label>
           {scan?.phone && <p className="-mt-2 text-xs text-muted">Phone found in the resume: <span className="font-mono text-ink">{scan.phone}</span> (saved with it)</p>}
 
-          <fieldset>
-            <legend className="mb-1.5 text-sm font-medium">Referred by <span className="text-danger">*</span></legend>
-            <div className="relative grid grid-cols-2 rounded-xl border border-line bg-subtle p-1" role="radiogroup">
-              <span aria-hidden className={clsx("absolute inset-y-1 left-1 w-[calc(50%-4px)] rounded-lg bg-surface shadow-[0_2px_8px_-3px_rgb(15_29_51/.3)] transition-transform duration-300 [transition-timing-function:var(--ease-spring)]", referredBy === "OTHER" && "translate-x-full")} />
-              {([["SELF", "Self", UserRound], ["OTHER", "Someone else", Users]] as const).map(([v, label, Icon]) => (
-                <label key={v} className={clsx("relative z-10 flex cursor-pointer items-center justify-center gap-1.5 rounded-lg py-2 text-sm font-medium transition-colors", referredBy === v ? "text-ink" : "text-muted hover:text-ink")}>
-                  <input type="radio" name="referredByChoice" value={v} checked={referredBy === v} onChange={() => setReferredBy(v)} className="sr-only" />
-                  <Icon className="size-4" aria-hidden /> {label}
-                </label>
-              ))}
-            </div>
-            {referredBy === "SELF" ? (
-              <p className="mt-1.5 text-xs text-muted">Saved as referred by <strong className="text-ink">{selfName}</strong>.</p>
+          <fieldset className="rounded-xl border border-line p-3">
+            <legend className="px-1 text-sm font-medium">Referral</legend>
+            <label className="flex cursor-pointer items-start gap-2.5 text-sm">
+              <input type="checkbox" checked={shared} onChange={(e) => setShared(e.target.checked)} className="mt-0.5 size-4 accent-brand-700" />
+              <span><span className="font-medium text-ink">Is this resume shared by someone else?</span>
+                <span className="block text-xs text-muted">Tick if a friend, client or anyone else gave you this resume.</span></span>
+            </label>
+            {!shared ? (
+              <p className="mt-2 flex items-center gap-1.5 text-xs text-muted"><UserRound className="size-3.5" aria-hidden />The administrator sees this candidate as referred by you, <strong className="text-ink">{selfName}</strong>.</p>
             ) : (
-              <div className="cv-reveal mt-2">
-                <input value={referrer} onChange={(e) => setReferrer(e.target.value)} list="careers-team" maxLength={200} placeholder="Name of the person who referred this candidate" aria-label="Referred by" aria-invalid={!!errors.referrerName} className={inputCls} />
-                <datalist id="careers-team">{team.map((t) => <option key={t} value={t} />)}</datalist>
-                {errors.referrerName && <p className="mt-1 text-xs text-danger">{errors.referrerName}</p>}
+              <div className="cv-reveal mt-3 space-y-3">
+                <label className="block text-sm">
+                  <span className="mb-1 block font-medium">Their name <span className="text-danger">*</span></span>
+                  <input value={referrer} onChange={(e) => setReferrer(e.target.value)} list="careers-team" maxLength={200} placeholder="Who shared the resume" aria-invalid={!!errors.referrerName} className={inputCls} />
+                  <datalist id="careers-team">{team.map((t) => <option key={t} value={t} />)}</datalist>
+                  {errors.referrerName && <span className="mt-1 block text-xs text-danger">{errors.referrerName}</span>}
+                </label>
+                <label className="block text-sm">
+                  <span className="mb-1 block font-medium">Mobile number <span className="text-danger">*</span></span>
+                  <input type="tel" inputMode="tel" value={refPhone} onChange={(e) => setRefPhone(e.target.value.replace(/[^\d+\s-]/g, "").slice(0, 16))} placeholder="10-digit mobile" autoComplete="off" aria-invalid={!!errors.referrerPhone} className={clsx(inputCls, "font-mono")} />
+                  {errors.referrerPhone && <span className="mt-1 block text-xs text-danger">{errors.referrerPhone}</span>}
+                </label>
+                <label className="block text-sm">
+                  <span className="mb-1 block font-medium">Address <span className="font-normal text-muted">(optional)</span></span>
+                  <textarea value={refAddress} onChange={(e) => setRefAddress(e.target.value)} rows={2} maxLength={500} placeholder="City / area or full address" className={inputCls} />
+                </label>
+                <label className="block text-sm">
+                  <span className="mb-1 block font-medium">Other contact details <span className="font-normal text-muted">(optional)</span></span>
+                  <input value={refOther} onChange={(e) => setRefOther(e.target.value)} maxLength={500} placeholder="e.g. email, relation to the candidate, company" className={inputCls} />
+                </label>
+                <p className="text-xs text-muted">Saved with the resume so the administrator knows who actually shared it. It is still shown as uploaded by you.</p>
               </div>
             )}
           </fieldset>

@@ -19,14 +19,16 @@ export const DETAILS_ASKED = [
   "Current Location",
 ];
 
-export function resumeAckEmail(v: { name: string; firm: string; ref: string }) {
+export function resumeAckEmail(v: { name: string; firm: string; ref: string; position?: string | null }) {
+  // Put forward for an open position (feedback 1 Dec 2026): the candidate is told which one.
+  const thanks = v.position ? `Thank you for sharing your resume with us for the position of ${v.position}.` : "Thank you for sharing your resume with us.";
   const team = `${v.firm} Recruitment Team`;
   const subject = `Thank you for sharing your resume – ${v.firm} [Ref ${v.ref}]`;
   const text = `Dear ${v.name},
 
 Greetings from ${team}!
 
-Thank you for sharing your resume with us.
+${thanks}
 
 To help us evaluate your profile for relevant opportunities, please reply to this email with the following details:
 
@@ -45,7 +47,7 @@ ${team}`;
 <tr><td style="padding:24px;font-size:15px;line-height:1.6">
 <p style="margin:0 0 14px">Dear ${esc(v.name)},</p>
 <p style="margin:0 0 14px">Greetings from ${esc(team)}!</p>
-<p style="margin:0 0 14px">Thank you for sharing your resume with us.</p>
+<p style="margin:0 0 14px">${esc(thanks)}</p>
 <p style="margin:0 0 10px">To help us evaluate your profile for relevant opportunities, please reply to this email with the following details:</p>
 <ul style="margin:0 0 14px;padding-left:20px">${DETAILS_ASKED.map((d) => `<li style="margin:2px 0">${esc(d)}</li>`).join("")}</ul>
 <p style="margin:0 0 14px">Your response will help us understand your preferences and coordinate suitable opportunities and interviews.</p>
