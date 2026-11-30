@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { CSSProperties } from "react";
 import { ArrowUpRight, BriefcaseBusiness, IndianRupee, Paperclip, Plus } from "lucide-react";
-import { formatDate } from "@/lib/dates";
+import { dateOnly, formatDate, isoDateInTz } from "@/lib/dates";
 import { Badge, EmptyState, LinkButton } from "@/components/ui";
 import { POSITION_STATUSES, salaryText } from "@/lib/domain/job-openings";
 import type { listPositions } from "@/lib/services/job-openings";
@@ -10,7 +10,8 @@ type Row = Awaited<ReturnType<typeof listPositions>>[number];
 const TONE = { OPEN: "ok", DRAFT: "neutral", CLOSED: "danger" } as const;
 
 /** The "Open positions" tab of Careers: a card per position, opening its page (details + upload). */
-export function PositionsList({ rows, admin }: { rows: Row[]; admin: boolean }) {
+export function PositionsList({ rows, admin, tz }: { rows: Row[]; admin: boolean; tz: string }) {
+  const day = (d: Date) => formatDate(dateOnly(isoDateInTz(d, tz)));
   if (!rows.length) {
     return (
       <EmptyState kind="documents" title={admin ? "No open positions yet" : "No open positions right now"}
@@ -38,7 +39,7 @@ export function PositionsList({ rows, admin }: { rows: Row[]; admin: boolean }) 
             <p className="mt-3 flex items-center gap-1.5 text-sm text-ink"><IndianRupee className="size-3.5 text-muted" aria-hidden />{salaryText(p.salaryMin, p.salaryMax, p.salaryPeriod)}</p>
             <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-muted">{p.description}</p>
             <div className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-1 pt-3 text-xs text-muted">
-              <span>{p.publishedAt ? `Posted ${formatDate(p.publishedAt)}` : `Created ${formatDate(p.createdAt)}`}</span>
+              <span>{p.publishedAt ? `Posted ${day(p.publishedAt)}` : `Created ${day(p.createdAt)}`}</span>
               {p.jdFile && !p.jdFile.deletedAt && <span className="inline-flex items-center gap-1"><Paperclip className="size-3" aria-hidden />JD attached</span>}
               <span>{admin ? `${p.resumes} resume${p.resumes === 1 ? "" : "s"}` : p.resumes ? `You uploaded ${p.resumes}` : ""}</span>
               <span className="ml-auto inline-flex items-center gap-1 font-medium text-brand-700">{p.status === "OPEN" ? "View & upload resume" : "View"} <ArrowUpRight className="size-3.5" aria-hidden /></span>

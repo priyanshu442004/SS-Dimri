@@ -133,7 +133,7 @@ export default async function CareersPage({ searchParams }: { searchParams: Prom
             { key: "mine", label: "My uploads", href: "/app/careers?tab=mine" },
           ]} />
 
-          {tab === "positions" ? <PositionsList rows={positions} admin={admin} /> : <>
+          {tab === "positions" ? <PositionsList rows={positions} admin={admin} tz={tz} /> : <>
 
           {admin && stats && tab === "all" && (
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">

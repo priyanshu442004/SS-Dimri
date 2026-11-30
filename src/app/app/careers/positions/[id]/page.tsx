@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { ArrowUpRight, BriefcaseBusiness, FileText, IndianRupee, PencilLine, Send, Users } from "lucide-react";
 import { prisma } from "@/lib/db";
 import { requireCapability } from "@/lib/session";
-import { formatDate, formatDateTime } from "@/lib/dates";
+import { dateOnly, formatDate, formatDateTime, isoDateInTz } from "@/lib/dates";
 import { ActionButton } from "@/components/action-button";
 import { Avatar, Badge, Card, EmptyState, LinkButton, Notice, PageHeader, Table, Td, Th } from "@/components/ui";
 import { POSITION_STATUSES, salaryText } from "@/lib/domain/job-openings";
@@ -62,7 +62,7 @@ export default async function PositionPage({ params, searchParams }: { params: P
             <dl className="grid grid-cols-1 gap-x-6 gap-y-3 text-sm sm:grid-cols-3">
               <div><dt className="text-xs text-muted">Designation</dt><dd className="font-medium text-ink">{p.designation}</dd></div>
               <div><dt className="text-xs text-muted">Expected salary</dt><dd className="flex items-center gap-1 font-medium text-ink"><IndianRupee className="size-3.5 text-muted" aria-hidden />{salaryText(p.salaryMin, p.salaryMax, p.salaryPeriod)}</dd></div>
-              <div><dt className="text-xs text-muted">{p.publishedAt ? "Posted" : "Created"}</dt><dd className="text-ink">{formatDate(p.publishedAt ?? p.createdAt)}{admin && p.createdBy ? <span className="text-muted"> · by {p.createdBy.name}</span> : null}</dd></div>
+              <div><dt className="text-xs text-muted">{p.publishedAt ? "Posted" : "Created"}</dt><dd className="text-ink">{formatDate(dateOnly(isoDateInTz(p.publishedAt ?? p.createdAt, tz)))}{admin && p.createdBy ? <span className="text-muted"> · by {p.createdBy.name}</span> : null}</dd></div>
             </dl>
             {jd && (
               <a href={`/api/files/${jd.id}`} target="_blank" rel="noreferrer" className="mt-4 flex items-center gap-3 rounded-xl border border-line bg-paper/60 px-3 py-2.5 transition-colors hover:border-ink/25">

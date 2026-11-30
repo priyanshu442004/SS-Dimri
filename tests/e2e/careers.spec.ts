@@ -117,7 +117,7 @@ test("a team member uploads a resume: the address is read from it, and their his
   await expect(page.getByText("Found in the resume", { exact: true })).toBeVisible();
   await expect(page.getByLabel("Candidate's name")).toHaveValue("Asha Rawat");
   await expect(page.getByText("+919811122334")).toBeVisible();
-  await expect(page.getByText(/Saved as referred by/)).toBeVisible();
+  await expect(page.getByText(/sees this candidate as referred by you/)).toBeVisible();
   await page.getByRole("button", { name: "Upload & email candidate" }).click();
   await expect(page.getByText(/Resume saved/).first()).toBeVisible();
   // History: the upload with its time, the address the email went to, and "Self".
@@ -145,8 +145,9 @@ test("several addresses: nothing is chosen for them; the referee's is marked; re
   await expect(page.getByText("This resume has 2 addresses")).toBeVisible();
   await shot(page, "1-staff-choose-address");
   await expect(page.getByText(/References section/)).toBeVisible();
-  await page.getByRole("radio", { name: "Someone else" }).check({ force: true });
-  await page.getByLabel("Referred by").fill("Deepak Bisht");
+  await page.getByRole("checkbox", { name: /Is this resume shared by someone else/ }).check();
+  await page.getByPlaceholder("Who shared the resume").fill("Deepak Bisht");
+  await page.getByPlaceholder("10-digit mobile").fill("9811122334");
   await page.getByRole("button", { name: "Upload & email candidate" }).click();
   await expect(page.getByText("Choose the candidate's email address").first()).toBeVisible(); // not sent without a choice
   await page.getByRole("radio", { name: new RegExp(own.replace(/[.]/g, "\\.")) }).check();
@@ -179,7 +180,7 @@ test("the administrator sees every resume, who uploaded and who referred it, and
   await expect(page.getByRole("link", { name: /All resumes/ })).toBeVisible();
   const row = page.locator("tr").filter({ hasText: "Meera Iyer" }).filter({ hasText: "Deepak Bisht" });
   await expect(row).toContainText("Deepak Bisht");
-  await expect(row).toContainText("Referred by someone else");
+  await expect(row).toContainText("Shared by someone else");
   await expect(row).toContainText("Sonu Kumar"); // uploaded by
   await expect(page.locator("tr").filter({ hasText: "Asha Rawat" })).toContainText("Self");
   await shot(page, "2-admin-list");

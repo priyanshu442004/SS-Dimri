@@ -294,7 +294,7 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
                           : nowMin < schedule.overtimeAfter && <Link href="/app/attendance?tab=requests&kind=OVERTIME" className="font-medium text-brand-700 hover:underline">Need to stay after {hhmm(schedule.overtimeAfter)}?</Link>}
                       </div>
                       {onLunch && <p className="mb-3 rounded-lg bg-info-bg px-3 py-2 text-xs text-info">You are on lunch: marking out also ends your lunch break.</p>}
-                      <MarkCard action={markAction.bind(null, "out")} kind="out" showLateReason={false} labels={outLabels} clients={clientNames} firmStart={policyRow.officeStart} photo={policyRow.attendancePhoto} defaultLocation={todayRec!.workLocation} defaultPlace={todayRec!.workPlace} warning={outWarning}
+                      <MarkCard action={markAction.bind(null, "out")} kind="out" showLateReason={false} labels={outLabels} clients={clientNames} firmStart={policyRow.officeStart} photo={policyRow.attendancePhoto} defaultLocation={todayRec?.workLocation ?? null} defaultPlace={todayRec?.workPlace ?? null} warning={outWarning}
                         early={{ endsAt: zonedDateTime(today, schedule.end, tz).getTime(), endText: hhmm(schedule.end), halfDayAt: zonedDateTime(today, schedule.halfDayBefore, tz).getTime(), halfDayText: hhmm(schedule.halfDayBefore), permission: early ? (early.status === "APPROVED" ? "APPROVED" : early.status === "PENDING" ? "PENDING" : early.status === "REJECTED" ? "REJECTED" : null) : null, permissionAt: early?.atTime ?? null, tz }} />
                     </DayStep>
                   </DayFlow>
