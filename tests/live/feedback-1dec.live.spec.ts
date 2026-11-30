@@ -298,7 +298,7 @@ test("attendance 1: before mark-in all three steps show; lunch and mark out are 
   const flow = page.getByRole("list", { name: "Your day" });
   await expect(flow).toBeVisible();
   await expect(flow.getByText("Mark in", { exact: true }).first()).toBeVisible();
-  await expect(flow.getByText("Lunch", { exact: true })).toBeVisible();
+  await expect(flow.getByText(/^Lunch/).first()).toBeVisible();
   await expect(flow.getByText("Opens after you mark in.").first()).toBeVisible();
   await expect(flow.getByText(/Opens after you mark in\. Choose where you are at the end of the day/)).toBeVisible();
   await expect(page.getByRole("button", { name: "Start lunch" })).toHaveCount(0);

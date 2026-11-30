@@ -55,9 +55,11 @@ export function MarkCard({ action, kind, showLateReason, labels, clients, defaul
   // The "leaving before your day ends?" dialog: opened by the page's own check, or by the server's.
   const [ask, setAsk] = useState<{ at: number; serverText?: string } | null>(null);
   // A question from the server (marking out before the day's end) opens the dialog instead of a toast.
-  const [state, formAction, pending] = useActionState(async (prev: FormState, fd: FormData) => {
+  const [, formAction, pending] = useActionState(async (prev: FormState, fd: FormData) => {
     const r = await action(prev, fd);
     if (r.confirm) setAsk({ at: clockNow(), serverText: r.confirm });
+    // Announced here, not in an effect: after a mark the step closes and this form leaves the page.
+    else if (r.message) toast(r.message, r.ok === false ? "error" : "success");
     return r;
   }, {});
   const formRef = useRef<HTMLFormElement>(null);
@@ -66,10 +68,6 @@ export function MarkCard({ action, kind, showLateReason, labels, clients, defaul
   const [locError, setLocError] = useState<string | null>(null);
   const [where, setWhere] = useState<Location | "">(defaultLocation ?? (kind === "in" ? "" : "OFFICE"));
   const id = useId();
-  // The saved / failed result is announced as a toast.
-  useEffect(() => {
-    if (!state.confirm && state.message) toast(state.message, state.ok === false ? "error" : "success");
-  }, [state]);
 
   function setConfirmEarly(on: boolean) {
     const input = formRef.current?.elements.namedItem("confirmEarly") as HTMLInputElement | null;
