@@ -55,8 +55,12 @@ export function MarkCard({ action, kind, showLateReason, labels, clients, defaul
   // The "leaving before your day ends?" dialog: opened by the page's own check, or by the server's.
   const [ask, setAsk] = useState<{ at: number; serverText?: string } | null>(null);
   // A question from the server (marking out before the day's end) opens the dialog instead of a toast.
+  // "Yes, mark out" was pressed: sent with the next submit (a ref, so no re-render can reset it).
+  const leaveConfirmed = useRef(false);
   const [, formAction, pending] = useActionState(async (prev: FormState, fd: FormData) => {
+    if (leaveConfirmed.current) fd.set("confirmEarly", "on");
     const r = await action(prev, fd);
+    leaveConfirmed.current = false;
     if (r.confirm) setAsk({ at: clockNow(), serverText: r.confirm });
     // Announced here, not in an effect: after a mark the step closes and this form leaves the page.
     else if (r.message) toast(r.message, r.ok === false ? "error" : "success");
@@ -70,8 +74,7 @@ export function MarkCard({ action, kind, showLateReason, labels, clients, defaul
   const id = useId();
 
   function setConfirmEarly(on: boolean) {
-    const input = formRef.current?.elements.namedItem("confirmEarly") as HTMLInputElement | null;
-    if (input) input.value = on ? "on" : "";
+    leaveConfirmed.current = on;
   }
 
   /** The button: checks the form, asks before an early mark-out, then reads the location and sends. */
@@ -138,7 +141,6 @@ export function MarkCard({ action, kind, showLateReason, labels, clients, defaul
     <form ref={formRef} onSubmit={onSubmit} className="space-y-3">
       <input type="hidden" name="latitude" />
       <input type="hidden" name="longitude" />
-      {kind === "out" && <input type="hidden" name="confirmEarly" defaultValue="" />}
       <fieldset>
         <legend className="mb-1.5 text-sm font-medium">{kind === "in" ? "Where are you working today?" : "Where are you marking out from?"}</legend>
         {kind === "out" && <p className="-mt-1 mb-2 text-xs text-muted">Where you are now — it can be different from where you marked in.</p>}
