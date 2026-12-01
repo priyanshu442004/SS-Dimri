@@ -265,10 +265,12 @@ test("8. a notice creates its reply task; an office bill shows on the calendar a
   const page = pages.owner;
   const reply = iso(plusDays(T, 5));
   await page.goto("/app/reminders?tab=notices");
-  await page.getByLabel("Client").first().click();
+  // The form's client picker (the filter bar above also has a "Client" box).
+  await page.getByRole("combobox", { name: "Client" }).click();
   await page.keyboard.type(alpha.slice(0, 12));
   await page.getByRole("option", { name: new RegExp(alpha) }).first().click();
-  await page.getByLabel("Department").selectOption("GST");
+  const form = page.locator("form", { has: page.getByRole("button", { name: "Record notice" }) });
+  await form.getByLabel("Department").selectOption("GST");
   await page.getByLabel("Section / form").fill("ASMT-10");
   await page.getByLabel("Reply due by").fill(reply);
   await page.getByRole("button", { name: "Record notice" }).click();
