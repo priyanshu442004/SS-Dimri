@@ -10,12 +10,13 @@ import { Card, Stat } from "@/components/ui";
 import { Deadlines, Greeting, ReviewQueue, StatutoryDue, TeamToday } from "../dashboard-sections";
 import { teamToday } from "@/lib/services/team-today";
 import { AiAssistant } from "./ai-assistant";
+import { DueCalendarSection } from "../due-calendar-section";
 import { can } from "@/lib/permissions";
 
 const inr = (n: number) => `₹ ${n.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
 
 /** The firm dashboard: the main dashboard for owners and administrators (the AI Reporting login gets the Business 360° dashboard). */
-export async function ClassicDashboard({ ctx }: { ctx: AppContext }) {
+export async function ClassicDashboard({ ctx, month }: { ctx: AppContext; month?: string | string[] }) {
   const [o, lead, charts, myAttendance, today] = await Promise.all([
     orgOverview(ctx),
     leadOverview(ctx, "org"),
@@ -29,6 +30,7 @@ export async function ClassicDashboard({ ctx }: { ctx: AppContext }) {
     <>
       {<Greeting ctx={ctx} subtitle={`${ctx.role === "OWNER" ? "Firm owner" : "Administrator"} dashboard · ${ctx.organization.tradeName}`} />}
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3"><div className="min-w-60 flex-1 sm:max-w-sm"><Stat label="My attendance" value={myAttendance?.timeIn ? (myAttendance.timeOut ? "Done for today" : `In ${formatTime(myAttendance.timeIn, ctx.organization.timezone)}`) : "Not marked"} hint={myAttendance?.timeIn ? undefined : "Open to mark in"} href="/app/attendance" icon={<CalendarCheck2 />} tone={myAttendance?.timeIn ? "ok" : "warn"} /></div><AiAssistant chat={can(ctx, "assistant.use")} /></div>
+      <DueCalendarSection ctx={ctx} month={month} />
       {section("Needs attention")}
       <div className="mb-8 grid grid-cols-2 gap-3 md:grid-cols-4">
         <Stat label="Clients pending approval" value={c.PENDING_APPROVAL ?? 0} href="/app/clients?status=PENDING_APPROVAL" icon={<Building2 />} tone={c.PENDING_APPROVAL ? "warn" : "neutral"} />

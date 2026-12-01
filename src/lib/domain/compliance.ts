@@ -19,16 +19,22 @@ export function daysRemaining(dueDate: Date, today: Date) {
   return Math.round((dueDate.getTime() - today.getTime()) / DAY);
 }
 
-export function complianceStatus(e: { dueDate: Date; actionTaken: boolean; reminderLeadDays: number }, today: Date): ComplianceStatus {
+/**
+ * Rows created by the compliance rules carry the firm's internal due date (statutory − 2 days): they are
+ * overdue (red) once it has passed, and escalated to the final reviewer once the statutory date has passed.
+ * Rows added by hand have only the statutory date.
+ */
+export function complianceStatus(e: { dueDate: Date; internalDueDate?: Date | null; actionTaken: boolean; reminderLeadDays: number }, today: Date): ComplianceStatus {
   if (e.actionTaken) return "COMPLETED";
-  const d = daysRemaining(e.dueDate, today);
+  const d = daysRemaining(e.internalDueDate ?? e.dueDate, today);
   if (d < 0) return "OVERDUE";
   if (d <= ESCALATION_DAYS) return "DUE_THIS_WEEK";
   return d <= e.reminderLeadDays ? "UPCOMING" : "OK";
 }
 
-export function isEscalated(e: { dueDate: Date; actionTaken: boolean }, today: Date) {
-  return !e.actionTaken && daysRemaining(e.dueDate, today) <= ESCALATION_DAYS;
+export function isEscalated(e: { dueDate: Date; internalDueDate?: Date | null; actionTaken: boolean }, today: Date) {
+  if (e.actionTaken) return false;
+  return e.internalDueDate ? daysRemaining(e.dueDate, today) < 0 : daysRemaining(e.dueDate, today) <= ESCALATION_DAYS;
 }
 
 export const COMPLIANCE_FREQUENCIES = ["Monthly", "Quarterly", "Half-Yearly", "Annual", "One-Time"] as const;
@@ -55,6 +61,6 @@ export function normalizeFrequency(raw: string | null | undefined): string {
   if (f.startsWith("month")) return "Monthly";
   if (f.startsWith("quarter")) return "Quarterly";
   if (f.startsWith("half")) return "Half-Yearly";
-  if (f.startsWith("annual")) return "Annual";
+  if (f.startsWith("annual") || f.startsWith("every")) return "Annual";
   return "One-Time";
 }

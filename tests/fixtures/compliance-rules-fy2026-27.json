@@ -1,0 +1,1306 @@
+[
+ {
+  "code": "GSTR1",
+  "period": "April",
+  "due": "2026-05-11",
+  "lead": 10,
+  "internal": "2026-05-09",
+  "task": "2026-05-01"
+ },
+ {
+  "code": "GSTR1",
+  "period": "May",
+  "due": "2026-06-11",
+  "lead": 10,
+  "internal": "2026-06-09",
+  "task": "2026-06-01"
+ },
+ {
+  "code": "GSTR1",
+  "period": "June",
+  "due": "2026-07-11",
+  "lead": 10,
+  "internal": "2026-07-09",
+  "task": "2026-07-01"
+ },
+ {
+  "code": "GSTR1",
+  "period": "July",
+  "due": "2026-08-11",
+  "lead": 10,
+  "internal": "2026-08-08",
+  "task": "2026-08-01"
+ },
+ {
+  "code": "GSTR1",
+  "period": "August",
+  "due": "2026-09-11",
+  "lead": 10,
+  "internal": "2026-09-09",
+  "task": "2026-09-01"
+ },
+ {
+  "code": "GSTR1",
+  "period": "September",
+  "due": "2026-10-11",
+  "lead": 10,
+  "internal": "2026-10-09",
+  "task": "2026-10-01"
+ },
+ {
+  "code": "GSTR1",
+  "period": "October",
+  "due": "2026-11-11",
+  "lead": 10,
+  "internal": "2026-11-09",
+  "task": "2026-10-31"
+ },
+ {
+  "code": "GSTR1",
+  "period": "November",
+  "due": "2026-12-11",
+  "lead": 10,
+  "internal": "2026-12-09",
+  "task": "2026-12-01"
+ },
+ {
+  "code": "GSTR1",
+  "period": "December",
+  "due": "2027-01-11",
+  "lead": 10,
+  "internal": "2027-01-09",
+  "task": "2027-01-01"
+ },
+ {
+  "code": "GSTR1",
+  "period": "January",
+  "due": "2027-02-11",
+  "lead": 10,
+  "internal": "2027-02-09",
+  "task": "2027-02-01"
+ },
+ {
+  "code": "GSTR1",
+  "period": "February",
+  "due": "2027-03-11",
+  "lead": 10,
+  "internal": "2027-03-09",
+  "task": "2027-03-01"
+ },
+ {
+  "code": "GSTR1",
+  "period": "March",
+  "due": "2027-04-11",
+  "lead": 10,
+  "internal": "2027-04-09",
+  "task": "2027-04-01"
+ },
+ {
+  "code": "GSTR1Q",
+  "period": "Apr–Jun",
+  "due": "2026-07-13",
+  "lead": 10,
+  "internal": "2026-07-11",
+  "task": "2026-07-03"
+ },
+ {
+  "code": "GSTR1Q",
+  "period": "Jul–Sep",
+  "due": "2026-10-13",
+  "lead": 10,
+  "internal": "2026-10-10",
+  "task": "2026-10-03"
+ },
+ {
+  "code": "GSTR1Q",
+  "period": "Oct–Dec",
+  "due": "2027-01-13",
+  "lead": 10,
+  "internal": "2027-01-11",
+  "task": "2027-01-02"
+ },
+ {
+  "code": "GSTR1Q",
+  "period": "Jan–Mar",
+  "due": "2027-04-13",
+  "lead": 10,
+  "internal": "2027-04-10",
+  "task": "2027-04-03"
+ },
+ {
+  "code": "IFF",
+  "period": "April",
+  "due": "2026-05-13",
+  "lead": 7,
+  "internal": "2026-05-11",
+  "task": "2026-05-06"
+ },
+ {
+  "code": "IFF",
+  "period": "May",
+  "due": "2026-06-13",
+  "lead": 7,
+  "internal": "2026-06-11",
+  "task": "2026-06-06"
+ },
+ {
+  "code": "IFF",
+  "period": "July",
+  "due": "2026-08-13",
+  "lead": 7,
+  "internal": "2026-08-11",
+  "task": "2026-08-06"
+ },
+ {
+  "code": "IFF",
+  "period": "August",
+  "due": "2026-09-13",
+  "lead": 7,
+  "internal": "2026-09-11",
+  "task": "2026-09-05"
+ },
+ {
+  "code": "IFF",
+  "period": "October",
+  "due": "2026-11-13",
+  "lead": 7,
+  "internal": "2026-11-11",
+  "task": "2026-11-06"
+ },
+ {
+  "code": "IFF",
+  "period": "November",
+  "due": "2026-12-13",
+  "lead": 7,
+  "internal": "2026-12-11",
+  "task": "2026-12-05"
+ },
+ {
+  "code": "IFF",
+  "period": "January",
+  "due": "2027-02-13",
+  "lead": 7,
+  "internal": "2027-02-11",
+  "task": "2027-02-06"
+ },
+ {
+  "code": "IFF",
+  "period": "February",
+  "due": "2027-03-13",
+  "lead": 7,
+  "internal": "2027-03-11",
+  "task": "2027-03-06"
+ },
+ {
+  "code": "GSTR3B",
+  "period": "April",
+  "due": "2026-05-20",
+  "lead": 9,
+  "internal": "2026-05-18",
+  "task": "2026-05-11"
+ },
+ {
+  "code": "GSTR3B",
+  "period": "May",
+  "due": "2026-06-20",
+  "lead": 9,
+  "internal": "2026-06-18",
+  "task": "2026-06-11"
+ },
+ {
+  "code": "GSTR3B",
+  "period": "June",
+  "due": "2026-07-20",
+  "lead": 9,
+  "internal": "2026-07-18",
+  "task": "2026-07-11"
+ },
+ {
+  "code": "GSTR3B",
+  "period": "July",
+  "due": "2026-08-20",
+  "lead": 9,
+  "internal": "2026-08-18",
+  "task": "2026-08-11"
+ },
+ {
+  "code": "GSTR3B",
+  "period": "August",
+  "due": "2026-09-20",
+  "lead": 9,
+  "internal": "2026-09-18",
+  "task": "2026-09-11"
+ },
+ {
+  "code": "GSTR3B",
+  "period": "September",
+  "due": "2026-10-20",
+  "lead": 9,
+  "internal": "2026-10-17",
+  "task": "2026-10-10"
+ },
+ {
+  "code": "GSTR3B",
+  "period": "October",
+  "due": "2026-11-20",
+  "lead": 9,
+  "internal": "2026-11-18",
+  "task": "2026-11-11"
+ },
+ {
+  "code": "GSTR3B",
+  "period": "November",
+  "due": "2026-12-20",
+  "lead": 9,
+  "internal": "2026-12-18",
+  "task": "2026-12-11"
+ },
+ {
+  "code": "GSTR3B",
+  "period": "December",
+  "due": "2027-01-20",
+  "lead": 9,
+  "internal": "2027-01-18",
+  "task": "2027-01-11"
+ },
+ {
+  "code": "GSTR3B",
+  "period": "January",
+  "due": "2027-02-20",
+  "lead": 9,
+  "internal": "2027-02-18",
+  "task": "2027-02-11"
+ },
+ {
+  "code": "GSTR3B",
+  "period": "February",
+  "due": "2027-03-20",
+  "lead": 9,
+  "internal": "2027-03-18",
+  "task": "2027-03-11"
+ },
+ {
+  "code": "GSTR3B",
+  "period": "March",
+  "due": "2027-04-20",
+  "lead": 9,
+  "internal": "2027-04-17",
+  "task": "2027-04-10"
+ },
+ {
+  "code": "GSTR3BQ",
+  "period": "Apr–Jun",
+  "due": "2026-07-24",
+  "lead": 10,
+  "internal": "2026-07-22",
+  "task": "2026-07-14"
+ },
+ {
+  "code": "GSTR3BQ",
+  "period": "Jul–Sep",
+  "due": "2026-10-24",
+  "lead": 10,
+  "internal": "2026-10-22",
+  "task": "2026-10-14"
+ },
+ {
+  "code": "GSTR3BQ",
+  "period": "Oct–Dec",
+  "due": "2027-01-24",
+  "lead": 10,
+  "internal": "2027-01-22",
+  "task": "2027-01-14"
+ },
+ {
+  "code": "GSTR3BQ",
+  "period": "Jan–Mar",
+  "due": "2027-04-24",
+  "lead": 10,
+  "internal": "2027-04-22",
+  "task": "2027-04-14"
+ },
+ {
+  "code": "PMT06",
+  "period": "April",
+  "due": "2026-05-25",
+  "lead": 7,
+  "internal": "2026-05-23",
+  "task": "2026-05-18"
+ },
+ {
+  "code": "PMT06",
+  "period": "May",
+  "due": "2026-06-25",
+  "lead": 7,
+  "internal": "2026-06-23",
+  "task": "2026-06-18"
+ },
+ {
+  "code": "PMT06",
+  "period": "July",
+  "due": "2026-08-25",
+  "lead": 7,
+  "internal": "2026-08-22",
+  "task": "2026-08-18"
+ },
+ {
+  "code": "PMT06",
+  "period": "August",
+  "due": "2026-09-25",
+  "lead": 7,
+  "internal": "2026-09-23",
+  "task": "2026-09-18"
+ },
+ {
+  "code": "PMT06",
+  "period": "October",
+  "due": "2026-11-25",
+  "lead": 7,
+  "internal": "2026-11-23",
+  "task": "2026-11-18"
+ },
+ {
+  "code": "PMT06",
+  "period": "November",
+  "due": "2026-12-25",
+  "lead": 7,
+  "internal": "2026-12-23",
+  "task": "2026-12-18"
+ },
+ {
+  "code": "PMT06",
+  "period": "January",
+  "due": "2027-02-25",
+  "lead": 7,
+  "internal": "2027-02-23",
+  "task": "2027-02-18"
+ },
+ {
+  "code": "PMT06",
+  "period": "February",
+  "due": "2027-03-25",
+  "lead": 7,
+  "internal": "2027-03-23",
+  "task": "2027-03-18"
+ },
+ {
+  "code": "GSTR6",
+  "period": "April",
+  "due": "2026-05-13",
+  "lead": 7,
+  "internal": "2026-05-11",
+  "task": "2026-05-06"
+ },
+ {
+  "code": "GSTR6",
+  "period": "May",
+  "due": "2026-06-13",
+  "lead": 7,
+  "internal": "2026-06-11",
+  "task": "2026-06-06"
+ },
+ {
+  "code": "GSTR6",
+  "period": "June",
+  "due": "2026-07-13",
+  "lead": 7,
+  "internal": "2026-07-11",
+  "task": "2026-07-06"
+ },
+ {
+  "code": "GSTR6",
+  "period": "July",
+  "due": "2026-08-13",
+  "lead": 7,
+  "internal": "2026-08-11",
+  "task": "2026-08-06"
+ },
+ {
+  "code": "GSTR6",
+  "period": "August",
+  "due": "2026-09-13",
+  "lead": 7,
+  "internal": "2026-09-11",
+  "task": "2026-09-05"
+ },
+ {
+  "code": "GSTR6",
+  "period": "September",
+  "due": "2026-10-13",
+  "lead": 7,
+  "internal": "2026-10-10",
+  "task": "2026-10-06"
+ },
+ {
+  "code": "GSTR6",
+  "period": "October",
+  "due": "2026-11-13",
+  "lead": 7,
+  "internal": "2026-11-11",
+  "task": "2026-11-06"
+ },
+ {
+  "code": "GSTR6",
+  "period": "November",
+  "due": "2026-12-13",
+  "lead": 7,
+  "internal": "2026-12-11",
+  "task": "2026-12-05"
+ },
+ {
+  "code": "GSTR6",
+  "period": "December",
+  "due": "2027-01-13",
+  "lead": 7,
+  "internal": "2027-01-11",
+  "task": "2027-01-06"
+ },
+ {
+  "code": "GSTR6",
+  "period": "January",
+  "due": "2027-02-13",
+  "lead": 7,
+  "internal": "2027-02-11",
+  "task": "2027-02-06"
+ },
+ {
+  "code": "GSTR6",
+  "period": "February",
+  "due": "2027-03-13",
+  "lead": 7,
+  "internal": "2027-03-11",
+  "task": "2027-03-06"
+ },
+ {
+  "code": "GSTR6",
+  "period": "March",
+  "due": "2027-04-13",
+  "lead": 7,
+  "internal": "2027-04-10",
+  "task": "2027-04-06"
+ },
+ {
+  "code": "GSTR7",
+  "period": "April",
+  "due": "2026-05-10",
+  "lead": 7,
+  "internal": "2026-05-08",
+  "task": "2026-05-02"
+ },
+ {
+  "code": "GSTR7",
+  "period": "May",
+  "due": "2026-06-10",
+  "lead": 7,
+  "internal": "2026-06-08",
+  "task": "2026-06-03"
+ },
+ {
+  "code": "GSTR7",
+  "period": "June",
+  "due": "2026-07-10",
+  "lead": 7,
+  "internal": "2026-07-08",
+  "task": "2026-07-03"
+ },
+ {
+  "code": "GSTR7",
+  "period": "July",
+  "due": "2026-08-10",
+  "lead": 7,
+  "internal": "2026-08-08",
+  "task": "2026-08-03"
+ },
+ {
+  "code": "GSTR7",
+  "period": "August",
+  "due": "2026-09-10",
+  "lead": 7,
+  "internal": "2026-09-08",
+  "task": "2026-09-03"
+ },
+ {
+  "code": "GSTR7",
+  "period": "September",
+  "due": "2026-10-10",
+  "lead": 7,
+  "internal": "2026-10-08",
+  "task": "2026-10-03"
+ },
+ {
+  "code": "GSTR7",
+  "period": "October",
+  "due": "2026-11-10",
+  "lead": 7,
+  "internal": "2026-11-07",
+  "task": "2026-11-03"
+ },
+ {
+  "code": "GSTR7",
+  "period": "November",
+  "due": "2026-12-10",
+  "lead": 7,
+  "internal": "2026-12-08",
+  "task": "2026-12-03"
+ },
+ {
+  "code": "GSTR7",
+  "period": "December",
+  "due": "2027-01-10",
+  "lead": 7,
+  "internal": "2027-01-08",
+  "task": "2027-01-02"
+ },
+ {
+  "code": "GSTR7",
+  "period": "January",
+  "due": "2027-02-10",
+  "lead": 7,
+  "internal": "2027-02-08",
+  "task": "2027-02-03"
+ },
+ {
+  "code": "GSTR7",
+  "period": "February",
+  "due": "2027-03-10",
+  "lead": 7,
+  "internal": "2027-03-08",
+  "task": "2027-03-03"
+ },
+ {
+  "code": "GSTR7",
+  "period": "March",
+  "due": "2027-04-10",
+  "lead": 7,
+  "internal": "2027-04-08",
+  "task": "2027-04-03"
+ },
+ {
+  "code": "CMP08",
+  "period": "Apr–Jun",
+  "due": "2026-07-18",
+  "lead": 7,
+  "internal": "2026-07-16",
+  "task": "2026-07-11"
+ },
+ {
+  "code": "CMP08",
+  "period": "Jul–Sep",
+  "due": "2026-10-18",
+  "lead": 7,
+  "internal": "2026-10-16",
+  "task": "2026-10-10"
+ },
+ {
+  "code": "CMP08",
+  "period": "Oct–Dec",
+  "due": "2027-01-18",
+  "lead": 7,
+  "internal": "2027-01-16",
+  "task": "2027-01-11"
+ },
+ {
+  "code": "CMP08",
+  "period": "Jan–Mar",
+  "due": "2027-04-18",
+  "lead": 7,
+  "internal": "2027-04-16",
+  "task": "2027-04-10"
+ },
+ {
+  "code": "GSTR4",
+  "period": "FY 2026-27",
+  "due": "2027-04-30",
+  "lead": 15,
+  "internal": "2027-04-28",
+  "task": "2027-04-15"
+ },
+ {
+  "code": "GSTR9",
+  "period": "FY 2025-26",
+  "due": "2026-12-31",
+  "lead": 10,
+  "internal": "2026-12-29",
+  "task": "2026-12-21"
+ },
+ {
+  "code": "GSTR9C",
+  "period": "FY 2025-26",
+  "due": "2026-12-31",
+  "lead": 10,
+  "internal": "2026-12-29",
+  "task": "2026-12-21"
+ },
+ {
+  "code": "ITC04",
+  "period": "Apr–Sep 2026",
+  "due": "2026-10-25",
+  "lead": 10,
+  "internal": "2026-10-23",
+  "task": "2026-10-15"
+ },
+ {
+  "code": "ITC04",
+  "period": "Oct 2026–Mar 2027",
+  "due": "2027-04-25",
+  "lead": 10,
+  "internal": "2027-04-23",
+  "task": "2027-04-15"
+ },
+ {
+  "code": "LUT",
+  "period": "FY 2027-28",
+  "due": "2027-03-31",
+  "lead": 10,
+  "internal": "2027-03-29",
+  "task": "2027-03-20"
+ },
+ {
+  "code": "TDSPAY",
+  "period": "April",
+  "due": "2026-05-07",
+  "lead": 6,
+  "internal": "2026-05-05",
+  "task": "2026-05-01"
+ },
+ {
+  "code": "TDSPAY",
+  "period": "May",
+  "due": "2026-06-07",
+  "lead": 6,
+  "internal": "2026-06-05",
+  "task": "2026-06-01"
+ },
+ {
+  "code": "TDSPAY",
+  "period": "June",
+  "due": "2026-07-07",
+  "lead": 6,
+  "internal": "2026-07-04",
+  "task": "2026-07-01"
+ },
+ {
+  "code": "TDSPAY",
+  "period": "July",
+  "due": "2026-08-07",
+  "lead": 6,
+  "internal": "2026-08-05",
+  "task": "2026-08-01"
+ },
+ {
+  "code": "TDSPAY",
+  "period": "August",
+  "due": "2026-09-07",
+  "lead": 6,
+  "internal": "2026-09-05",
+  "task": "2026-09-01"
+ },
+ {
+  "code": "TDSPAY",
+  "period": "September",
+  "due": "2026-10-07",
+  "lead": 6,
+  "internal": "2026-10-05",
+  "task": "2026-10-01"
+ },
+ {
+  "code": "TDSPAY",
+  "period": "October",
+  "due": "2026-11-07",
+  "lead": 6,
+  "internal": "2026-11-05",
+  "task": "2026-10-31"
+ },
+ {
+  "code": "TDSPAY",
+  "period": "November",
+  "due": "2026-12-07",
+  "lead": 6,
+  "internal": "2026-12-05",
+  "task": "2026-12-01"
+ },
+ {
+  "code": "TDSPAY",
+  "period": "December",
+  "due": "2027-01-07",
+  "lead": 6,
+  "internal": "2027-01-05",
+  "task": "2027-01-01"
+ },
+ {
+  "code": "TDSPAY",
+  "period": "January",
+  "due": "2027-02-07",
+  "lead": 6,
+  "internal": "2027-02-05",
+  "task": "2027-02-01"
+ },
+ {
+  "code": "TDSPAY",
+  "period": "February",
+  "due": "2027-03-07",
+  "lead": 6,
+  "internal": "2027-03-05",
+  "task": "2027-03-01"
+ },
+ {
+  "code": "TDSPAY",
+  "period": "March",
+  "due": "2027-04-30",
+  "lead": 10,
+  "internal": "2027-04-28",
+  "task": "2027-04-20"
+ },
+ {
+  "code": "TCSPAY",
+  "period": "April",
+  "due": "2026-05-07",
+  "lead": 6,
+  "internal": "2026-05-05",
+  "task": "2026-05-01"
+ },
+ {
+  "code": "TCSPAY",
+  "period": "May",
+  "due": "2026-06-07",
+  "lead": 6,
+  "internal": "2026-06-05",
+  "task": "2026-06-01"
+ },
+ {
+  "code": "TCSPAY",
+  "period": "June",
+  "due": "2026-07-07",
+  "lead": 6,
+  "internal": "2026-07-04",
+  "task": "2026-07-01"
+ },
+ {
+  "code": "TCSPAY",
+  "period": "July",
+  "due": "2026-08-07",
+  "lead": 6,
+  "internal": "2026-08-05",
+  "task": "2026-08-01"
+ },
+ {
+  "code": "TCSPAY",
+  "period": "August",
+  "due": "2026-09-07",
+  "lead": 6,
+  "internal": "2026-09-05",
+  "task": "2026-09-01"
+ },
+ {
+  "code": "TCSPAY",
+  "period": "September",
+  "due": "2026-10-07",
+  "lead": 6,
+  "internal": "2026-10-05",
+  "task": "2026-10-01"
+ },
+ {
+  "code": "TCSPAY",
+  "period": "October",
+  "due": "2026-11-07",
+  "lead": 6,
+  "internal": "2026-11-05",
+  "task": "2026-10-31"
+ },
+ {
+  "code": "TCSPAY",
+  "period": "November",
+  "due": "2026-12-07",
+  "lead": 6,
+  "internal": "2026-12-05",
+  "task": "2026-12-01"
+ },
+ {
+  "code": "TCSPAY",
+  "period": "December",
+  "due": "2027-01-07",
+  "lead": 6,
+  "internal": "2027-01-05",
+  "task": "2027-01-01"
+ },
+ {
+  "code": "TCSPAY",
+  "period": "January",
+  "due": "2027-02-07",
+  "lead": 6,
+  "internal": "2027-02-05",
+  "task": "2027-02-01"
+ },
+ {
+  "code": "TCSPAY",
+  "period": "February",
+  "due": "2027-03-07",
+  "lead": 6,
+  "internal": "2027-03-05",
+  "task": "2027-03-01"
+ },
+ {
+  "code": "TCSPAY",
+  "period": "March",
+  "due": "2027-04-07",
+  "lead": 6,
+  "internal": "2027-04-05",
+  "task": "2027-04-01"
+ },
+ {
+  "code": "TDSRET",
+  "period": "Apr–Jun",
+  "due": "2026-07-31",
+  "lead": 16,
+  "internal": "2026-07-29",
+  "task": "2026-07-15"
+ },
+ {
+  "code": "TDSRET",
+  "period": "Jul–Sep",
+  "due": "2026-10-31",
+  "lead": 16,
+  "internal": "2026-10-29",
+  "task": "2026-10-15"
+ },
+ {
+  "code": "TDSRET",
+  "period": "Oct–Dec",
+  "due": "2027-01-31",
+  "lead": 16,
+  "internal": "2027-01-29",
+  "task": "2027-01-15"
+ },
+ {
+  "code": "TDSRET",
+  "period": "Jan–Mar",
+  "due": "2027-05-31",
+  "lead": 16,
+  "internal": "2027-05-29",
+  "task": "2027-05-15"
+ },
+ {
+  "code": "TCSRET",
+  "period": "Apr–Jun",
+  "due": "2026-07-15",
+  "lead": 10,
+  "internal": "2026-07-13",
+  "task": "2026-07-04"
+ },
+ {
+  "code": "TCSRET",
+  "period": "Jul–Sep",
+  "due": "2026-10-15",
+  "lead": 10,
+  "internal": "2026-10-13",
+  "task": "2026-10-05"
+ },
+ {
+  "code": "TCSRET",
+  "period": "Oct–Dec",
+  "due": "2027-01-15",
+  "lead": 10,
+  "internal": "2027-01-13",
+  "task": "2027-01-05"
+ },
+ {
+  "code": "TCSRET",
+  "period": "Jan–Mar",
+  "due": "2027-05-15",
+  "lead": 10,
+  "internal": "2027-05-13",
+  "task": "2027-05-05"
+ },
+ {
+  "code": "F131",
+  "period": "Apr–Jun",
+  "due": "2026-08-15",
+  "lead": 7,
+  "internal": "2026-08-13",
+  "task": "2026-08-08"
+ },
+ {
+  "code": "F131",
+  "period": "Jul–Sep",
+  "due": "2026-11-15",
+  "lead": 7,
+  "internal": "2026-11-13",
+  "task": "2026-11-07"
+ },
+ {
+  "code": "F131",
+  "period": "Oct–Dec",
+  "due": "2027-02-15",
+  "lead": 7,
+  "internal": "2027-02-13",
+  "task": "2027-02-08"
+ },
+ {
+  "code": "F131",
+  "period": "Jan–Mar",
+  "due": "2027-06-15",
+  "lead": 7,
+  "internal": "2027-06-12",
+  "task": "2027-06-08"
+ },
+ {
+  "code": "F130",
+  "period": "FY 2026-27",
+  "due": "2027-06-15",
+  "lead": 10,
+  "internal": "2027-06-12",
+  "task": "2027-06-05"
+ },
+ {
+  "code": "ADVTAX",
+  "period": "Q1 – 15%",
+  "due": "2026-06-15",
+  "lead": 10,
+  "internal": "2026-06-13",
+  "task": "2026-06-05"
+ },
+ {
+  "code": "ADVTAX",
+  "period": "Q2 – 45%",
+  "due": "2026-09-15",
+  "lead": 10,
+  "internal": "2026-09-12",
+  "task": "2026-09-05"
+ },
+ {
+  "code": "ADVTAX",
+  "period": "Q3 – 75%",
+  "due": "2026-12-15",
+  "lead": 10,
+  "internal": "2026-12-12",
+  "task": "2026-12-05"
+ },
+ {
+  "code": "ADVTAX",
+  "period": "Q4 – 100%",
+  "due": "2027-03-15",
+  "lead": 10,
+  "internal": "2027-03-13",
+  "task": "2027-03-05"
+ },
+ {
+  "code": "ITR12",
+  "period": "FY 2025-26",
+  "due": "2026-07-31",
+  "lead": 10,
+  "internal": "2026-07-29",
+  "task": "2026-07-21"
+ },
+ {
+  "code": "ITR34",
+  "period": "FY 2025-26",
+  "due": "2026-08-31",
+  "lead": 10,
+  "internal": "2026-08-29",
+  "task": "2026-08-21"
+ },
+ {
+  "code": "TAR",
+  "period": "FY 2025-26",
+  "due": "2026-09-30",
+  "lead": 10,
+  "internal": "2026-09-28",
+  "task": "2026-09-19"
+ },
+ {
+  "code": "ITRAUD",
+  "period": "FY 2025-26",
+  "due": "2026-10-31",
+  "lead": 10,
+  "internal": "2026-10-29",
+  "task": "2026-10-21"
+ },
+ {
+  "code": "ITRTP",
+  "period": "FY 2025-26",
+  "due": "2026-11-30",
+  "lead": 10,
+  "internal": "2026-11-28",
+  "task": "2026-11-20"
+ },
+ {
+  "code": "ITRBEL",
+  "period": "FY 2025-26",
+  "due": "2026-12-31",
+  "lead": 10,
+  "internal": "2026-12-29",
+  "task": "2026-12-21"
+ },
+ {
+  "code": "ITRREV",
+  "period": "FY 2025-26",
+  "due": "2027-03-31",
+  "lead": 10,
+  "internal": "2027-03-29",
+  "task": "2027-03-20"
+ },
+ {
+  "code": "DPT3",
+  "period": "FY 2025-26",
+  "due": "2026-06-30",
+  "lead": 10,
+  "internal": "2026-06-27",
+  "task": "2026-06-20"
+ },
+ {
+  "code": "DIRKYC",
+  "period": "FY 2026-27",
+  "due": "2026-06-30",
+  "lead": 10,
+  "internal": "2026-06-27",
+  "task": "2026-06-20"
+ },
+ {
+  "code": "ADT1",
+  "period": "FY 2025-26",
+  "due": "2026-10-15",
+  "lead": 7,
+  "internal": "2026-10-13",
+  "task": "2026-10-08"
+ },
+ {
+  "code": "AOC4",
+  "period": "FY 2025-26",
+  "due": "2026-10-30",
+  "lead": 10,
+  "internal": "2026-10-28",
+  "task": "2026-10-20"
+ },
+ {
+  "code": "MGT7",
+  "period": "FY 2025-26",
+  "due": "2026-11-29",
+  "lead": 10,
+  "internal": "2026-11-27",
+  "task": "2026-11-19"
+ },
+ {
+  "code": "MSME1",
+  "period": "Apr–Sep 2026",
+  "due": "2026-10-31",
+  "lead": 10,
+  "internal": "2026-10-29",
+  "task": "2026-10-21"
+ },
+ {
+  "code": "MSME1",
+  "period": "Oct 2026–Mar 2027",
+  "due": "2027-04-30",
+  "lead": 10,
+  "internal": "2027-04-28",
+  "task": "2027-04-20"
+ },
+ {
+  "code": "LLP11",
+  "period": "FY 2025-26",
+  "due": "2026-05-30",
+  "lead": 10,
+  "internal": "2026-05-28",
+  "task": "2026-05-20"
+ },
+ {
+  "code": "LLP8",
+  "period": "FY 2025-26",
+  "due": "2026-10-30",
+  "lead": 10,
+  "internal": "2026-10-28",
+  "task": "2026-10-20"
+ },
+ {
+  "code": "PF",
+  "period": "April",
+  "due": "2026-05-15",
+  "lead": 7,
+  "internal": "2026-05-13",
+  "task": "2026-05-08"
+ },
+ {
+  "code": "PF",
+  "period": "May",
+  "due": "2026-06-15",
+  "lead": 7,
+  "internal": "2026-06-13",
+  "task": "2026-06-08"
+ },
+ {
+  "code": "PF",
+  "period": "June",
+  "due": "2026-07-15",
+  "lead": 7,
+  "internal": "2026-07-13",
+  "task": "2026-07-08"
+ },
+ {
+  "code": "PF",
+  "period": "July",
+  "due": "2026-08-15",
+  "lead": 7,
+  "internal": "2026-08-13",
+  "task": "2026-08-08"
+ },
+ {
+  "code": "PF",
+  "period": "August",
+  "due": "2026-09-15",
+  "lead": 7,
+  "internal": "2026-09-12",
+  "task": "2026-09-08"
+ },
+ {
+  "code": "PF",
+  "period": "September",
+  "due": "2026-10-15",
+  "lead": 7,
+  "internal": "2026-10-13",
+  "task": "2026-10-08"
+ },
+ {
+  "code": "PF",
+  "period": "October",
+  "due": "2026-11-15",
+  "lead": 7,
+  "internal": "2026-11-13",
+  "task": "2026-11-07"
+ },
+ {
+  "code": "PF",
+  "period": "November",
+  "due": "2026-12-15",
+  "lead": 7,
+  "internal": "2026-12-12",
+  "task": "2026-12-08"
+ },
+ {
+  "code": "PF",
+  "period": "December",
+  "due": "2027-01-15",
+  "lead": 7,
+  "internal": "2027-01-13",
+  "task": "2027-01-08"
+ },
+ {
+  "code": "PF",
+  "period": "January",
+  "due": "2027-02-15",
+  "lead": 7,
+  "internal": "2027-02-13",
+  "task": "2027-02-08"
+ },
+ {
+  "code": "PF",
+  "period": "February",
+  "due": "2027-03-15",
+  "lead": 7,
+  "internal": "2027-03-13",
+  "task": "2027-03-08"
+ },
+ {
+  "code": "PF",
+  "period": "March",
+  "due": "2027-04-15",
+  "lead": 7,
+  "internal": "2027-04-13",
+  "task": "2027-04-08"
+ },
+ {
+  "code": "ESI",
+  "period": "April",
+  "due": "2026-05-15",
+  "lead": 7,
+  "internal": "2026-05-13",
+  "task": "2026-05-08"
+ },
+ {
+  "code": "ESI",
+  "period": "May",
+  "due": "2026-06-15",
+  "lead": 7,
+  "internal": "2026-06-13",
+  "task": "2026-06-08"
+ },
+ {
+  "code": "ESI",
+  "period": "June",
+  "due": "2026-07-15",
+  "lead": 7,
+  "internal": "2026-07-13",
+  "task": "2026-07-08"
+ },
+ {
+  "code": "ESI",
+  "period": "July",
+  "due": "2026-08-15",
+  "lead": 7,
+  "internal": "2026-08-13",
+  "task": "2026-08-08"
+ },
+ {
+  "code": "ESI",
+  "period": "August",
+  "due": "2026-09-15",
+  "lead": 7,
+  "internal": "2026-09-12",
+  "task": "2026-09-08"
+ },
+ {
+  "code": "ESI",
+  "period": "September",
+  "due": "2026-10-15",
+  "lead": 7,
+  "internal": "2026-10-13",
+  "task": "2026-10-08"
+ },
+ {
+  "code": "ESI",
+  "period": "October",
+  "due": "2026-11-15",
+  "lead": 7,
+  "internal": "2026-11-13",
+  "task": "2026-11-07"
+ },
+ {
+  "code": "ESI",
+  "period": "November",
+  "due": "2026-12-15",
+  "lead": 7,
+  "internal": "2026-12-12",
+  "task": "2026-12-08"
+ },
+ {
+  "code": "ESI",
+  "period": "December",
+  "due": "2027-01-15",
+  "lead": 7,
+  "internal": "2027-01-13",
+  "task": "2027-01-08"
+ },
+ {
+  "code": "ESI",
+  "period": "January",
+  "due": "2027-02-15",
+  "lead": 7,
+  "internal": "2027-02-13",
+  "task": "2027-02-08"
+ },
+ {
+  "code": "ESI",
+  "period": "February",
+  "due": "2027-03-15",
+  "lead": 7,
+  "internal": "2027-03-13",
+  "task": "2027-03-08"
+ },
+ {
+  "code": "ESI",
+  "period": "March",
+  "due": "2027-04-15",
+  "lead": 7,
+  "internal": "2027-04-13",
+  "task": "2027-04-08"
+ }
+]

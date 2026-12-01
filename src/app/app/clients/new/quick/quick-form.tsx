@@ -3,13 +3,13 @@
 import { ActionForm, FormError, PhoneField, SelectField, SubmitButton, TextArea, TextField, upperCaseInput } from "@/components/form";
 import { quickRegisterAction } from "../../actions";
 import { IdValidate } from "@/components/id-validate";
-import { CompliancePicker, type ComplianceOption } from "@/components/compliance-picker";
+import { CompliancePicker, type PickerData } from "@/components/compliance-picker";
 import { checkFileInput, uploadsTooLarge } from "@/components/upload-guard";
 
 type Option = { value: string; label: string };
 
 export function QuickRegistrationForm({ constitutions, services, compliances }: {
-  constitutions: Option[]; services: (Option & { group: string })[]; compliances: { items: ComplianceOption[]; departments: string[] };
+  constitutions: Option[]; services: (Option & { group: string })[]; compliances: PickerData;
 }) {
   const groups = [...new Set(services.map((s) => s.group))];
   return (
@@ -47,7 +47,7 @@ export function QuickRegistrationForm({ constitutions, services, compliances }: 
         </div>
         <FormError name="serviceIds[]" />
       </fieldset>
-      <CompliancePicker items={compliances.items} departments={compliances.departments} />
+      <CompliancePicker items={compliances.items} departments={compliances.departments} holidays={compliances.holidays} people={compliances.people} today={compliances.today} />
       <div>
         <label htmlFor="quick-certificates" className="mb-1 block text-sm font-medium">Documents <span className="font-normal text-muted">(optional)</span></label>
         <input id="quick-certificates" name="certificates" type="file" multiple accept="application/pdf,image/jpeg,image/png,image/webp,.docx,.xlsx" onChange={(e) => checkFileInput(e.currentTarget)} className="block w-full text-sm file:mr-3 file:rounded-md file:border file:border-line file:bg-surface file:px-3 file:py-1.5" />

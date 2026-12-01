@@ -11,8 +11,9 @@ import { leadOverview } from "@/lib/services/dashboard";
 import { DayReportsReceived, Deadlines, Greeting, LeadStats, MyDay, ReviewQueue, StatutoryDue, TeamToday, Workload } from "../dashboard-sections";
 import { teamToday } from "@/lib/services/team-today";
 import { myOverview } from "@/lib/services/dashboard";
+import { DueCalendarSection } from "../due-calendar-section";
 
-export default async function ManagerDashboard() {
+export default async function ManagerDashboard({ searchParams }: PageProps<"/app/manager">) {
   const ctx = await requireCapability("tasks.review");
   if (ctx.role === "SENIOR") redirect("/app/senior");
   // Hierarchy (tracker S.No. 96, 97): a manager sees their own line; the firm only with the firm-wide right.
@@ -28,6 +29,7 @@ export default async function ManagerDashboard() {
   return (
     <>
       <Greeting ctx={ctx} subtitle="Manager dashboard — review queue, team workload, blockers and deadlines." />
+      <DueCalendarSection ctx={ctx} month={(await searchParams).cal} />
       {today && <TeamToday data={today} />}
       <LeadStats data={data} />
       {can(ctx, "employees.approve") && onboarding > 0 && (

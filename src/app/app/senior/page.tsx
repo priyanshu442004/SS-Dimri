@@ -7,8 +7,9 @@ import { requireCapability } from "@/lib/session";
 import { leadOverview, myOverview } from "@/lib/services/dashboard";
 import { DayReportsReceived, Deadlines, Greeting, LeadStats, MyDay, ReviewQueue, StatutoryDue, TeamToday, Workload } from "../dashboard-sections";
 import { teamToday } from "@/lib/services/team-today";
+import { DueCalendarSection } from "../due-calendar-section";
 
-export default async function SeniorDashboard() {
+export default async function SeniorDashboard({ searchParams }: PageProps<"/app/senior">) {
   const ctx = await requireCapability("tasks.review");
   // My team = everyone in my line, all levels (tracker S.No. 96, 97).
   const line = (await lineIds(ctx)).filter((id) => id !== (ctx.employee?.id ?? NO_EMPLOYEE));
@@ -16,6 +17,7 @@ export default async function SeniorDashboard() {
   return (
     <>
       <Greeting ctx={ctx} subtitle="Senior dashboard — your team's work, reviews and your own day." />
+      <DueCalendarSection ctx={ctx} month={(await searchParams).cal} />
       {today && <TeamToday data={today} />}
       <LeadStats data={team} />
       <TeamCharts a={charts} scope="my team" />

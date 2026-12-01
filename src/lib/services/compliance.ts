@@ -3,17 +3,19 @@ import { z } from "zod";
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { BusinessRuleError, zCheckbox, zIsoDate, zOptionalText } from "@/lib/actions";
-import { addDays, dateOnly, todayDateOnly } from "@/lib/dates";
+import { addDays, dateOnly, formatDate, todayDateOnly } from "@/lib/dates";
+import { itemsOf } from "./compliance-rules";
 import { COMPLIANCE_FREQUENCIES, complianceStatus, daysRemaining, ESCALATION_DAYS, nextDueDate } from "@/lib/domain/compliance";
 import { can } from "@/lib/permissions";
 import type { AppContext } from "@/lib/session";
 import { audit } from "./audit";
 import { notifyEmployees, notifyRoles } from "./notifications";
 
-/** Rows the caller may see: leads see all, others what they are responsible for. */
+/** Rows the caller may see: leads see all, others those where they are the maker (responsible), checker or final reviewer. */
 export function complianceScope(ctx: AppContext): Prisma.ComplianceEntryWhereInput {
   if (can(ctx, "compliance.manage")) return { organizationId: ctx.organization.id };
-  return { organizationId: ctx.organization.id, responsibleEmployeeId: ctx.employee?.id ?? "00000000-0000-0000-0000-000000000000" };
+  const me = ctx.employee?.id ?? "00000000-0000-0000-0000-000000000000";
+  return { organizationId: ctx.organization.id, OR: [{ responsibleEmployeeId: me }, { checkerEmployeeId: me }, { reviewerEmployeeId: me }] };
 }
 
 export const complianceEntrySchema = z.object({
@@ -48,7 +50,7 @@ async function assertLinks(ctx: AppContext, v: EntryInput) {
   const organizationId = ctx.organization.id;
   if (v.clientId && !(await prisma.client.findFirst({ where: { id: v.clientId, organizationId }, select: { id: true } }))) throw new BusinessRuleError("Client not found.");
   if (v.responsibleEmployeeId && !(await prisma.employee.findFirst({ where: { id: v.responsibleEmployeeId, organizationId }, select: { id: true } }))) throw new BusinessRuleError("Select a valid responsible person.");
-  if (v.complianceItemId && !(await prisma.complianceItem.findUnique({ where: { id: v.complianceItemId }, select: { id: true } }))) throw new BusinessRuleError("Select a valid compliance.");
+  if (v.complianceItemId && !(await prisma.complianceItem.findFirst({ where: { AND: [itemsOf(organizationId), { id: v.complianceItemId }] }, select: { id: true } }))) throw new BusinessRuleError("Select a valid compliance.");
 }
 
 function entryData(v: EntryInput) {
@@ -98,11 +100,14 @@ export async function updateComplianceEntry(ctx: AppContext, id: string, v: Entr
  * next row automatically, so nobody has to remember to add next month's return.
  */
 export async function completeComplianceEntry(ctx: AppContext, id: string) {
-  const e = await prisma.complianceEntry.findFirst({ where: { AND: [complianceScope(ctx), { id }] } });
+  const e = await prisma.complianceEntry.findFirst({ where: { AND: [complianceScope(ctx), { id }] }, include: { task: { select: { status: true } } } });
   if (!e) throw new BusinessRuleError("This row was not found.");
   if (e.actionTaken) throw new BusinessRuleError("This is already marked as done.");
+  // A filing with a task is done when its task is approved (maker → checker), not from the tracker.
+  if (e.task && !["COMPLETED", "CANCELLED"].includes(e.task.status)) throw new BusinessRuleError("This filing has a task: finish it there (the checker's approval marks the filing done).");
   const today = todayDateOnly(ctx.organization.timezone);
-  const next = nextDueDate(e.dueDate, e.frequency);
+  // Rows of the compliance rules: the next period's row comes from the rules on its own task date.
+  const next = e.periodKey ? null : nextDueDate(e.dueDate, e.frequency);
   return prisma.$transaction(async (tx) => {
     await tx.complianceEntry.update({ where: { id }, data: { actionTaken: true, actionTakenOn: today } });
     let nextDue: Date | null = null;
@@ -157,7 +162,7 @@ export async function setAppliesToFirm(ctx: AppContext, complianceItemId: string
 
 /** "Remark (If Date Extend)": the extended due date the department notified, in the firm's words. */
 export async function setExtendedDateRemark(ctx: AppContext, complianceItemId: string, remark: string | undefined) {
-  if (!(await prisma.complianceItem.findUnique({ where: { id: complianceItemId }, select: { id: true } }))) throw new BusinessRuleError("Select a valid compliance.");
+  if (!(await prisma.complianceItem.findFirst({ where: { AND: [itemsOf(ctx.organization.id), { id: complianceItemId }] }, select: { id: true } }))) throw new BusinessRuleError("Select a valid compliance.");
   await prisma.$transaction(async (tx) => {
     await tx.organizationComplianceSetting.upsert({
       where: { organizationId_complianceItemId: { organizationId: ctx.organization.id, complianceItemId } },
@@ -180,13 +185,40 @@ export async function deliverComplianceNotices(organizationId: string) {
   const today = todayDateOnly(org.timezone);
   const horizon = addDays(today, 370);
   const open = await prisma.complianceEntry.findMany({
-    where: { organizationId, actionTaken: false, dueDate: { lte: horizon }, OR: [{ reminderSentAt: null }, { escalatedAt: null }] },
-    take: 100,
+    where: { organizationId, actionTaken: false, dueDate: { lte: horizon }, OR: [{ reminderSentAt: null }, { escalatedAt: null }], NOT: { task: { status: "CANCELLED" } } },
+    // Most pressing first, so a long list of later rows never holds back today's reminders.
+    orderBy: [{ internalDueDate: { sort: "asc", nulls: "last" } }, { dueDate: "asc" }],
+    take: 300,
     include: { client: { select: { tradeName: true } } },
   });
   for (const e of open) {
-    const days = daysRemaining(e.dueDate, today);
     const who = e.client?.tradeName ?? "the firm";
+    const link = e.taskId ? `/app/tasks/${e.taskId}` : `/app/compliances?tab=tracker&dept=${encodeURIComponent(e.department)}`;
+    if (e.internalDueDate) {
+      // Rows of the compliance rules (sheet, point 5): remind the maker 2 days before the internal due
+      // date; escalate to the final reviewer (HOD) — or the owner / administrators — after the statutory date.
+      const toInternal = daysRemaining(e.internalDueDate, today);
+      const pastDue = -daysRemaining(e.dueDate, today);
+      if (!e.reminderSentAt && toInternal <= 2) {
+        await prisma.$transaction(async (tx) => {
+          const claimed = await tx.complianceEntry.updateMany({ where: { id: e.id, reminderSentAt: null }, data: { reminderSentAt: new Date() } });
+          if (claimed.count !== 1 || !e.responsibleEmployeeId) return;
+          const when = toInternal < 0 ? `internal due date passed ${-toInternal} day${toInternal === -1 ? "" : "s"} ago` : toInternal === 0 ? "internal due today" : `internal due in ${toInternal} day${toInternal === 1 ? "" : "s"}`;
+          await notifyEmployees(tx, organizationId, [e.responsibleEmployeeId], { type: "compliance.reminder", title: `${e.complianceType} for ${who}: ${when}`, body: `Statutory due date ${formatDate(e.dueDate)}`, link });
+        });
+      }
+      if (!e.escalatedAt && pastDue > 0) {
+        await prisma.$transaction(async (tx) => {
+          const claimed = await tx.complianceEntry.updateMany({ where: { id: e.id, escalatedAt: null }, data: { escalatedAt: new Date() } });
+          if (claimed.count !== 1) return;
+          const note = { type: "compliance.escalated", title: `Escalated: ${e.complianceType} for ${who} is past its statutory due date (${formatDate(e.dueDate)})`, link };
+          if (e.reviewerEmployeeId) await notifyEmployees(tx, organizationId, [e.reviewerEmployeeId], note);
+          else await notifyRoles(tx, organizationId, ["OWNER", "ADMIN"], note);
+        });
+      }
+      continue;
+    }
+    const days = daysRemaining(e.dueDate, today);
     const when = days < 0 ? `overdue by ${-days} ${days === -1 ? "day" : "days"}` : days === 0 ? "due today" : `due in ${days} ${days === 1 ? "day" : "days"}`;
     if (!e.reminderSentAt && days <= e.reminderLeadDays) {
       await prisma.$transaction(async (tx) => {

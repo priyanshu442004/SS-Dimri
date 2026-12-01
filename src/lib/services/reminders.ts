@@ -2,15 +2,19 @@ import "server-only";
 import { z } from "zod";
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
-import { BusinessRuleError, zIsoDate, zOptionalText } from "@/lib/actions";
-import { addDays, dateOnly, formatDate, todayDateOnly, toIsoDate } from "@/lib/dates";
+import { BusinessRuleError, zCheckbox, zIsoDate, zOptionalText } from "@/lib/actions";
+import { addDays, dateOnly, formatDate, hhmmToMinutes, todayDateOnly, toIsoDate, zonedDateTime } from "@/lib/dates";
 import { daysRemaining } from "@/lib/domain/compliance";
+import { previousWorkingDay } from "@/lib/domain/compliance-schedule";
+import { resolveComplianceTeam } from "@/lib/domain/compliance-team";
 import { can } from "@/lib/permissions";
 import type { AppContext } from "@/lib/session";
 import { audit } from "./audit";
 import { clientScope } from "./clients";
 import { complianceScope } from "./compliance";
+import { teamsOf } from "./compliance-autotasks";
 import { notifyEmployees } from "./notifications";
+import { getPolicy } from "./office-rules";
 
 // Reminders (tracker S.No. 86 and 87, 21 Nov 2026):
 //   Due dates — compliance filings not yet done and notices not yet replied to, by due date
@@ -118,6 +122,8 @@ export const noticeSchema = z.object({
   replyDueDate: zIsoDate,
   responsibleEmployeeId: z.uuid().optional(),
   remarks: zOptionalText(1000),
+  /** Create a task for the reply (notice work steps), as the compliance rules do for event-based items. */
+  createTask: zCheckbox.optional(),
 });
 
 export async function addNotice(ctx: AppContext, v: z.infer<typeof noticeSchema>) {
@@ -126,20 +132,50 @@ export async function addNotice(ctx: AppContext, v: z.infer<typeof noticeSchema>
   if (!client) throw new BusinessRuleError("Client not found.");
   if (v.receivedOn && v.receivedOn > v.replyDueDate) throw new BusinessRuleError("The reply due date is before the date received.");
   if (v.responsibleEmployeeId && !(await prisma.employee.findFirst({ where: { id: v.responsibleEmployeeId, organizationId: ctx.organization.id }, select: { id: true } }))) throw new BusinessRuleError("Team member not found.");
+  // The reply task (sheet: notices are event-based — the task is created when the notice is entered): to the
+  // person handling it, else the client's team (junior → checker → HOD), else the person recording it.
+  const today = todayDateOnly(ctx.organization.timezone);
+  const reply = dateOnly(v.replyDueDate);
+  const team = v.createTask
+    ? resolveComplianceTeam((await teamsOf(ctx.organization.id, [client.id], today)).get(client.id) ?? [], v.department, { makerId: v.responsibleEmployeeId }, ctx.employee?.id ?? null)
+    : null;
+  const policy = team ? (await getPolicy(ctx.organization.id)).row : null;
   await prisma.$transaction(async (tx) => {
+    let taskId: string | null = null;
+    if (team && policy) {
+      let internal = previousWorkingDay(addDays(reply, -2));
+      if (internal < today) internal = reply < today ? reply : today;
+      const t = await tx.task.create({
+        data: {
+          organizationId: ctx.organization.id, clientId: client.id,
+          title: `Reply to ${v.department} notice${v.section ? ` ${v.section}` : ""}`,
+          description: [`Notice${v.reference ? ` ${v.reference}` : ""}${v.receivedOn ? ` received ${formatDate(dateOnly(v.receivedOn))}` : ""}.`, `Reply due by ${formatDate(reply)} · internal due ${formatDate(internal)}.`, v.remarks].filter(Boolean).join("\n"),
+          priority: daysRemaining(reply, today) <= 7 ? "HIGH" : "MEDIUM",
+          startAt: new Date(), dueAt: zonedDateTime(toIsoDate(internal), hhmmToMinutes(policy.officeEnd), ctx.organization.timezone),
+          status: team.makerId ? "ASSIGNED" : "PENDING", makerEmployeeId: team.makerId, checkerEmployeeId: team.checkerId === team.makerId ? null : team.checkerId, reviewerEmployeeId: team.reviewerId,
+          workflowCode: "WF_NOTICE", createdById: ctx.user.id, writingFromEmployeeId: ctx.employee?.id,
+          assignments: team.makerId ? { create: { employeeId: team.makerId, assignedById: ctx.user.id } } : undefined,
+          activities: { create: { actorUserId: ctx.user.id, type: "CREATED", toValue: team.makerId ? "ASSIGNED" : "PENDING", note: "Created with the notice" } },
+        },
+      });
+      taskId = t.id;
+    }
     const n = await tx.clientNotice.create({
       data: {
         organizationId: ctx.organization.id, clientId: client.id, department: v.department, section: v.section, reference: v.reference,
-        receivedOn: v.receivedOn ? dateOnly(v.receivedOn) : null, replyDueDate: dateOnly(v.replyDueDate), responsibleEmployeeId: v.responsibleEmployeeId, remarks: v.remarks, createdById: ctx.user.id,
+        receivedOn: v.receivedOn ? dateOnly(v.receivedOn) : null, replyDueDate: reply, responsibleEmployeeId: v.responsibleEmployeeId ?? team?.makerId ?? null, remarks: v.remarks, createdById: ctx.user.id, taskId,
       },
     });
-    await audit(tx, ctx, "notice.recorded", "client", client.id, { noticeId: n.id });
+    await audit(tx, ctx, "notice.recorded", "client", client.id, { noticeId: n.id, taskId });
+    if (taskId && team?.makerId && team.makerId !== v.responsibleEmployeeId) {
+      await notifyEmployees(tx, ctx.organization.id, [team.makerId], { type: "task.assigned", title: `New task: reply to ${v.department} notice for ${client.tradeName}`, body: `Reply due ${formatDate(reply)}`, link: `/app/tasks/${taskId}` });
+    }
     if (v.responsibleEmployeeId) {
       await notifyEmployees(tx, ctx.organization.id, [v.responsibleEmployeeId], {
         type: "notice.assigned",
         title: `${v.department} notice for ${client.tradeName}: reply due ${formatDate(dateOnly(v.replyDueDate))}`,
         body: [v.section, v.reference].filter(Boolean).join(" · ") || undefined,
-        link: "/app/reminders?tab=notices",
+        link: taskId ? `/app/tasks/${taskId}` : "/app/reminders?tab=notices",
       });
     }
   });

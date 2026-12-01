@@ -8,7 +8,7 @@ import { encryptField, encryptWithLast4 } from "@/lib/security/encryption";
 import type { AppContext } from "@/lib/session";
 import { aadhaarSchema, gstinSchema, mobileSchema, panSchema, tanSchema } from "@/lib/validation/identifiers";
 import { audit } from "./audit";
-import { clientComplianceFields, saveClientCompliances } from "./client-compliances";
+import { clientComplianceFields, parseComplianceSchedule, saveClientCompliances } from "./client-compliances";
 import { nextClientCode } from "./codes";
 import { hasFile, MAX_UPLOAD_BYTES, storeUpload, validateUpload } from "./files";
 import { notifyRoles } from "./notifications";
@@ -212,7 +212,7 @@ export async function registerClient(ctx: AppContext, v: z.infer<typeof fullRegi
         },
       });
       if (v.people.length) await tx.constitutionMember.createMany({ data: representativeRows(organizationId, client.id, v.people) });
-      await saveClientCompliances(tx, client.id, v["departments[]"], v["complianceItemIds[]"], v.gstRegistrationType ?? "");
+      await saveClientCompliances(tx, client.id, v["departments[]"], v["complianceItemIds[]"], v.gstRegistrationType ?? "", parseComplianceSchedule(v.complianceSchedule));
       await audit(tx, ctx, "client.registered_full", "client", client.id);
       await notifyRoles(tx, organizationId, ["OWNER", "ADMIN"], {
         type: "client.pending_approval",

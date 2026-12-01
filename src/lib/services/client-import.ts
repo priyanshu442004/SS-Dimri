@@ -190,7 +190,7 @@ export async function runClientImport(ctx: AppContext, file: File, requestedMapp
     prisma.classificationOption.findMany({ where: { basis: { in: ["PLACE_OF_WORK", "BILLING_BASIS"] }, isActive: true }, select: { id: true, basis: true, label: true } }),
     prisma.service.findMany({ where: { organizationId, isActive: true }, select: { id: true, name: true } }),
     prisma.client.findMany({ where: { organizationId }, select: { clientCode: true } }),
-    complianceChoices(),
+    complianceChoices(organizationId),
   ]);
   const norm = (s: string) => s.trim().toLowerCase();
   const constitutionId = (text?: string) => {

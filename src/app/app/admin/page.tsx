@@ -3,6 +3,7 @@ import { can } from "@/lib/permissions";
 import { isoDateInTz } from "@/lib/dates";
 import { dashboardBundle, parseBizFilters } from "@/lib/services/business360";
 import { Greeting } from "../dashboard-sections";
+import { DueCalendarSection } from "../due-calendar-section";
 import { AiAssistant } from "./ai-assistant";
 import { BusinessDashboard } from "./business-dashboard";
 import { ClassicDashboard } from "./classic-dashboard";
@@ -12,8 +13,9 @@ import { ClassicDashboard } from "./classic-dashboard";
 // dimension filters. Everyone else keeps the firm dashboard.
 export default async function AdminDashboard({ searchParams }: PageProps<"/app/admin">) {
   const ctx = await requireCapability("org.manage");
-  if (!can(ctx, "assistant.use")) return <ClassicDashboard ctx={ctx} />;
-  const f = parseBizFilters(await searchParams);
+  const sp = await searchParams;
+  if (!can(ctx, "assistant.use")) return <ClassicDashboard ctx={ctx} month={sp.cal} />;
+  const f = parseBizFilters(sp);
   const data = await dashboardBundle(ctx, f);
   return (
     <>
@@ -21,6 +23,7 @@ export default async function AdminDashboard({ searchParams }: PageProps<"/app/a
       <div className="mb-5 flex flex-wrap items-center justify-end gap-3">
         <AiAssistant chat />
       </div>
+      <DueCalendarSection ctx={ctx} month={sp.cal} />
       <BusinessDashboard initial={data} today={isoDateInTz(new Date(), ctx.organization.timezone)} />
     </>
   );

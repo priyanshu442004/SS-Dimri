@@ -5,19 +5,20 @@ import { notFound } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { can } from "@/lib/permissions";
 import { requireCapability } from "@/lib/session";
-import { dateTimeLocalInTz, formatDateTime } from "@/lib/dates";
+import { dateTimeLocalInTz, formatDate, formatDateTime } from "@/lib/dates";
+import { stageProgress } from "@/lib/domain/compliance-workflows";
 import { isTaskOverdue } from "@/lib/domain/derived";
 import { TASK_ACTION_LABELS } from "@/lib/domain/task-workflow";
 import { loadTaskForCtx, mayEditTask, taskActionsFor } from "@/lib/services/tasks";
 import { taskEmployeeOptions, visibleClientOptions } from "@/lib/services/lookups";
 import { Badge, Card, DetailList, humanize, PageHeader, StatusBadge } from "@/components/ui";
-import { addReminderAction, addRemarkAction, editTaskAction, cancelReminderAction, setAssigneesAction, setClientSharingAction, taskTransitionAction } from "../actions";
+import { addReminderAction, addRemarkAction, editTaskAction, cancelReminderAction, setAssigneesAction, setClientSharingAction, setTaskStageAction, taskTransitionAction } from "../actions";
 import { ActionButton } from "@/components/action-button";
 import { DeleteButton } from "@/components/delete-dialog";
 import { VoicePlayer } from "@/components/voice-note";
 import { canDelete } from "@/lib/services/deletions";
-import { FileText, Image as ImageIcon, Mic } from "lucide-react";
-import { AssignForm, EditTaskForm, ReminderForm, RemarkForm, SharingForm, TransitionForm } from "./forms";
+import { CalendarClock, FileText, Image as ImageIcon, Mic } from "lucide-react";
+import { AssignForm, EditTaskForm, ReminderForm, RemarkForm, SharingForm, StageForm, TransitionForm } from "./forms";
 
 export default async function TaskDetailPage({ params, searchParams }: PageProps<"/app/tasks/[id]">) {
   const ctx = await requireCapability("tasks.use");
@@ -33,6 +34,9 @@ export default async function TaskDetailPage({ params, searchParams }: PageProps
       clientService: { include: { service: true } },
       maker: { select: { id: true, firstName: true, lastName: true } },
       checker: { select: { id: true, firstName: true, lastName: true } },
+      reviewer: { select: { id: true, firstName: true, lastName: true } },
+      complianceEntry: { select: { id: true, department: true, periodLabel: true, dueDate: true, internalDueDate: true, actionTaken: true, actionTakenOn: true, unallocated: true, item: { select: { code: true, name: true, form: true } } } },
+      notice: { select: { id: true, department: true, section: true, reference: true, replyDueDate: true, status: true } },
       writingFrom: { select: { firstName: true, lastName: true } },
       createdBy: { select: { name: true } },
       assignments: { where: { removedAt: null }, include: { employee: { select: { id: true, firstName: true, lastName: true } } } },
@@ -53,6 +57,10 @@ export default async function TaskDetailPage({ params, searchParams }: PageProps
   const editable = mayEditTask(ctx, t);
   const editClients = editable ? await visibleClientOptions(ctx) : [];
   const local = (d: Date | null) => (d ? dateTimeLocalInTz(d, ctx.organization.timezone) : "");
+  const stages = stageProgress(t.workflowCode, t.stageNo);
+  const me = ctx.employee?.id;
+  const open = !["COMPLETED", "CANCELLED"].includes(t.status);
+  const canStage = open && (can(ctx, "tasks.review") || (!!me && (t.assignments.some((a) => a.employee.id === me) || [t.makerEmployeeId, t.checkerEmployeeId, t.reviewerEmployeeId].includes(me))));
 
   return (
     <>
@@ -87,6 +95,7 @@ export default async function TaskDetailPage({ params, searchParams }: PageProps
                 ["Assigned to", t.assignments.map((a) => person(a.employee)).join(", ") || "Unassigned"],
                 ["Maker", `${person(t.maker)} · ${humanize(t.makerStatus)}`],
                 ["Checker", `${person(t.checker)} · ${humanize(t.checkerStatus)}`],
+                ...(t.reviewer ? [["Final reviewer (HOD)", person(t.reviewer)] as [string, string]] : []),
                 ["Writing for (client side)", t.writingForRemark],
                 ["Writing from (team side)", [t.writingFrom ? person(t.writingFrom) : null, t.writingFromRemark].filter(Boolean).join(" — ")],
                 ["Created", `${formatDateTime(t.createdAt)} by ${t.createdBy?.name ?? "—"}`],
@@ -138,7 +147,7 @@ export default async function TaskDetailPage({ params, searchParams }: PageProps
                   <p>
                     {a.type === "COMMENT" && <span className="whitespace-pre-wrap">{a.note}</span>}
                     {a.type === "STATUS_CHANGED" && <>Status: {humanize(a.fromValue ?? "")} → <strong>{humanize(a.toValue ?? "")}</strong>{a.note && <span className="text-muted"> — {a.note}</span>}</>}
-                    {a.type === "CREATED" && <>Task created</>}
+                    {a.type === "CREATED" && <>Task created{a.note ? <span className="text-muted"> — {a.note}</span> : null}</>}
                     {a.type === "UPDATED" && <>{a.note}</>}
                     {a.type === "ASSIGNED" && <>Assigned {nameOf.get(a.toValue ?? "") ?? "a team member"}</>}
                     {a.type === "UNASSIGNED" && <>Unassigned {nameOf.get(a.fromValue ?? "") ?? "a team member"}</>}
@@ -169,6 +178,32 @@ export default async function TaskDetailPage({ params, searchParams }: PageProps
               </details>
             </Card>
             </div>
+          )}
+          {t.complianceEntry && (
+            <Card title="Compliance filing" icon={<CalendarClock />}>
+              <DetailList
+                items={[
+                  ["Compliance", `${t.complianceEntry.item?.name ?? "—"}${t.complianceEntry.item?.code ? ` (${t.complianceEntry.item.code})` : ""}`],
+                  ["Period", t.complianceEntry.periodLabel],
+                  ["Internal due date", t.complianceEntry.internalDueDate ? formatDate(t.complianceEntry.internalDueDate) : null],
+                  ["Statutory due date", formatDate(t.complianceEntry.dueDate)],
+                  ["Filing", t.complianceEntry.actionTaken ? `Done${t.complianceEntry.actionTakenOn ? ` on ${formatDate(t.complianceEntry.actionTakenOn)}` : ""}` : "Not done yet: approving this task marks it done"],
+                ]}
+              />
+              {t.complianceEntry.unallocated && <p className="mt-3 rounded-md bg-warn-bg px-2 py-1.5 text-xs text-warn">No team is allocated to this client, so the task came to the person set in the compliance rules. Allocate a team under Team allocation.</p>}
+              <p className="mt-3 text-xs"><Link href={`/app/compliances/due?client=${t.clientId ?? ""}`} className="text-brand-700 hover:underline">All due dates of this client →</Link></p>
+            </Card>
+          )}
+          {t.notice && (
+            <Card title="Notice" icon={<CalendarClock />}>
+              <DetailList items={[["Notice", [t.notice.department, t.notice.section, t.notice.reference].filter(Boolean).join(" · ")], ["Reply due by", formatDate(t.notice.replyDueDate)], ["Status", humanize(t.notice.status)]]} />
+              <p className="mt-2 text-xs text-muted">Approving this task marks the notice replied.</p>
+            </Card>
+          )}
+          {stages && (
+            <Card title={`Work steps · ${stages.workflow.label}`} actions={<span className="text-xs text-muted">{stages.stageNo} of {stages.total} · {stages.percent}%</span>}>
+              <StageForm action={setTaskStageAction.bind(null, t.id)} stages={stages.workflow.stages} current={stages.stageNo} canEdit={canStage} />
+            </Card>
           )}
           <Card title="Update status">
             {actions.length === 0 ? (

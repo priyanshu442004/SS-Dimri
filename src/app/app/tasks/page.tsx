@@ -6,6 +6,7 @@ import { prisma } from "@/lib/db";
 import { can } from "@/lib/permissions";
 import { requireCapability } from "@/lib/session";
 import { formatDateTime, isoDateInTz } from "@/lib/dates";
+import { stageProgress } from "@/lib/domain/compliance-workflows";
 import { isTaskOverdue } from "@/lib/domain/derived";
 import { OPEN_STATUSES } from "@/lib/domain/task-workflow";
 import { assignedByMe, mayEditTask, taskScope } from "@/lib/services/tasks";
@@ -66,7 +67,7 @@ export default async function TasksPage({ searchParams }: PageProps<"/app/tasks"
       taskScope(ctx),
       scope === "mine" ? { OR: [{ assignments: { some: { employeeId: me, removedAt: null } } }, { makerEmployeeId: me }] } : {},
       scope === "assigned" ? assignedByMe(ctx) : {},
-      scope === "review" ? { status: "PENDING_REVIEW", OR: [{ checkerEmployeeId: me }, ...(can(ctx, "tasks.review") ? [{ checkerEmployeeId: null }] : [])] } : {},
+      scope === "review" ? { status: "PENDING_REVIEW", OR: [{ checkerEmployeeId: me }, { reviewerEmployeeId: me }, ...(can(ctx, "tasks.review") ? [{ checkerEmployeeId: null }] : [])] } : {},
       state === "open" ? { status: { in: OPEN_STATUSES } } : state === "overdue" ? { status: { in: OPEN_STATUSES }, dueAt: { lt: new Date() } } : state === "done" ? { status: { in: ["COMPLETED", "CANCELLED"] } } : {},
       clientId ? { clientId } : {},
       priority === "ASAP" ? { isAsap: true } : priority ? { priority } : {},
@@ -82,7 +83,7 @@ export default async function TasksPage({ searchParams }: PageProps<"/app/tasks"
       skip: view === "list" ? (page - 1) * PAGE_SIZE : 0, // board and calendar show up to 500
       take: view === "list" ? PAGE_SIZE : 500,
       select: {
-        id: true, title: true, status: true, priority: true, isAsap: true, dueAt: true, makerStatus: true, checkerStatus: true, createdById: true,
+        id: true, title: true, status: true, priority: true, isAsap: true, dueAt: true, makerStatus: true, checkerStatus: true, createdById: true, workflowCode: true, stageNo: true,
         _count: { select: { attachments: { where: { kind: "AUDIO" } } } },
         client: { select: { tradeName: true } },
         assignments: { where: { removedAt: null }, select: { assignedById: true, employee: { select: { firstName: true } } } },
@@ -201,6 +202,7 @@ export default async function TasksPage({ searchParams }: PageProps<"/app/tasks"
                 <Link href={`/app/tasks/${t.id}`} className="block px-4 py-3">
                   <span className="flex items-start justify-between gap-2"><span className="font-medium text-brand-700">{t.title}</span><StatusBadge status={t.status} /></span>
                   <span className="mt-1 block text-xs text-muted">{t.client?.tradeName ?? "Internal"} · {t.assignments.map((a) => a.employee.firstName).join(", ") || "Unassigned"}</span>
+                  <StepLine code={t.workflowCode} n={t.stageNo} />
                   <span className="mt-1.5 flex flex-wrap items-center gap-1 text-xs text-muted">{t.isAsap && <Badge tone="danger">Urgent</Badge>}<StatusBadge status={t.priority} />{isTaskOverdue(t) && <StatusBadge status="OVERDUE" />}{t.dueAt && <span>Due {formatDateTime(t.dueAt)}</span>}</span>
                 </Link>
               </li>
@@ -215,6 +217,7 @@ export default async function TasksPage({ searchParams }: PageProps<"/app/tasks"
                   <Td>
                     <Link href={`/app/tasks/${t.id}`} className="font-medium text-brand-700 hover:underline">{t.title}</Link>
                     {t._count.attachments > 0 && <Mic className="ml-1.5 inline size-3.5 text-muted" role="img" aria-label="Has a voice note" />}
+                    <StepLine code={t.workflowCode} n={t.stageNo} />
                   </Td>
                   <Td>{t.client?.tradeName ?? "—"}</Td>
                   <Td className="text-xs">{t.assignments.map((a) => a.employee.firstName).join(", ") || <span className="text-muted">Unassigned</span>}</Td>
@@ -235,4 +238,11 @@ export default async function TasksPage({ searchParams }: PageProps<"/app/tasks"
       )}
     </>
   );
+}
+
+/** "Step 3 of 9 · Compliance summary prepared" under a compliance task's title. */
+function StepLine({ code, n }: { code: string | null; n: number }) {
+  const p = stageProgress(code, n);
+  if (!p) return null;
+  return <span className="mt-0.5 block text-xs text-muted">{p.stageNo ? `Step ${p.stageNo} of ${p.total} · ${p.stage!.name}` : `Not started · ${p.total} steps`}</span>;
 }

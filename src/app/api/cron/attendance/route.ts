@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { sweepAllFirms } from "@/lib/services/attendance-reminders";
+import { generateForAllFirms } from "@/lib/services/compliance-autotasks";
 
 // Scheduled call (server crontab, every 15 minutes) that sends mark-out reminders and
 // missed time-out notices for every firm, even when nobody has the app open.
@@ -12,5 +13,7 @@ export async function GET(request: Request) {
   const want = Buffer.from(secret);
   if (given.length !== want.length || !timingSafeEqual(given, want)) return new NextResponse("Not found", { status: 404 });
   const result = await sweepAllFirms();
-  return NextResponse.json({ ok: true, ...result });
+  // The same tick creates the automatic compliance tasks whose date has come (compliance rules, Dec 2026).
+  const compliance = await generateForAllFirms().catch((e) => ({ error: e instanceof Error ? e.message : "failed" }));
+  return NextResponse.json({ ok: true, ...result, compliance });
 }

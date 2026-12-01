@@ -9,6 +9,7 @@ import { PrismaNeon } from "@prisma/adapter-neon";
 import { PrismaClient } from "../src/generated/prisma/client";
 import type { ConstitutionMemberRole, ConstitutionType } from "../src/generated/prisma/enums";
 import { applyLocalNeonProxy } from "../src/lib/neon-local";
+import { syncComplianceCatalogue } from "../src/lib/compliance-catalogue-sync";
 import master from "./data/ssda-master-data.json";
 
 loadEnvConfig(process.cwd());
@@ -49,11 +50,9 @@ async function main() {
     const data = { basis: o.basis as never, label: o.label, description: o.description, sortOrder: i + 1 };
     await prisma.classificationOption.upsert({ where: { code: o.code }, update: data, create: { code: o.code, ...data } });
   }
-  // Compliance list has no natural key in the source; replace it as a whole.
-  await prisma.$transaction([
-    prisma.complianceItem.deleteMany({}),
-    prisma.complianceItem.createMany({ data: master.compliances.map((c, i) => ({ ...c, sortOrder: i + 1 })) }),
-  ]);
+  // Compliance list with its rules (code, workflow, due-date rule, task days): upserted by code. Never
+  // deleted and re-created — clients' chosen compliances point at these rows.
+  console.log("compliance master:", await syncComplianceCatalogue(prisma));
 
   const [constitutions, natures, options, compliances] = await Promise.all([
     prisma.constitution.count(),

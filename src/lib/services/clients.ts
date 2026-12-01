@@ -15,7 +15,8 @@ import { aadhaarSchema, gstinSchema, intlMobileSchema, mobileSchema, panSchema, 
 import type { AppContext } from "@/lib/session";
 import { createCredentialUser } from "./accounts";
 import { audit } from "./audit";
-import { clientComplianceFields, saveClientCompliances } from "./client-compliances";
+import { clientComplianceFields, parseComplianceSchedule, saveClientCompliances } from "./client-compliances";
+import { generateComplianceTasks } from "./compliance-autotasks";
 import { nextClientCode } from "./codes";
 import { hasFile, storeUpload } from "./files";
 import { checkClientUploads, storeClientUploads } from "./client-registration";
@@ -109,7 +110,7 @@ export async function quickRegisterClient(ctx: AppContext, v: z.infer<typeof qui
         },
       },
     });
-    await saveClientCompliances(tx, client.id, v["departments[]"], v["complianceItemIds[]"], v.gstRegistrationType ?? "");
+    await saveClientCompliances(tx, client.id, v["departments[]"], v["complianceItemIds[]"], v.gstRegistrationType ?? "", parseComplianceSchedule(v.complianceSchedule));
     await audit(tx, ctx, "client.quick_registered", "client", client.id);
     await notifyRoles(tx, ctx.organization.id, ["OWNER", "ADMIN"], {
       type: "client.pending_approval",
@@ -178,6 +179,7 @@ export async function groupIdFor(tx: Prisma.TransactionClient, organizationId: s
 export async function saveClientDetails(ctx: AppContext, clientId: string, v: z.infer<typeof clientDetailsSchema>, fd: FormData) {
   const client = await getClientForCtx(ctx, clientId);
   if (!client) throw new BusinessRuleError("Client not found.");
+  const schedule = v.compliancesShown ? parseComplianceSchedule(v.complianceSchedule) : undefined;
   const uploads: Record<string, string> = {};
   for (const f of ["profilePicture", "msmeCertificate", "esiCertificate", "pfCertificate"]) {
     const file = fd.get(f);
@@ -236,9 +238,12 @@ export async function saveClientDetails(ctx: AppContext, clientId: string, v: z.
         await tx.clientClassification.deleteMany({ where: { clientId: client.id, basis } });
       }
     }
-    if (v.compliancesShown) await saveClientCompliances(tx, client.id, v["departments[]"], v["complianceItemIds[]"], v.gstRegistrationType ?? "");
+    if (v.compliancesShown) await saveClientCompliances(tx, client.id, v["departments[]"], v["complianceItemIds[]"], v.gstRegistrationType ?? "", schedule);
     await audit(tx, ctx, "client.details_updated", "client", client.id);
-  });
+  }, { timeout: 30_000 });
+  // A compliance whose task date has come gets its task now, not at the next run.
+  if (schedule) return generateComplianceTasks(ctx.organization.id, { clientId: client.id });
+  return null;
 }
 
 // ------------------------------------------------------------- status transitions
@@ -278,6 +283,8 @@ export async function transitionClient(ctx: AppContext, clientId: string, action
       await notifyClientUsers(tx, ctx.organization.id, client.id, { type: "client.rejected", title: "Your registration needs attention", body: reason, link: "/account/pending" });
     }
   });
+  // An active client's compliance tasks whose date has come are created at once.
+  if (to === "ACTIVE") await generateComplianceTasks(ctx.organization.id, { clientId: client.id });
 }
 
 // ------------------------------------------------------------- GSTINs, contacts, representatives, services, documents

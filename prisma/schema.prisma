@@ -755,6 +755,10 @@ model Organization {
   complianceEntries      ComplianceEntry[]
   complianceColumns      ComplianceColumn[]
   complianceSettings     OrganizationComplianceSetting[]
+  /// Day the automatic compliance tasks were last created (once a day: cron, or the first page load).
+  complianceTasksRunOn   DateTime?                       @map("compliance_tasks_run_on") @db.Date
+  complianceItems        ComplianceItem[]
+  complianceExtensions   ComplianceDueExtension[]
   observations           ClientObservation[]
   emails                 EmailOutbox[]
   employeeLetters        EmployeeLetter[]
@@ -1408,49 +1412,56 @@ model Employee {
   reportees EmployeeReportingRelationship[] @relation("ReportingManager")
 
   // Operational records (RESTRICT: an employee with history cannot be hard-deleted)
-  servicePocs              Service[]            @relation("ServicePoc")
-  clientServicePocs        ClientService[]      @relation("ClientServicePoc")
-  teamAllocations          TeamAllocation[]
-  makerTasks               Task[]               @relation("TaskMaker")
-  checkerTasks             Task[]               @relation("TaskChecker")
-  writingFromTasks         Task[]               @relation("TaskWritingFrom")
-  taskAssignments          TaskAssignment[]     @relation("TaskAssignee")
-  taskReminders            TaskReminder[]
-  attendanceRecords        AttendanceRecord[]
-  leaveBalances            LeaveBalance[]
-  leaveRequests            LeaveRequest[]
-  timesheetEntries         TimesheetEntry[]
-  pendingWithItems         PendingItem[]        @relation("PendingWithEmployee")
-  raisedPendingItems       PendingItem[]        @relation("PendingRaisedBy")
-  dayReports               DayReport[]
-  dayReportRecipients      DayReportRecipient[]
-  workCommitments          WorkCommitment[]
-  departmentId             String?              @map("department_id") @db.Uuid
-  department               Department?          @relation(fields: [departmentId], references: [id], onDelete: SetNull)
-  employmentType           EmploymentType       @default(EMPLOYEE) @map("employment_type")
-  attendanceProfile        AttendanceProfile    @default(STANDARD) @map("attendance_profile")
+  servicePocs               Service[]                       @relation("ServicePoc")
+  clientServicePocs         ClientService[]                 @relation("ClientServicePoc")
+  teamAllocations           TeamAllocation[]
+  makerTasks                Task[]                          @relation("TaskMaker")
+  checkerTasks              Task[]                          @relation("TaskChecker")
+  reviewerTasks             Task[]                          @relation("TaskReviewer")
+  complianceMakerOf         ClientCompliance[]              @relation("ClientComplianceMaker")
+  complianceCheckerOf       ClientCompliance[]              @relation("ClientComplianceChecker")
+  complianceReviewerOf      ClientCompliance[]              @relation("ClientComplianceReviewer")
+  complianceFallbackOf      OrganizationComplianceSetting[] @relation("ComplianceFallback")
+  complianceEntriesChecked  ComplianceEntry[]               @relation("ComplianceChecker")
+  complianceEntriesReviewed ComplianceEntry[]               @relation("ComplianceReviewer")
+  writingFromTasks          Task[]                          @relation("TaskWritingFrom")
+  taskAssignments           TaskAssignment[]                @relation("TaskAssignee")
+  taskReminders             TaskReminder[]
+  attendanceRecords         AttendanceRecord[]
+  leaveBalances             LeaveBalance[]
+  leaveRequests             LeaveRequest[]
+  timesheetEntries          TimesheetEntry[]
+  pendingWithItems          PendingItem[]                   @relation("PendingWithEmployee")
+  raisedPendingItems        PendingItem[]                   @relation("PendingRaisedBy")
+  dayReports                DayReport[]
+  dayReportRecipients       DayReportRecipient[]
+  workCommitments           WorkCommitment[]
+  departmentId              String?                         @map("department_id") @db.Uuid
+  department                Department?                     @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  employmentType            EmploymentType                  @default(EMPLOYEE) @map("employment_type")
+  attendanceProfile         AttendanceProfile               @default(STANDARD) @map("attendance_profile")
   /// Where the Team Lead lets this person mark in (Team timings, 26 Nov 2026): OFFICE, CLIENT_OFFICE,
   /// CLIENT_VISIT. Empty = any of the three.
-  allowedWorkLocations     String[]             @default([]) @map("allowed_work_locations")
-  fatherName               String?              @map("father_name")
-  motherName               String?              @map("mother_name")
-  voterIdNumber            String?              @map("voter_id_number")
-  uanNumber                String?              @map("uan_number")
-  esiIpNumber              String?              @map("esi_ip_number")
-  emergencyContactName     String?              @map("emergency_contact_name")
-  emergencyContactRelation String?              @map("emergency_contact_relation")
-  emergencyContactPhone    String?              @map("emergency_contact_phone") @db.VarChar(20)
-  offerAcceptedOn          DateTime?            @map("offer_accepted_on") @db.Date
+  allowedWorkLocations      String[]                        @default([]) @map("allowed_work_locations")
+  fatherName                String?                         @map("father_name")
+  motherName                String?                         @map("mother_name")
+  voterIdNumber             String?                         @map("voter_id_number")
+  uanNumber                 String?                         @map("uan_number")
+  esiIpNumber               String?                         @map("esi_ip_number")
+  emergencyContactName      String?                         @map("emergency_contact_name")
+  emergencyContactRelation  String?                         @map("emergency_contact_relation")
+  emergencyContactPhone     String?                         @map("emergency_contact_phone") @db.VarChar(20)
+  offerAcceptedOn           DateTime?                       @map("offer_accepted_on") @db.Date
   /// Set when the employee submits onboarding details for admin approval.
-  onboardingSubmittedAt    DateTime?            @map("onboarding_submitted_at") @db.Timestamptz(3)
-  taskReviews              TaskReview[]
-  allocationsReportedTo    TeamAllocation[]     @relation("AllocationReportsTo")
-  allocationsLed           TeamAllocation[]     @relation("AllocationTeamLeader")
-  complianceEntries        ComplianceEntry[]    @relation("ComplianceResponsible")
-  responsibleObservations  ClientObservation[]  @relation("ObservationResponsible")
-  clientVisits             ClientVisit[]
-  attendanceRequests       AttendanceRequest[]
-  dailyPlans               DailyPlan[]
+  onboardingSubmittedAt     DateTime?                       @map("onboarding_submitted_at") @db.Timestamptz(3)
+  taskReviews               TaskReview[]
+  allocationsReportedTo     TeamAllocation[]                @relation("AllocationReportsTo")
+  allocationsLed            TeamAllocation[]                @relation("AllocationTeamLeader")
+  complianceEntries         ComplianceEntry[]               @relation("ComplianceResponsible")
+  responsibleObservations   ClientObservation[]             @relation("ObservationResponsible")
+  clientVisits              ClientVisit[]
+  attendanceRequests        AttendanceRequest[]
+  dailyPlans                DailyPlan[]
 
   /// Client-site team (policy section 5): reporting time fixed by the Team Lead. Used when the
   /// attendance profile is ONSITE; the working day then lasts onsite_required_minutes.
@@ -1797,12 +1808,19 @@ model Task {
   writingFromRemark     String? @map("writing_from_remark") @db.Text
 
   // Maker / checker
-  makerEmployeeId   String?       @map("maker_employee_id") @db.Uuid
-  makerStatus       MakerStatus   @default(NOT_STARTED) @map("maker_status")
-  makerUpdatedAt    DateTime?     @map("maker_updated_at") @db.Timestamptz(3)
-  checkerEmployeeId String?       @map("checker_employee_id") @db.Uuid
-  checkerStatus     CheckerStatus @default(NOT_STARTED) @map("checker_status")
-  checkerUpdatedAt  DateTime?     @map("checker_updated_at") @db.Timestamptz(3)
+  makerEmployeeId    String?       @map("maker_employee_id") @db.Uuid
+  makerStatus        MakerStatus   @default(NOT_STARTED) @map("maker_status")
+  makerUpdatedAt     DateTime?     @map("maker_updated_at") @db.Timestamptz(3)
+  checkerEmployeeId  String?       @map("checker_employee_id") @db.Uuid
+  checkerStatus      CheckerStatus @default(NOT_STARTED) @map("checker_status")
+  checkerUpdatedAt   DateTime?     @map("checker_updated_at") @db.Timestamptz(3)
+  /// Final reviewer (HOD) of a compliance task: sees it, may approve it, and is told when it is escalated.
+  reviewerEmployeeId String?       @map("reviewer_employee_id") @db.Uuid
+
+  /// Department work steps (compliance workflow code, e.g. WF_GST) and the step reached (0 = not started).
+  workflowCode   String?   @map("workflow_code") @db.VarChar(20)
+  stageNo        Int       @default(0) @map("stage_no")
+  stageUpdatedAt DateTime? @map("stage_updated_at") @db.Timestamptz(3)
 
   // Client observation (13A)
   clientObservationStatus ClientObservationStatus @default(NOT_SHARED) @map("client_observation_status")
@@ -1812,13 +1830,17 @@ model Task {
   createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  organization  Organization   @relation(fields: [organizationId], references: [id], onDelete: Restrict)
-  client        Client?        @relation(fields: [clientId], references: [id], onDelete: Restrict)
-  clientService ClientService? @relation(fields: [clientServiceId], references: [id], onDelete: SetNull)
-  writingFrom   Employee?      @relation("TaskWritingFrom", fields: [writingFromEmployeeId], references: [id], onDelete: SetNull)
-  maker         Employee?      @relation("TaskMaker", fields: [makerEmployeeId], references: [id], onDelete: Restrict)
-  checker       Employee?      @relation("TaskChecker", fields: [checkerEmployeeId], references: [id], onDelete: Restrict)
-  createdBy     User?          @relation("TaskCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  organization    Organization     @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  client          Client?          @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  clientService   ClientService?   @relation(fields: [clientServiceId], references: [id], onDelete: SetNull)
+  writingFrom     Employee?        @relation("TaskWritingFrom", fields: [writingFromEmployeeId], references: [id], onDelete: SetNull)
+  maker           Employee?        @relation("TaskMaker", fields: [makerEmployeeId], references: [id], onDelete: Restrict)
+  checker         Employee?        @relation("TaskChecker", fields: [checkerEmployeeId], references: [id], onDelete: Restrict)
+  reviewer        Employee?        @relation("TaskReviewer", fields: [reviewerEmployeeId], references: [id], onDelete: SetNull)
+  /// The compliance filing (client + compliance + period) this task was created for.
+  complianceEntry ComplianceEntry?
+  notice          ClientNotice?
+  createdBy       User?            @relation("TaskCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
 
   assignments       TaskAssignment[]
   attachments       TaskAttachment[]
@@ -1838,6 +1860,7 @@ model Task {
   @@index([clientId, status])
   @@index([makerEmployeeId])
   @@index([checkerEmployeeId])
+  @@index([reviewerEmployeeId])
   @@map("tasks")
 }
 
@@ -2496,10 +2519,34 @@ model ComplianceItem {
   createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  entries  ComplianceEntry[]
-  settings OrganizationComplianceSetting[]
-  clients  ClientCompliance[]
+  // Compliance rules (client workbook, Dec 2026) — see src/lib/domain/compliance-catalogue.ts.
+  /// Short code, e.g. GSTR3B. Unique among the shared master rows and within a firm's own rows.
+  code            String? @db.VarChar(20)
+  /// Null = the shared master list; set = a compliance a firm added for itself.
+  organizationId  String? @map("organization_id") @db.Uuid
+  /// Department work steps of its task, e.g. WF_GST.
+  workflowCode    String? @map("workflow_code") @db.VarChar(20)
+  /// Machine-readable due-date rule (domain/compliance-schedule.ts). Null = no fixed date (no automatic task).
+  schedule        Json?
+  /// Task created this many days before the statutory due date (a firm may override it).
+  taskLeadDays    Int?    @map("task_lead_days")
+  /// Internal due date = statutory due date − this many days (a firm may override it).
+  internalDueDays Int     @default(2) @map("internal_due_days")
+  /// First name of the person the sheet gives the task to when the client has no team ("If not allocated").
+  fallbackHint    String? @map("fallback_hint") @db.VarChar(60)
+  /// Not ticked by itself when the department is picked (event-based or only for some clients).
+  isOptional      Boolean @default(false) @map("is_optional")
+  /// The firm's own compliance (office bills): not offered for clients.
+  isFirmOnly      Boolean @default(false) @map("is_firm_only")
+  isActive        Boolean @default(true) @map("is_active")
 
+  organization Organization?                   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  entries      ComplianceEntry[]
+  settings     OrganizationComplianceSetting[]
+  clients      ClientCompliance[]
+  extensions   ComplianceDueExtension[]
+
+  @@unique([organizationId, code])
   @@index([department])
   @@map("compliance_items")
 }
@@ -2512,10 +2559,19 @@ model OrganizationComplianceSetting {
   appliesToFirm      Boolean  @default(false) @map("applies_to_firm")
   /// "Remark (If Date Extend)": the extended date, when the department extends this due date.
   extendedDateRemark String?  @map("extended_date_remark") @db.Text
+  /// The firm's own "task created N days before due" (null = the master value).
+  taskLeadDays       Int?     @map("task_lead_days")
+  /// The firm's own "internal due = statutory due − N days" (null = the master value).
+  internalDueDays    Int?     @map("internal_due_days")
+  /// Who gets the task when the client has no team allocated (null = the master's name, if it matches one person).
+  fallbackEmployeeId String?  @map("fallback_employee_id") @db.Uuid
+  /// false = no automatic tasks for this compliance in this firm (due dates still show on calendars).
+  autoTasks          Boolean  @default(true) @map("auto_tasks")
   updatedAt          DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   organization Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   item         ComplianceItem @relation(fields: [complianceItemId], references: [id], onDelete: Cascade)
+  fallback     Employee?      @relation("ComplianceFallback", fields: [fallbackEmployeeId], references: [id], onDelete: SetNull)
 
   @@unique([organizationId, complianceItemId])
   @@map("organization_compliance_settings")
@@ -2523,16 +2579,51 @@ model OrganizationComplianceSetting {
 
 /// The compliances that apply to a client, chosen at registration by department.
 model ClientCompliance {
-  id               String   @id @default(uuid(7)) @db.Uuid
-  clientId         String   @map("client_id") @db.Uuid
-  complianceItemId String   @map("compliance_item_id") @db.Uuid
-  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  id                 String    @id @default(uuid(7)) @db.Uuid
+  clientId           String    @map("client_id") @db.Uuid
+  complianceItemId   String    @map("compliance_item_id") @db.Uuid
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  /// The date entered for this client: first task date (periodic rules), AGM date or event date.
+  /// Null = no automatic tasks yet (due dates still show on calendars).
+  startDate          DateTime? @map("start_date") @db.Date
+  /// Day the date above was entered: periods already past their due date then are not created.
+  scheduledOn        DateTime? @map("scheduled_on") @db.Date
+  /// Maker / checker / final reviewer for this compliance (null = as per the client's team allocation).
+  makerEmployeeId    String?   @map("maker_employee_id") @db.Uuid
+  checkerEmployeeId  String?   @map("checker_employee_id") @db.Uuid
+  reviewerEmployeeId String?   @map("reviewer_employee_id") @db.Uuid
+  updatedAt          DateTime? @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  client Client         @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  item   ComplianceItem @relation(fields: [complianceItemId], references: [id], onDelete: Cascade)
+  client   Client         @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  item     ComplianceItem @relation(fields: [complianceItemId], references: [id], onDelete: Cascade)
+  maker    Employee?      @relation("ClientComplianceMaker", fields: [makerEmployeeId], references: [id], onDelete: SetNull)
+  checker  Employee?      @relation("ClientComplianceChecker", fields: [checkerEmployeeId], references: [id], onDelete: SetNull)
+  reviewer Employee?      @relation("ClientComplianceReviewer", fields: [reviewerEmployeeId], references: [id], onDelete: SetNull)
 
   @@unique([clientId, complianceItemId])
+  @@index([startDate])
   @@map("client_compliances")
+}
+
+/// A due date the government extended for one period of a compliance (e.g. GSTR-9 FY 2025-26 to 31 Jan):
+/// the firm's calendars, tasks and tracker rows of that period follow it.
+model ComplianceDueExtension {
+  id               String   @id @default(uuid(7)) @db.Uuid
+  organizationId   String   @map("organization_id") @db.Uuid
+  complianceItemId String   @map("compliance_item_id") @db.Uuid
+  /// Period key, e.g. "2026-11" (month), "FY2026-27-Q3", "FY2025-26".
+  periodKey        String   @map("period_key") @db.VarChar(30)
+  periodLabel      String   @map("period_label") @db.VarChar(60)
+  dueDate          DateTime @map("due_date") @db.Date
+  remark           String?  @db.Text
+  createdById      String?  @map("created_by_id") @db.Uuid
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  organization Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  item         ComplianceItem @relation(fields: [complianceItemId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, complianceItemId, periodKey])
+  @@map("compliance_due_extensions")
 }
 
 /// Extra column a firm adds to its compliance tracker; values live in compliance_entries.custom_values.
@@ -2579,13 +2670,34 @@ model ComplianceEntry {
   createdAt             DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt             DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
+  // Automatic tasks (compliance rules, Dec 2026). The responsible person above is the maker.
+  /// Period of the filing, e.g. "2026-11" / "Nov-2026". One row per client + compliance + period.
+  periodKey          String?   @map("period_key") @db.VarChar(30)
+  periodLabel        String?   @map("period_label") @db.VarChar(60)
+  /// Firm's internal deadline (statutory due − 2 days, previous working day): overdue after it.
+  internalDueDate    DateTime? @map("internal_due_date") @db.Date
+  /// Day the task was (or is to be) created.
+  taskDate           DateTime? @map("task_date") @db.Date
+  taskId             String?   @unique @map("task_id") @db.Uuid
+  checkerEmployeeId  String?   @map("checker_employee_id") @db.Uuid
+  reviewerEmployeeId String?   @map("reviewer_employee_id") @db.Uuid
+  /// Created by the rules (not added by hand).
+  autoCreated        Boolean   @default(false) @map("auto_created")
+  /// The task went to the "if not allocated" person: the client has no team.
+  unallocated        Boolean   @default(false)
+
   organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   client       Client?         @relation(fields: [clientId], references: [id], onDelete: Cascade)
   item         ComplianceItem? @relation(fields: [complianceItemId], references: [id], onDelete: SetNull)
   responsible  Employee?       @relation("ComplianceResponsible", fields: [responsibleEmployeeId], references: [id], onDelete: SetNull)
+  checker      Employee?       @relation("ComplianceChecker", fields: [checkerEmployeeId], references: [id], onDelete: SetNull)
+  reviewer     Employee?       @relation("ComplianceReviewer", fields: [reviewerEmployeeId], references: [id], onDelete: SetNull)
+  task         Task?           @relation(fields: [taskId], references: [id], onDelete: SetNull)
   createdBy    User?           @relation("ComplianceCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
 
+  @@unique([clientId, complianceItemId, periodKey])
   @@index([organizationId, department, dueDate])
+  @@index([organizationId, actionTaken, internalDueDate])
   @@index([clientId])
   @@index([responsibleEmployeeId])
   @@map("compliance_entries")
@@ -3322,10 +3434,13 @@ model ClientNotice {
   createdById           String?   @map("created_by_id") @db.Uuid
   createdAt             DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt             DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  /// Task created for the reply (notice workflow steps); approving it marks the notice replied.
+  taskId                String?   @unique @map("task_id") @db.Uuid
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   client       Client       @relation(fields: [clientId], references: [id], onDelete: Cascade)
   responsible  Employee?    @relation("NoticeResponsible", fields: [responsibleEmployeeId], references: [id], onDelete: SetNull)
+  task         Task?        @relation(fields: [taskId], references: [id], onDelete: SetNull)
 
   @@index([organizationId, status, replyDueDate])
   @@index([clientId])
@@ -3487,24 +3602,24 @@ model ResumeSubmission {
 /// An open position in Careers (feedback 1 Dec 2026): created by an administrator, visible to the whole
 /// team once published; team members upload candidates' resumes against it.
 model JobOpening {
-  id               String    @id @default(uuid(7)) @db.Uuid
-  organizationId   String    @map("organization_id") @db.Uuid
-  title            String    @db.VarChar(200)
-  designation      String    @db.VarChar(200)
+  id             String    @id @default(uuid(7)) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  title          String    @db.VarChar(200)
+  designation    String    @db.VarChar(200)
   /// Salary range in rupees; both null = "Not specified".
-  salaryMin        Int?      @map("salary_min")
-  salaryMax        Int?      @map("salary_max")
+  salaryMin      Int?      @map("salary_min")
+  salaryMax      Int?      @map("salary_max")
   /// MONTH or YEAR.
-  salaryPeriod     String    @default("MONTH") @map("salary_period") @db.VarChar(5)
-  description      String    @db.Text
-  jdFileId         String?   @unique @map("jd_file_id") @db.Uuid
+  salaryPeriod   String    @default("MONTH") @map("salary_period") @db.VarChar(5)
+  description    String    @db.Text
+  jdFileId       String?   @unique @map("jd_file_id") @db.Uuid
   /// DRAFT (only administrators see it), OPEN (published) or CLOSED (no longer taking resumes).
-  status           String    @default("DRAFT") @db.VarChar(6)
-  publishedAt      DateTime? @map("published_at") @db.Timestamptz(3)
-  closedAt         DateTime? @map("closed_at") @db.Timestamptz(3)
-  createdById      String?   @map("created_by_id") @db.Uuid
-  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  status         String    @default("DRAFT") @db.VarChar(6)
+  publishedAt    DateTime? @map("published_at") @db.Timestamptz(3)
+  closedAt       DateTime? @map("closed_at") @db.Timestamptz(3)
+  createdById    String?   @map("created_by_id") @db.Uuid
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   organization Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   jdFile       StoredFile?        @relation("JobOpeningJd", fields: [jdFileId], references: [id], onDelete: SetNull)

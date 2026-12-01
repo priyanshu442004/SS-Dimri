@@ -69,6 +69,8 @@ export type TaskActor = {
 export type TaskParties = {
   makerEmployeeId: string | null;
   checkerEmployeeId: string | null;
+  /** Final reviewer (HOD) of a compliance task: may approve as well as the checker. */
+  reviewerEmployeeId?: string | null;
 };
 
 /**
@@ -81,6 +83,7 @@ export type TaskParties = {
 export function canPerform(actor: TaskActor, task: TaskParties, action: TaskAction): boolean {
   const isMaker = !!actor.employeeId && actor.employeeId === task.makerEmployeeId;
   const isChecker = !!actor.employeeId && actor.employeeId === task.checkerEmployeeId;
+  const isReviewer = !!actor.employeeId && actor.employeeId === task.reviewerEmployeeId && !isMaker;
   switch (action) {
     case "start":
     case "hold":
@@ -90,8 +93,8 @@ export function canPerform(actor: TaskActor, task: TaskParties, action: TaskActi
       return actor.isAssignee || isMaker || can(actor.member ?? actor.role, "tasks.review");
     case "approve":
     case "request_changes":
-      if (task.checkerEmployeeId) return isChecker || can(actor.member ?? actor.role, "org.manage");
-      return !isMaker && can(actor.member ?? actor.role, "tasks.review");
+      if (task.checkerEmployeeId) return isChecker || isReviewer || can(actor.member ?? actor.role, "org.manage");
+      return isReviewer || (!isMaker && can(actor.member ?? actor.role, "tasks.review"));
     case "cancel":
       return can(actor.member ?? actor.role, "tasks.cancel");
     case "reopen":

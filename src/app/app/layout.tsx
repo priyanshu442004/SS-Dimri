@@ -8,6 +8,7 @@ import { isAwaitingApproval, requireContext } from "@/lib/session";
 import { deliverDueReminders } from "@/lib/services/tasks";
 import { formatDateTime } from "@/lib/dates";
 import { syncCareersMailbox } from "@/lib/careers/mailbox";
+import { generateIfDue } from "@/lib/services/compliance-autotasks";
 import { AccessWatcher } from "@/components/access-watcher";
 import { signOutAction } from "./account-actions";
 import { navFor } from "./nav";
@@ -21,6 +22,8 @@ export default async function AppLayout({ children }: LayoutProps<"/app">) {
   const awaiting = isAwaitingApproval(ctx);
   // Careers: any page load also reads candidates' replies (at most once a minute, after the page is sent).
   after(() => syncCareersMailbox({ minIntervalSeconds: 60 }).then(() => undefined, () => undefined));
+  // Compliance tasks whose date has come: also without the cron (at most once a minute, after the page is sent).
+  after(() => generateIfDue(ctx.organization.id, 60).then(() => undefined, () => undefined));
   const badges = awaiting ? {} : await navBadges(ctx);
 
   return (

@@ -5,8 +5,11 @@ import { notFound } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { can } from "@/lib/permissions";
 import { requireCapability } from "@/lib/session";
-import { formatDate, formatDateTime, toIsoDate } from "@/lib/dates";
+import { formatDate, formatDateTime, isoDateInTz, toIsoDate } from "@/lib/dates";
 import { complianceChoices } from "@/lib/services/client-compliances";
+import { stateCodeOf } from "@/lib/services/compliance-rules";
+import { employeeOptions } from "@/lib/services/lookups";
+import { ClientCompliances } from "./compliance-card";
 import { clientActions, type ClientStatus } from "@/lib/domain/client-workflow";
 import { daysPending, isTaskOverdue } from "@/lib/domain/derived";
 import { describeSchedule } from "@/lib/domain/allocation-schedule";
@@ -214,10 +217,12 @@ async function DetailsFormLoader({ clientId, c }: { clientId: string; c: FullCli
     prisma.constitution.findMany({ orderBy: { sortOrder: "asc" } }),
     prisma.businessNature.findMany({ where: { isActive: true }, orderBy: { sortOrder: "asc" } }),
     prisma.classificationOption.findMany({ where: { isActive: true }, orderBy: { sortOrder: "asc" } }),
-    complianceChoices(),
-    prisma.clientCompliance.findMany({ where: { clientId }, select: { complianceItemId: true } }),
+    complianceChoices(c.organizationId),
+    prisma.clientCompliance.findMany({ where: { clientId }, select: { complianceItemId: true, startDate: true, makerEmployeeId: true, checkerEmployeeId: true, reviewerEmployeeId: true } }),
     prisma.clientGroup.findMany({ where: { organizationId: c.organizationId }, orderBy: { name: "asc" }, select: { name: true } }),
   ]);
+  const [people, org] = await Promise.all([employeeOptions(c.organizationId), prisma.organization.findUniqueOrThrow({ where: { id: c.organizationId }, select: { timezone: true } })]);
+  const schedule = Object.fromEntries(chosen.map((x) => [x.complianceItemId, { start: x.startDate ? toIsoDate(x.startDate) : "", maker: x.makerEmployeeId ?? "", checker: x.checkerEmployeeId ?? "", reviewer: x.reviewerEmployeeId ?? "" }]));
   const cls = Object.fromEntries(c.classifications.map((x) => [x.basis, x.optionId]));
   return (
     <DetailsForm
@@ -233,7 +238,10 @@ async function DetailsFormLoader({ clientId, c }: { clientId: string; c: FullCli
         groupName: c.group?.name ?? "",
         officeOpensAt: c.officeOpensAt ?? "", state: c.state ?? "", dateOfBirth: c.dateOfBirth ? toIsoDate(c.dateOfBirth) : "", itFileNo: c.itFileNo ?? "", masterRemark: c.masterRemark ?? "",
       }}
-      compliances={{ ...choices, chosenDepartments: c.departments, chosenIds: chosen.map((x) => x.complianceItemId), gstType: c.gstRegistrationType ?? "", gstinTypes: c.gstRegistrations.map((g) => g.registrationType).filter((t): t is string => !!t) }}
+      compliances={{
+        ...choices, chosenDepartments: c.departments, chosenIds: chosen.map((x) => x.complianceItemId), gstType: c.gstRegistrationType ?? "", gstinTypes: c.gstRegistrations.map((g) => g.registrationType).filter((t): t is string => !!t),
+        schedule, people: people.map((p) => ({ value: p.value, label: p.label })), today: isoDateInTz(new Date(), org.timezone), stateCode: stateCodeOf(c),
+      }}
       groups={groups.map((g) => g.name)}
       constitutions={constitutions.map((x) => ({ value: x.id, label: x.name }))}
       natures={natures.map((x) => ({ value: x.id, label: x.label }))}
@@ -297,22 +305,7 @@ async function Overview({ c, role, edit, viewAll, basis, groupMates }: { basis: 
             ]}
           />
         </Card>
-        <Card title={`Compliances (${c.compliances.length})`} actions={<Link className="text-sm text-brand-700 hover:underline" href="/app/compliances">Compliance tracker</Link>}>
-          {c.compliances.length === 0 ? <p className="text-sm text-muted">No compliances chosen yet.{edit && " Pick the departments under Details."}</p> : (
-            <div className="space-y-3 text-sm">
-              {[...new Set(c.compliances.map((x) => x.item.department))].map((dept) => (
-                <div key={dept}>
-                  <p className="text-xs font-semibold uppercase tracking-wide text-muted">{dept}</p>
-                  <ul className="mt-1 flex flex-wrap gap-1.5">
-                    {c.compliances.filter((x) => x.item.department === dept).map((x) => (
-                      <li key={x.id}><Badge tone="neutral">{x.item.name}{x.item.frequency ? ` · ${x.item.frequency}` : ""}</Badge></li>
-                    ))}
-                  </ul>
-                </div>
-              ))}
-            </div>
-          )}
-        </Card>
+        <ClientCompliances clientId={c.id} organizationId={c.organizationId} edit={edit} gstRegistrations={c.gstRegistrations} />
         <Card title="Open tasks" actions={<Link className="text-sm text-brand-700 hover:underline" href={`/app/tasks?client=${c.id}${viewAll ? "&scope=all" : ""}`}>All tasks of this client</Link>}>
           {tasks.length === 0 ? <p className="text-sm text-muted">No open tasks.</p> : (
             <ul className="divide-y divide-line text-sm">

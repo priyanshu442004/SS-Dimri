@@ -12,7 +12,7 @@ export async function addNoticeAction(_p: ActionState, fd: FormData): Promise<Ac
     const ctx = await actionContext("compliance.use");
     await addNotice(ctx, parsed.data);
     revalidatePath("/app/reminders");
-    return { ok: true, message: "Notice recorded: its reply due date now shows in Reminders." };
+    return { ok: true, message: parsed.data.createTask ? "Notice recorded, and a task created for the reply." : "Notice recorded: its reply due date now shows in Reminders." };
   });
 }
 

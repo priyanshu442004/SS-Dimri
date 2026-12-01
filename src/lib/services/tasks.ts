@@ -13,7 +13,8 @@ import { notifyClientUsers, notifyEmployees, notifyUsers } from "./notifications
 import { deliverComplianceNotices } from "./compliance";
 import { getPolicy } from "./office-rules";
 import { TIMER_WORK, taskWorkSegments } from "@/lib/domain/task-time";
-import { dateOnly } from "@/lib/dates";
+import { workflowFor } from "@/lib/domain/compliance-workflows";
+import { dateOnly, todayDateOnly } from "@/lib/dates";
 
 /** Tasks the caller may see. Team members see tasks they created, or where they are assignee, maker or checker. */
 export function taskScope(ctx: AppContext): Prisma.TaskWhereInput {
@@ -24,7 +25,7 @@ export function taskScope(ctx: AppContext): Prisma.TaskWhereInput {
   return {
     organizationId: ctx.organization.id,
     OR: [
-      { assignments: { some: { employeeId: me, removedAt: null } } }, { makerEmployeeId: me }, { checkerEmployeeId: me }, { createdById: ctx.user.id },
+      { assignments: { some: { employeeId: me, removedAt: null } } }, { makerEmployeeId: me }, { checkerEmployeeId: me }, { reviewerEmployeeId: me }, { createdById: ctx.user.id },
       { assignments: { some: { assignedById: ctx.user.id } } },
       ...(line ? [{ assignments: { some: { removedAt: null, employee: line } } }, { maker: line }, { checker: line }] : []),
     ],
@@ -261,7 +262,7 @@ export async function performTaskAction(ctx: AppContext, taskId: string, action:
       }
     }
     if (action === "submit") {
-      const reviewers = task.checkerEmployeeId ? [task.checkerEmployeeId] : [];
+      const reviewers = task.checkerEmployeeId ? [task.checkerEmployeeId] : task.reviewerEmployeeId ? [task.reviewerEmployeeId] : [];
       await notifyEmployees(tx, ctx.organization.id, reviewers, { type: "task.review", title: `Review requested: ${task.title}`, link: `/app/tasks/${task.id}` });
     }
     if (action === "approve" || action === "request_changes") {
@@ -273,8 +274,55 @@ export async function performTaskAction(ctx: AppContext, taskId: string, action:
       });
     }
     if (action === "cancel") await audit(tx, ctx, "task.cancelled", "task", task.id, { reason: comment ?? null });
+    // A compliance task: the checker's approval files the compliance (tracker row done) and completes
+    // its work steps; reopening it opens the row again. A notice's task marks the notice replied.
+    if (action === "approve" || action === "reopen") {
+      const today = todayDateOnly(ctx.organization.timezone);
+      const done = action === "approve";
+      await tx.complianceEntry.updateMany({ where: { taskId: task.id }, data: { actionTaken: done, actionTakenOn: done ? today : null } });
+      if (done && task.workflowCode) {
+        const steps = workflowFor(task.workflowCode)?.stages.length ?? 0;
+        if (steps) await tx.task.update({ where: { id: task.id }, data: { stageNo: steps, stageUpdatedAt: now } });
+      }
+      await tx.clientNotice.updateMany({ where: { taskId: task.id, status: done ? "OPEN" : "REPLIED" }, data: { status: done ? "REPLIED" : "OPEN", repliedOn: done ? today : null } });
+    }
     return logged;
   }, { timeout: 20_000 });
+}
+
+/**
+ * Work step reached on a task with department steps (compliance workflow): the maker / assignee, checker,
+ * final reviewer or a lead moves it, with the evidence saved in a note. Shown in the trackers.
+ */
+export async function setTaskStage(ctx: AppContext, taskId: string, stageNo: number, note?: string) {
+  const task = await loadTaskForCtx(ctx, taskId);
+  if (!task) throw new BusinessRuleError("Task not found.");
+  const wf = workflowFor(task.workflowCode);
+  if (!wf) throw new BusinessRuleError("This task has no work steps.");
+  if (!Number.isInteger(stageNo) || stageNo < 0 || stageNo > wf.stages.length) throw new BusinessRuleError("Choose one of the steps.");
+  if (!OPEN_STATUSES.includes(task.status as TaskStatus)) throw new BusinessRuleError("The task is closed: reopen it to change the step.");
+  const me = ctx.employee?.id;
+  const onTask = !!me && (task.assignments.some((a) => a.employeeId === me) || [task.makerEmployeeId, task.checkerEmployeeId, task.reviewerEmployeeId].includes(me));
+  if (!onTask && !can(ctx, "tasks.review")) throw new BusinessRuleError("Only the people on this task can change its step.");
+  if (stageNo === task.stageNo && !note) return;
+  const stage = stageNo > 0 ? wf.stages[stageNo - 1] : null;
+  await prisma.$transaction(async (tx) => {
+    await tx.task.update({ where: { id: task.id }, data: { stageNo, stageUpdatedAt: new Date() } });
+    await tx.taskActivity.create({
+      data: {
+        taskId: task.id, actorUserId: ctx.user.id, type: "UPDATED",
+        fromValue: String(task.stageNo), toValue: String(stageNo),
+        note: `${stage ? `Step ${stageNo} of ${wf.stages.length}: ${stage.name}` : "Steps reset to not started"}${note ? ` — ${note}` : ""}`,
+      },
+    });
+    const others = [...task.assignments.map((a) => a.employeeId), task.makerEmployeeId, task.checkerEmployeeId].filter((x): x is string => !!x && x !== me);
+    // The checker hears when the work reaches a review step.
+    if (stage?.status === "UNDER_REVIEW" && task.checkerEmployeeId && task.checkerEmployeeId !== me) {
+      await notifyEmployees(tx, ctx.organization.id, [task.checkerEmployeeId], { type: "task.review", title: `Ready for your review: ${task.title}`, body: stage.name, link: `/app/tasks/${task.id}` });
+    } else if (others.length) {
+      await notifyEmployees(tx, ctx.organization.id, [...new Set(others)], { type: "task.remark", title: `Step updated on: ${task.title}`, body: stage?.name, link: `/app/tasks/${task.id}` });
+    }
+  });
 }
 
 export async function addRemark(ctx: AppContext, taskId: string, note: string, clientVisible = false) {

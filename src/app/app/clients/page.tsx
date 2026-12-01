@@ -44,7 +44,7 @@ export default async function ClientsPage({ searchParams }: PageProps<"/app/clie
     prisma.client.count({ where: { AND: [clientScope(ctx), { status: "PENDING_APPROVAL" }] } }),
     prisma.constitution.findMany({ orderBy: { sortOrder: "asc" }, select: { id: true, name: true } }),
     prisma.client.findMany({ where: { organizationId: ctx.organization.id, state: { not: null } }, distinct: ["state"], orderBy: { state: "asc" }, select: { state: true } }),
-    complianceChoices().then((c) => c.departments),
+    complianceChoices(ctx.organization.id).then((c) => c.departments),
     viewAll ? employeeOptions(ctx.organization.id).then(async (all) => (firm ? all : all.filter((e) => line.has(e.value)))) : Promise.resolve([]),
     prisma.clientGroup.findMany({ where: { organizationId: ctx.organization.id, clients: { some: clientScope(ctx) } }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
   ]);

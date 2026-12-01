@@ -97,3 +97,42 @@ export function SharingForm({ action, shared }: { action: Act; shared: boolean }
     </ActionForm>
   );
 }
+
+/**
+ * Department work steps of a compliance / notice task: every step in order (done, current, to come) and,
+ * for the people on the task, a form to move to the step reached with the evidence noted.
+ */
+export function StageForm({ action, stages, current, canEdit }: { action: Act; stages: { name: string; doneBy: string; evidence: string; status: string }[]; current: number; canEdit: boolean }) {
+  return (
+    <div className="space-y-3">
+      <ol className="space-y-1" aria-label="Work steps">
+        {stages.map((s, i) => {
+          const n = i + 1;
+          const state = n <= current ? "done" : n === current + 1 ? "next" : "later";
+          return (
+            <li key={s.name} className={`flex items-start gap-2 rounded-md px-2 py-1 text-sm ${state === "next" ? "bg-brand-50" : ""}`} aria-current={n === current ? "step" : undefined}>
+              <span className={`mt-0.5 grid size-5 shrink-0 place-items-center rounded-full text-[11px] font-semibold ${state === "done" ? "bg-ok text-white" : state === "next" ? "border-2 border-brand-700 text-brand-700" : "border border-line text-muted"}`} aria-hidden>{state === "done" ? "✓" : n}</span>
+              <span className="min-w-0">
+                <span className={state === "later" ? "text-muted" : "text-ink"}>{s.name}</span>
+                <span className="block text-xs text-muted">{s.doneBy} · {s.evidence}</span>
+              </span>
+            </li>
+          );
+        })}
+      </ol>
+      {canEdit && (
+        <ActionForm action={action} resetOnSuccess>
+          <SelectField
+            label="Step reached"
+            name="stageNo"
+            placeholder={null}
+            defaultValue={String(Math.min(current + 1, stages.length))}
+            options={[{ value: "0", label: "Not started" }, ...stages.map((s, i) => ({ value: String(i + 1), label: `${i + 1}. ${s.name}` }))]}
+          />
+          <TextField label="Evidence / note" name="note" placeholder="e.g. ARN AA0712260012345, challan CPIN …" />
+          <SubmitButton size="sm">Update step</SubmitButton>
+        </ActionForm>
+      )}
+    </div>
+  );
+}

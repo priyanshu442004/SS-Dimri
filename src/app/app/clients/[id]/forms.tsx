@@ -4,7 +4,7 @@ import { IdValidate } from "@/components/id-validate";
 import { useId, useState } from "react";
 import { ActionForm, Checkbox, FormError, SelectField, SubmitButton, TextArea, TextField, type FormState } from "@/components/form";
 import { GST_TYPE_KEYS, GST_TYPES } from "@/lib/domain/gst-type";
-import { CompliancePicker, type ComplianceOption } from "@/components/compliance-picker";
+import { CompliancePicker, type PickerData, type ScheduleValue } from "@/components/compliance-picker";
 import { checkFileInput } from "@/components/upload-guard";
 
 type Act = (p: FormState, fd: FormData) => Promise<FormState>;
@@ -33,7 +33,7 @@ export function DetailsForm({
 }: {
   action: Act;
   d: Record<string, string>;
-  compliances: { items: ComplianceOption[]; departments: string[]; chosenDepartments: string[]; chosenIds: string[]; gstType: string; gstinTypes?: string[] };
+  compliances: PickerData & { chosenDepartments: string[]; chosenIds: string[]; gstType: string; gstinTypes?: string[]; schedule: Record<string, ScheduleValue>; stateCode: string | null };
   groups?: string[];
   constitutions: Option[];
   natures: Option[];
@@ -80,7 +80,8 @@ export function DetailsForm({
       <fieldset>
         <legend className="mb-2 text-sm font-semibold">Departments & compliances</legend>
         <input type="hidden" name="compliancesShown" value="on" />
-        <CompliancePicker items={compliances.items} departments={compliances.departments} defaultDepartments={compliances.chosenDepartments} defaultIds={compliances.chosenIds} defaultGstType={compliances.gstType} gstinTypes={compliances.gstinTypes} />
+        <CompliancePicker items={compliances.items} departments={compliances.departments} defaultDepartments={compliances.chosenDepartments} defaultIds={compliances.chosenIds} defaultGstType={compliances.gstType} gstinTypes={compliances.gstinTypes}
+          holidays={compliances.holidays} people={compliances.people} today={compliances.today} defaultSchedule={compliances.schedule} stateCode={compliances.stateCode} />
       </fieldset>
 
       <fieldset className="grid gap-4 sm:grid-cols-2">

@@ -1,6 +1,6 @@
 "use client";
 
-import { ActionForm, SelectField, SubmitButton, TextArea, TextField, type FormState } from "@/components/form";
+import { ActionForm, Checkbox, SelectField, SubmitButton, TextArea, TextField, type FormState } from "@/components/form";
 import { SearchSelect } from "@/components/pickers";
 
 type Act = (p: FormState, fd: FormData) => Promise<FormState>;
@@ -17,8 +17,9 @@ export function NoticeForm({ action, clients, employees, departments, today }: {
         <TextField label="Notice no. / DIN" name="reference" />
         <TextField label="Received on" name="receivedOn" type="date" defaultValue={today} max={today} />
         <TextField label="Reply due by" name="replyDueDate" type="date" required />
-        <SearchSelect label="Handled by" name="responsibleEmployeeId" options={employees} emptyLabel="Not assigned" placeholder="Search the team member…" />
+        <SearchSelect label="Handled by" name="responsibleEmployeeId" options={employees} emptyLabel="As per the client's team" placeholder="Search the team member…" />
         <TextArea label="Remarks" name="remarks" rows={1} />
+        <div className="sm:col-span-2"><Checkbox name="createTask" defaultChecked label="Create a task for the reply (notice work steps; internal due 2 days before the reply date)" /></div>
       </div>
       <SubmitButton>Record notice</SubmitButton>
     </ActionForm>

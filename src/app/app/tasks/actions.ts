@@ -14,6 +14,7 @@ import {
   performTaskAction,
   setAssignees,
   setClientSharing,
+  setTaskStage,
   taskSchema,
   editTask,
   taskEditSchema,
@@ -147,5 +148,20 @@ export async function setClientSharingAction(taskId: string, _p: ActionState, fd
     await setClientSharing(ctx, taskId, { clientVisible: !!parsed.data.clientVisible, requestReview: !!parsed.data.requestReview });
     revalidatePath(`/app/tasks/${taskId}`);
     return { ok: true, message: "Client sharing updated." };
+  });
+}
+
+const stageSchema = z.object({ stageNo: z.coerce.number().int().min(0).max(30), note: zOptionalText(1000) });
+
+/** Work step reached on a compliance / notice task, with the evidence noted (compliance rules, Dec 2026). */
+export async function setTaskStageAction(taskId: string, _p: ActionState, fd: FormData): Promise<ActionState> {
+  const parsed = parseForm(stageSchema, fd);
+  if (!parsed.success) return parsed.state;
+  return safeAction(async () => {
+    const ctx = await actionContext("tasks.use");
+    await setTaskStage(ctx, taskId, parsed.data.stageNo, parsed.data.note);
+    revalidatePath(`/app/tasks/${taskId}`);
+    revalidatePath("/app/compliances");
+    return { ok: true, message: "Step updated." };
   });
 }

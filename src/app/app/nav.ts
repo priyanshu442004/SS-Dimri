@@ -8,6 +8,7 @@ const ITEMS: (NavItem & { cap?: Capability })[] = [
   { href: "/app/reporting", label: "AI reporting", icon: "chart", section: "Overview", cap: "assistant.use" },
   { href: "/app/assistant", label: "AI assistant", icon: "sparkles", section: "Overview", cap: "assistant.use" },
   { href: "/app/notifications", label: "Notifications", icon: "bell", section: "Overview" },
+  { href: "/app/compliances/due", label: "Compliance due dates", icon: "calendar", section: "Overview", cap: "compliance.use" },
   { href: "/app/reminders", label: "Reminders", icon: "calendar", section: "Overview", cap: "compliance.use" },
   // Workflow automation (the AI products): the demo login only (see AI_PRODUCTS_EMAILS).
   ...AI_PRODUCTS.map((p) => ({ href: `/app/ai-products/${p.slug}`, label: p.short, icon: p.icon, section: "Workflow automation", cap: "ai_products.use" as const })),

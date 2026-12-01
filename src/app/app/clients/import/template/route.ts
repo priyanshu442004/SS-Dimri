@@ -11,7 +11,7 @@ export async function GET() {
   if (!ctx || ctx.role === "CLIENT" || ctx.mustChangePassword || ctx.access.state === "locked" || !can(ctx, "clients.import")) {
     return new NextResponse("Not found", { status: 404 });
   }
-  const departments = (await complianceChoices()).departments;
+  const departments = (await complianceChoices(ctx.organization.id)).departments;
   const [constitutions, natures, places, billing, services] = await Promise.all([
     prisma.constitution.findMany({ orderBy: { sortOrder: "asc" }, select: { name: true } }),
     prisma.businessNature.findMany({ where: { isActive: true }, orderBy: { sortOrder: "asc" }, select: { label: true } }),

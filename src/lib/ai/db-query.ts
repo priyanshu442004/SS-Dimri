@@ -86,6 +86,7 @@ export const MODEL_POLICY: Record<string, ModelPolicy> = {
   ComplianceEntry: { cap: "compliance.manage", scope: ORG, hide: ["customValues"] },
   ClientCompliance: { cap: "compliance.manage", scope: via("client") },
   OrganizationComplianceSetting: { cap: "compliance.manage", scope: ORG },
+  ComplianceDueExtension: { cap: "compliance.manage", scope: ORG, note: "Due dates the government extended for one period of a compliance." },
   // audit
   AuditLog: { cap: "audit.view", scope: ORG, hide: ["metadata"] },
 };
@@ -128,6 +129,8 @@ function visibleFields(model: string, a: Access) {
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const hasOrg = (model: string) => !!BY_NAME.get(model)?.fields.some((f) => f.name === "organizationId" && f.kind === "scalar");
+/** Rows of the caller's firm; for a shared list with firm-own rows (compliance master), shared rows too. */
+const orgRows = (model: string, org: string) => (MODEL_POLICY[model]?.scope.kind === "global" ? { OR: [{ organizationId: null }, { organizationId: org }] } : { organizationId: org });
 
 // ---------------------------------------------------------------- values
 
@@ -210,9 +213,10 @@ function scopeWhere(model: string, a: Access): Record<string, unknown> {
   const p = MODEL_POLICY[model];
   const org = a.ctx.organization.id;
   if (p.scope.kind === "org") return { organizationId: org };
+  if (p.scope.kind === "global" && hasOrg(model)) return orgRows(model, org);
   if (p.scope.kind === "via") {
     const rel = BY_NAME.get(model)!.fields.find((f) => f.name === (p.scope as { relation: string }).relation)!;
-    return { [rel.name]: hasOrg(rel.type) ? { organizationId: org } : scopeWhere(rel.type, a) };
+    return { [rel.name]: hasOrg(rel.type) ? orgRows(rel.type, org) : scopeWhere(rel.type, a) };
   }
   return {};
 }
@@ -237,7 +241,7 @@ function select(model: string, s: unknown, a: Access, depth: number): Record<str
       out._count = { select: Object.fromEntries(Object.keys(sel).map((r) => {
         const f = fieldOf(model, r, a);
         if (f.kind !== "relation" || !f.list) throw new QueryError(`_count works on list relations only (${r}).`);
-        return [r, hasOrg(f.type) ? { where: { organizationId: a.ctx.organization.id } } : true];
+        return [r, hasOrg(f.type) ? { where: orgRows(f.type, a.ctx.organization.id) } : true];
       })) };
       continue;
     }

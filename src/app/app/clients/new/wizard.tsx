@@ -12,7 +12,7 @@ import { checkFileInput, uploadsTooLarge } from "@/components/upload-guard";
 import { PeopleEditor, ROLE_LABEL, emptyPerson, peopleToJson, personErrors, type ConstitutionOption, type Person } from "@/components/representatives";
 import { mobileSchema, panSchema, tanSchema } from "@/lib/validation/identifiers";
 import { fullRegisterClientAction } from "../actions";
-import { CompliancePicker, type ComplianceOption } from "@/components/compliance-picker";
+import { CompliancePicker, type PickerData } from "@/components/compliance-picker";
 
 // Full client registration by the firm's staff (Clients → New client).
 
@@ -26,7 +26,7 @@ const FIELD_STEP: Record<string, number> = {
   tradeName: 0, legalName: 0, address: 0, pan: 0, tan: 0, primaryBusinessNatureId: 0, contactName: 0, contactMobile: 0, contactEmail: 0, contactDesignation: 0, state: 0, dateOfBirth: 0, itFileNo: 0,
   gstUserId: 3, gstPassword: 3, incomeTaxUserId: 3, incomeTaxPassword: 3, tracesUserId: 3, tracesPassword: 3, ewayBillUserId: 3, ewayBillPassword: 3, masterRemark: 5,
   constitutionId: 1, people: 1, gstins: 2,
-  isMsme: 3, msmeRegistrationNumber: 3, esiNumber: 3, pfNumber: 3, "departments[]": 3, "complianceItemIds[]": 3,
+  isMsme: 3, msmeRegistrationNumber: 3, esiNumber: 3, pfNumber: 3, "departments[]": 3, "complianceItemIds[]": 3, complianceSchedule: 3,
   "serviceIds[]": 4, natureOfClient: 4,
 };
 
@@ -72,7 +72,7 @@ export function BusinessWizard({ constitutions, natures, services, compliances }
   constitutions: ConstitutionOption[];
   natures: Option[];
   services: (Option & { group: string; description: string })[];
-  compliances: { items: ComplianceOption[]; departments: string[] };
+  compliances: PickerData;
 }) {
   const [state, formAction, pending] = useActionState<FormState, FormData>(fullRegisterClientAction, {});
   // Server-side problems with the submission are announced as a toast (step checks stay inline).
@@ -231,7 +231,7 @@ export function BusinessWizard({ constitutions, natures, services, compliances }
       ["ESI / PF", [v("esiNumber"), v("pfNumber")].filter(Boolean).join(" / "), 3],
       ["Portal logins", [v("gstUserId") && `GST: ${v("gstUserId")}`, `Income Tax: ${v("incomeTaxUserId") || v("pan").toUpperCase() || "—"}`, v("tracesUserId") && `TRACES: ${v("tracesUserId")}`, v("ewayBillUserId") && `E-way bill: ${v("ewayBillUserId")}`].filter(Boolean).join(" · "), 3],
       ["Departments", fd.getAll("departments[]").join(", "), 3],
-      ["Compliances", fd.getAll("complianceItemIds[]").length ? `${fd.getAll("complianceItemIds[]").length} selected` : "", 3],
+      ["Compliances", fd.getAll("complianceItemIds[]").length ? `${fd.getAll("complianceItemIds[]").length} selected${(() => { try { const n = Object.values(JSON.parse(String(fd.get("complianceSchedule") ?? "{}")) as Record<string, { start?: string }>).filter((s) => s.start).length; return n ? ` · ${n} with a first task date (tasks start once the client is approved)` : ""; } catch { return ""; } })()}` : "", 3],
       ["Documents", files.join(", "), 3],
       ["Services", chosenNames.join(", "), 4],
     ]);
@@ -354,7 +354,7 @@ export function BusinessWizard({ constitutions, natures, services, compliances }
           <h2 className="text-lg font-semibold sm:col-span-2">D · Compliance and documents</h2>
           <div className="sm:col-span-2">
             <p className="mb-3 text-sm text-muted">Pick the departments the client is with. Every compliance of a department is listed and ticked; untick what does not apply.</p>
-            <CompliancePicker items={compliances.items} departments={compliances.departments} />
+            <CompliancePicker items={compliances.items} departments={compliances.departments} holidays={compliances.holidays} people={compliances.people} today={compliances.today} />
           </div>
           <Field label="MSME (Udyam) registered?" name="isMsme">
             <select id="f-isMsme" name="isMsme" defaultValue="" className={input}><option value="">Select…</option><option value="yes">Yes</option><option value="no">No</option></select>
