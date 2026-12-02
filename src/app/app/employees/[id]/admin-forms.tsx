@@ -35,9 +35,12 @@ export function AccessForm({
   designations,
   departments,
   colleagues,
+  teams,
 }: {
   action: Act;
   defaults: { role: string; status: string; designationId: string; departmentId: string; employmentStatus: string; attendanceProfile: string; managerIds: string[] };
+  /** The three teams with their hours (2 Dec 2026). */
+  teams: Option[];
   designations: Option[];
   departments: Option[];
   colleagues: Option[];
@@ -55,12 +58,9 @@ export function AccessForm({
       <SelectField label="Employment status" name="employmentStatus" placeholder={null} defaultValue={defaults.employmentStatus} options={[
         { value: "PROBATION", label: "Probation" }, { value: "ACTIVE", label: "Active" },
       ]} />
-      <SelectField label="Attendance hours profile" name="attendanceProfile" placeholder={null} defaultValue={defaults.attendanceProfile}
-        hint="Required daily hours under the Leave & Timing Policy"
-        options={[
-          { value: "STANDARD", label: "Office (9:30–6:30)" }, { value: "ONSITE", label: "Client site (8h from the time the Team Lead sets)" },
-          { value: "FAR_CLIENT", label: "Far-off client (old policy, counted as office)" }, { value: "REDUCED_HOURS", label: "Reduced hours (old policy, counted as office)" },
-        ]} />
+      <SelectField label="Team" name="attendanceProfile" placeholder={null} defaultValue={defaults.attendanceProfile}
+        hint="Decides the working hours. The client's timing is set in Attendance → Team timings."
+        options={teams} />
       <PeoplePicker label="Whom to report (select one or more)" name="managerIds[]" options={colleagues} defaultValue={defaults.managerIds} />
       <SubmitButton>Save</SubmitButton>
     </ActionForm>

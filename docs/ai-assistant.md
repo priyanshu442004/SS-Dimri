@@ -41,6 +41,7 @@ The agent loop is in `src/lib/ai/agent.ts`. When the model writes the answer tex
 | `attendance_report` | Attendance scored by the office rules (late beyond grace, very late, absent, leave, reasons). It reuses `teamAttendanceRows`, the same code the Attendance page uses |
 | `payroll_month` / `salary_overview` | Reuse the Payroll page's services |
 | `sheet_overview` / `read_sheet` | The live Google Sheet (`src/lib/ai/sheet.ts`) |
+| `client_files` / `show_files` | Client documents (2 Dec 2026, `src/lib/ai/client-files.ts`): finds files on clients' Documents tab (and MSME / ESI / PF certificates) by title / file name — a year matches both financial years around it — and shows them as Open / Download cards via `/api/files/<id>` (same access check as the client page). File **contents are never read** (no tool can open a file). Shown files are replayed into follow-ups with their ids |
 | `show_kpis` / `show_chart` / `show_table` / `suggest_follow_up` | Visual blocks, validated with zod (`src/lib/ai/blocks.ts`) |
 
 ### PDF and Excel files (25 Nov 2026, `src/lib/ai/files/`)

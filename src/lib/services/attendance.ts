@@ -3,7 +3,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { BusinessRuleError, ConfirmRequired, zCheckbox, zIsoDate, zOptionalText } from "@/lib/actions";
 import { addDays, dateOnly, formatDate, hhmmToMinutes, isoDateInTz, minutesOfDayInTz, monthRange, toIsoDate, todayDateOnly } from "@/lib/dates";
-import { allowedWorkLocations, hhmm, leaveWithIntimation, noticeDays, scheduleFor, timesOfDay, WORK_LOCATION_WORDS } from "@/lib/domain/attendance-policy";
+import { allowedWorkLocations, daySchedule, hhmm, isClientPlace, leaveWithIntimation, noticeDays, scheduleAtMarkOut, timesOfDay, WORK_LOCATION_WORDS } from "@/lib/domain/attendance-policy";
 import { isMissingTimeOut, lunchAllowanceMinutes, lunchMinutes, lunchOverMinutes, markOutReminderDue } from "@/lib/domain/attendance-extras";
 import type { AppContext } from "@/lib/session";
 import { can } from "@/lib/permissions";
@@ -11,7 +11,7 @@ import { audit } from "./audit";
 import { hasFile, storeUpload } from "./files";
 import { notifyEmployees, notifyRoles } from "./notifications";
 import { nextTemporaryEmployeeCode } from "./codes";
-import { actsAsLeadFor, getPolicy, holidaySet, isOffDay, leadsOf, ruleSubjects, scheduleOf, type Policy } from "./office-rules";
+import { actsAsLeadFor, clientOpeningTime, getPolicy, holidaySet, isOffDay, leadsOf, ruleSubjects, scheduleOf, type Policy } from "./office-rules";
 
 export { getPolicy };
 
@@ -92,18 +92,19 @@ export async function markAttendance(ctx: AppContext, kind: "in" | "out", v: z.i
   if (kind === "in" && existing && existing.status !== "PRESENT") throw new BusinessRuleError(`Today is recorded as ${existing.status === "LEAVE" ? "leave" : existing.status === "ABSENT" ? "absent" : "a half day"}.`);
   if (kind === "out" && !existing?.timeIn) throw new BusinessRuleError("Mark in first.");
   if (kind === "out" && existing?.timeOut) throw new BusinessRuleError("You have already marked out today.");
+  // The day by the person's team (2 Dec 2026). At mark-in: the client's opening time when they report
+  // straight to a client that has one (tracker S.No. 75; not for the backend team, who keep office
+  // hours). At mark-out: the day fixed at mark-in — shortened to the client day for a multi-client
+  // visit team member who came to the office and leaves from a client.
+  const clientOpens = kind === "in" && isClientPlace(location) && v.workPlace ? await clientOpeningTime(ctx.organization.id, v.workPlace) : null;
+  const schedule = kind === "in"
+    ? daySchedule(policy.times, emp, { inLocation: location, clientOpens })
+    : scheduleAtMarkOut(policy.times, emp, scheduleOf(policy, emp, existing), existing?.workLocation, location);
   // Leaving before the day's end (1 Dec 2026): never by accident — the page asks first, and so does the server.
   if (kind === "out" && !v.confirmEarly) {
-    const s = scheduleOf(policy, emp, existing);
     const nowMin = minutesOfDayInTz(now, tz);
-    if (nowMin < s.end) throw new ConfirmRequired(earlyLeaveQuestion(nowMin, s.end, s.halfDayBefore));
+    if (nowMin < schedule.end) throw new ConfirmRequired(earlyLeaveQuestion(nowMin, schedule.end, schedule.halfDayBefore));
   }
-  // Reporting straight to a client whose office opening time is set (tracker S.No. 75): late-coming is
-  // checked against the client's time, not the firm's office time; the day keeps that schedule.
-  const clientOpens = kind === "in" && location && location !== "OFFICE" && v.workPlace
-    ? (await prisma.client.findFirst({ where: { organizationId: ctx.organization.id, tradeName: { equals: v.workPlace.trim(), mode: "insensitive" }, officeOpensAt: { not: null } }, select: { officeOpensAt: true } }))?.officeOpensAt ?? null
-    : null;
-  const schedule = clientOpens ? scheduleFor(policy.times, { attendanceProfile: "ONSITE", siteReportingTime: clientOpens }) : scheduleOf(policy, emp, existing);
   if (kind === "in" && ctx.role !== "OWNER" && minutesOfDayInTz(now, tz) >= schedule.absentAt) {
     // Someone on leave for part of the day (a half day), or who informed a late arrival, may still come in.
     const [onLeave, lateForm] = await Promise.all([
@@ -159,6 +160,9 @@ export async function markAttendance(ctx: AppContext, kind: "in" | "out", v: z.i
       timeOutWorkLocation: location,
       // Where the day ended; the mark-in place stays as it was.
       timeOutWorkPlace: location === "OFFICE" ? null : v.workPlace?.trim() || outPlaceFallback,
+      // The day as it was worked (a multi-client visit day may have become the shorter client day).
+      scheduledStart: hhmm(schedule.start),
+      scheduledEnd: hhmm(schedule.end),
     },
   });
   if (res.count !== 1) throw duplicate;

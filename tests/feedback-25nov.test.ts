@@ -71,18 +71,17 @@ describe("attendance marked on request: 3 days a month, then half a day each (25
   });
 });
 
-describe("own working hours at a client site (25 Nov 2026: not always 8 hours)", () => {
-  it("the day lasts the hours the Team Lead set; grace, half-day and overtime move with it", () => {
-    const s = scheduleFor(TIMES, { attendanceProfile: "ONSITE", siteReportingTime: "10:00", siteDayMinutes: 510 });
-    expect([s.start, s.end, s.halfDayBefore, s.overtimeAfter].map(hhmm)).toEqual(["10:00", "18:30", "17:30", "18:45"]);
-    expect(hhmm(scheduleFor(TIMES, { attendanceProfile: "ONSITE", siteReportingTime: "10:00", siteDayMinutes: 360 }).end)).toBe("16:00");
-    expect(hhmm(scheduleFor(TIMES, { attendanceProfile: "ONSITE", siteReportingTime: "10:00" }).end)).toBe("18:00"); // firm's 8 h
+describe("outsourcing team day (2 Dec 2026: 9 hours from the client's opening time, no per-person hours)", () => {
+  it("the firm's outsourcing day from the reporting time; grace, half-day and overtime move with it", () => {
+    const T9 = { ...TIMES, onsiteRequiredMinutes: 540 };
+    const s = scheduleFor(T9, { attendanceProfile: "ONSITE", siteReportingTime: "10:00", siteDayMinutes: 360 });
+    expect([s.start, s.end, s.halfDayBefore, s.overtimeAfter].map(hhmm)).toEqual(["10:00", "19:00", "18:00", "19:15"]);
   });
 });
 
 describe("salary slip in the SSDA format (Vishal Nagarwal, Oct 2026)", () => {
   // Oct 2026: 31 days, nothing deducted, 3 days of approved overtime, 2 bonus days, 2 extra days, ₹200 allowance, ₹2,363 conveyance.
-  const score = { ...scoreMonth(month(), NUM, TZ), payableDays: 31, countedDays: 31, unpaidDays: 0, overtimeMinutes: 3 * 540, extraDays: 2, leaveTaken: 0 };
+  const score = { ...scoreMonth(month(), NUM, TZ), payableDays: 31, countedDays: 31, unpaidDays: 0, overtimeMinutes: 3 * 540, overtimeDays: 3, extraDays: 2, leaveTaken: 0 };
   const pay = computePay({ monthlySalary: 27500, daysInMonth: 31, complete: true, fullMonth: true, score, fines: 0, conveyance: 2363, advanceDeduction: 0, fixedAllowance: 200 }, NUM);
   it("payable days = working days + overtime days + bonus days + extra days; salary = monthly ÷ days × payable days", () => {
     expect(pay.payableDaysTotal).toBe(38);

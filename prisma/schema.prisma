@@ -419,11 +419,13 @@ enum EmploymentType {
 }
 
 /// Attendance hour profile (policy OT-02 / LT-11).
+/// The employee's team (2 Dec 2026): STANDARD = Backend team (office hours), ONSITE = Outsourcing team
+/// (9 h from the client's opening time), MULTI_CLIENT = Multi-client visit team (office hours; 8 h 30 min
+/// on a day marked in or out at a client).
 enum AttendanceProfile {
   STANDARD
   ONSITE
-  FAR_CLIENT
-  REDUCED_HOURS
+  MULTI_CLIENT
 }
 
 enum SalaryMode {
@@ -2717,7 +2719,10 @@ model AttendancePolicy {
   leavingGraceUntil           String       @default("18:45") @map("leaving_grace_until") @db.VarChar(5)
   halfDayIfLeavingBefore      String       @default("17:30") @map("half_day_if_leaving_before") @db.VarChar(5)
   requiredMinutes             Int          @default(540) @map("required_minutes")
-  onsiteRequiredMinutes       Int          @default(480) @map("onsite_required_minutes")
+  /// Outsourcing team: minutes of the day from the client's opening time (9 h).
+  onsiteRequiredMinutes       Int          @default(540) @map("onsite_required_minutes")
+  /// Multi-client visit team: minutes of a day marked in or out at a client (8 h 30 min).
+  multiClientSiteMinutes      Int          @default(510) @map("multi_client_site_minutes")
   reducedRequiredMinutes      Int          @default(510) @map("reduced_required_minutes")
   farClientEarlyMonthMinutes  Int          @default(510) @map("far_client_early_month_minutes")
   farClientEarlyMonthUntilDay Int          @default(15) @map("far_client_early_month_until_day")

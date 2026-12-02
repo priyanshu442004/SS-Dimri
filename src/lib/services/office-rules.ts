@@ -4,7 +4,7 @@ import { prisma } from "@/lib/db";
 import { readTableFile, TableFileError } from "@/lib/table-file";
 import { parseHolidayRows } from "@/lib/domain/holiday-import";
 import { BusinessRuleError, zIsoDate } from "@/lib/actions";
-import { dateOnly, toIsoDate } from "@/lib/dates";
+import { dateOnly, hhmmToMinutes, toIsoDate } from "@/lib/dates";
 import { scheduleFor, type PolicyNumbers, type PolicyTimes, type ScheduleOwner } from "@/lib/domain/attendance-policy";
 import { can, canUseModule, type ModuleKey, type Role } from "@/lib/permissions";
 import type { AppContext } from "@/lib/session";
@@ -27,6 +27,7 @@ export async function getPolicy(organizationId: string) {
     halfDayIfLeavingBefore: row.halfDayIfLeavingBefore,
     autoAbsentAt: row.autoAbsentAt,
     onsiteRequiredMinutes: row.onsiteRequiredMinutes,
+    multiClientSiteMinutes: row.multiClientSiteMinutes,
   };
   const numbers: PolicyNumbers = {
     lateArrivalsPerHalfDay: row.lateArrivalsPerHalfDay,
@@ -36,6 +37,7 @@ export async function getPolicy(organizationId: string) {
     unrequestedAbsenceDays: Number(row.unrequestedAbsenceDays),
     noLeaveBonusDays: Number(row.noLeaveBonusDays),
     overtimeMinutesPerDay: row.overtimeMinutesPerDay,
+    officeDayMinutes: hhmmToMinutes(row.officeEnd) - hhmmToMinutes(row.officeStart),
     requestMarksPerMonth: row.requestMarksPerMonth,
   };
   return { row, times, numbers };
@@ -50,6 +52,14 @@ export function workLocationLabels(officeName: string): Record<"OFFICE" | "CLIEN
 
 export function scheduleOf(policy: Policy, e: ScheduleOwner | null, recorded?: { scheduledStart: string | null; scheduledEnd: string | null } | null) {
   return scheduleFor(policy.times, e, recorded ? { start: recorded.scheduledStart, end: recorded.scheduledEnd } : undefined);
+}
+
+/** The office opening time set on a client (tracker S.No. 75), found by the name chosen at mark-in. */
+export async function clientOpeningTime(organizationId: string, workPlace: string | null | undefined): Promise<string | null> {
+  const name = workPlace?.trim();
+  if (!name) return null;
+  const c = await prisma.client.findFirst({ where: { organizationId, tradeName: { equals: name, mode: "insensitive" }, officeOpensAt: { not: null } }, select: { officeOpensAt: true } });
+  return c?.officeOpensAt ?? null;
 }
 
 // ---------------------------------------------------------------- holidays

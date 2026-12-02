@@ -79,7 +79,8 @@ export function PolicyForm({ action, d }: { action: Act; d: D }) {
         <TextField label="Office name" name="officeName" defaultValue={d.officeName} hint="Shown as the first work location, e.g. Naraina Office" />
         {t("Office start", "officeStart")}{t("Grace until", "reportingGraceUntil", "Up to 15 minutes late: no deduction")}
         {t("Office end", "officeEnd")}{t("Lunch from", "lunchStart")}{t("Lunch to", "lunchEnd", "Never more than this; a Team Lead may move it")}
-        <TextField label="Client-site day (hours)" name="onsiteRequiredHours" type="number" step="0.25" min={1} max={16} defaultValue={d.onsiteRequiredMinutes ? String(Number(d.onsiteRequiredMinutes) / 60) : "8"} hint="Usual length of a client-site day from the reporting time. A Team Lead can set other hours for each person (Attendance → Team timings)." />
+        <TextField label="Outsourcing team day (hours)" name="onsiteRequiredHours" type="number" step="0.25" min={1} max={16} defaultValue={d.onsiteRequiredMinutes ? String(Number(d.onsiteRequiredMinutes) / 60) : "9"} hint="From the client's opening time" />
+        <TextField label="Multi-client visit team: day at a client (hours)" name="multiClientSiteHours" type="number" step="0.25" min={1} max={16} defaultValue={d.multiClientSiteMinutes ? String(Number(d.multiClientSiteMinutes) / 60) : "8.5"} hint="When they mark in or out at a client. At the office: office hours" />
         <SelectField label="Photo (selfie) at mark-in / out" name="attendancePhoto" placeholder={null} defaultValue={d.attendancePhoto || "OPTIONAL"} options={[
           { value: "OFF", label: "Disabled — no photo" }, { value: "OPTIONAL", label: "Enabled — optional" }, { value: "REQUIRED", label: "Enabled — required" },
         ]} hint="Photos taken by a Team Lead for someone else are always required" />
@@ -96,7 +97,7 @@ export function PolicyForm({ action, d }: { action: Act; d: D }) {
         <legend className="mb-2 text-sm font-semibold">Leaving early, staying late and overtime (rules 8 and 9)</legend>
         {t("Half day if leaving before", "halfDayIfLeavingBefore")}
         {t("Overtime counts after", "leavingGraceUntil", "Prior approval needed; actual minutes from the next minute")}
-        {n("Overtime minutes paid as one day", "overtimeMinutesPerDay", "Pay = day rate × overtime minutes ÷ this")}
+        {n("Overtime minutes paid as one day", "overtimeMinutesPerDay", "Pay = day rate × overtime minutes ÷ this (for an office-length day; a shorter day in proportion)")}
         {t("Remind to mark out at", "markOutReminderAt", "Anyone still marked in gets a reminder")}
       </fieldset>
       <fieldset className="grid gap-3 sm:grid-cols-3">

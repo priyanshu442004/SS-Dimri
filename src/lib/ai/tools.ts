@@ -13,6 +13,7 @@ import { sheetFor } from "./config";
 import { FactIndex } from "./files/facts";
 import type { Datasets } from "./files/resolve";
 import { makeExcel, makePdf } from "./files/make";
+import { clientFilesBlock, findClientFiles, mayUseClientFiles } from "./client-files";
 
 // Tools the model can call. Data tools return JSON for the model; presentation tools return a
 // block for the browser (KPI cards, charts, tables) or the one follow-up question.
@@ -155,6 +156,25 @@ export function toolSpecs(ctx: AppContext): ToolSpec[] {
       },
     );
   }
+  if (mayUseClientFiles(ctx)) {
+    // Client documents (2 Dec 2026): names and download links only — never what is inside a file.
+    add(
+      "client_files",
+      "Find documents uploaded on clients' pages (Documents tab: ITR sets and acknowledgements, computations, PAN, Aadhaar, GST RC, MSME / ESI / PF certificates, photos, LUT …) by client and/or search words. Returns each file's fileId, title, file name, client, kind and upload date — NOT its contents (you cannot open or read files). A year in search matches both financial years around it (\"2024\" → FY 2023-24 and FY 2024-25). Use for any request to get / find / share / download / list a client's files.",
+      {
+        type: "object",
+        properties: {
+          client: { type: "string", description: "Client name (part is fine), client code or PAN. Omit to search across all clients this user can open." },
+          search: { type: "string", description: "What the file is, in the user's words, e.g. \"ITR 2024\", \"GST certificate\", \"PAN\". Omit to list all files of the client." },
+        },
+      },
+    );
+    add(
+      "show_files",
+      "Show client files to the user as cards with Open / Download buttons. Call with the fileId values client_files returned (in this answer or an earlier one) — only the file(s) the user asked for; when several match and it is unclear which (e.g. two financial years), show all of them and say which is which. Never write file links or ids in your text.",
+      { type: "object", properties: { fileIds: { type: "array", items: { type: "string" } }, title: { type: "string", description: "Optional heading, e.g. \"ITR — ABC Traders\"" } }, required: ["fileIds"] },
+    );
+  }
   for (const [name, def] of Object.entries(VIS)) add(name, def.description, def.parameters as unknown as Record<string, unknown>);
 
   // Files (25 Nov 2026): only when the user asks for a PDF / Excel. Every figure is checked against the data looked up.
@@ -223,6 +243,8 @@ export function toolLabel(name: string, args: Record<string, unknown>): string {
     case "suggest_follow_up": return "Suggesting a follow-up";
     case "create_excel": return `Making the Excel file${args.title ? ` “${String(args.title).slice(0, 60)}”` : ""}`;
     case "create_pdf": return `Making the PDF${args.title ? ` “${String(args.title).slice(0, 60)}”` : ""}`;
+    case "client_files": return args.client ? `Looking up ${String(args.client).slice(0, 60)}'s files` : "Searching client files";
+    case "show_files": return "Preparing download links";
     default: return "Working";
   }
 }
@@ -422,6 +444,12 @@ export async function runTool(ctx: AppContext, name: string, args: Record<string
       }
       case "query_database":
         return { label, result: await runDbQuery(ctx, args as unknown as DbQueryInput) };
+      case "client_files":
+        return { label, result: await findClientFiles(ctx, args) };
+      case "show_files": {
+        const block = await clientFilesBlock(ctx, args);
+        return { label, result: `Shown to the user as download cards: ${block.files.map((f) => `${f.title} (${f.client})`).join("; ")}.${block.note ? ` ${block.note}` : ""}`, block };
+      }
       case "attendance_report":
         if (!can(ctx, "attendance.view_all")) throw new QueryError("No access to team attendance.");
         return { label, result: await attendanceReport(ctx, args) };

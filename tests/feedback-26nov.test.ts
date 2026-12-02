@@ -30,10 +30,12 @@ describe("where a team member may mark in", () => {
   });
   it("Team timings takes several places and needs at least one", () => {
     const id = "0191b4a0-0000-7000-8000-000000000001";
-    expect(scheduleSchema.safeParse({ employeeId: id, "places[]": ["OFFICE", "CLIENT_VISIT"] }).success).toBe(true);
-    expect(scheduleSchema.safeParse({ employeeId: id, "places[]": [] }).success).toBe(false);
+    expect(scheduleSchema.safeParse({ employeeId: id, team: "MULTI_CLIENT", "places[]": ["OFFICE", "CLIENT_VISIT"] }).success).toBe(true);
+    expect(scheduleSchema.safeParse({ employeeId: id, "places[]": ["OFFICE"] }).success).toBe(false); // the team is required (2 Dec 2026)
+    expect(scheduleSchema.safeParse({ employeeId: id, team: "FAR_CLIENT", "places[]": ["OFFICE"] }).success).toBe(false); // old profile gone
+    expect(scheduleSchema.safeParse({ employeeId: id, team: "STANDARD", "places[]": [] }).success).toBe(false);
     expect(scheduleSchema.safeParse({ employeeId: id }).success).toBe(false);
-    expect(scheduleSchema.safeParse({ employeeId: id, "places[]": ["HOME"] }).success).toBe(false);
+    expect(scheduleSchema.safeParse({ employeeId: id, team: "STANDARD", "places[]": ["HOME"] }).success).toBe(false);
   });
 });
 

@@ -8,7 +8,7 @@ import { seesFirm } from "@/lib/hierarchy";
 
 // Authorized file access: checks the caller's organization and their right to
 // the record that owns the file, then redirects to a 5-minute pre-signed URL.
-export async function GET(_req: Request, { params }: RouteContext<"/api/files/[id]">) {
+export async function GET(req: Request, { params }: RouteContext<"/api/files/[id]">) {
   const ctx = await getContext();
   if (!ctx) return new NextResponse("Not found", { status: 404 });
   const { id } = await params;
@@ -93,6 +93,8 @@ export async function GET(_req: Request, { params }: RouteContext<"/api/files/[i
   }
   if (!allowed) return new NextResponse("Not found", { status: 404 });
 
-  const url = await createDownloadUrl(file.objectKey, file.originalFileName);
+  // `?inline=1` opens a PDF or image in the browser (assistant "Open"); anything else always downloads.
+  const inline = new URL(req.url).searchParams.get("inline") === "1" && (file.mimeType === "application/pdf" || /^image\/(png|jpeg|webp|gif)$/.test(file.mimeType));
+  const url = await createDownloadUrl(file.objectKey, file.originalFileName, { inline });
   return NextResponse.redirect(url, { headers: { "Cache-Control": "no-store" } });
 }

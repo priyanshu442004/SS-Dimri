@@ -72,12 +72,13 @@ export async function createUploadUrl(objectKey: string, contentType: string) {
   return getSignedUrl(s3(), command, { expiresIn: UPLOAD_URL_TTL_SECONDS });
 }
 
-export async function createDownloadUrl(objectKey: string, downloadName?: string) {
+export async function createDownloadUrl(objectKey: string, downloadName?: string, opts: { inline?: boolean } = {}) {
   const command = new GetObjectCommand({
     Bucket: serverEnv().AWS_BUCKET_NAME,
     Key: objectKey,
+    // `inline` opens a PDF / image in the browser tab instead of saving it.
     ResponseContentDisposition: downloadName
-      ? `attachment; filename="${downloadName.replace(/["\\\r\n]/g, "_")}"`
+      ? `${opts.inline ? "inline" : "attachment"}; filename="${downloadName.replace(/["\\\r\n]/g, "_")}"`
       : undefined,
   });
   return getSignedUrl(s3(), command, { expiresIn: DOWNLOAD_URL_TTL_SECONDS });

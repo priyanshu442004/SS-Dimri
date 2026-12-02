@@ -4,13 +4,13 @@ import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { BusinessRuleError, zOptionalText } from "@/lib/actions";
 import { formatDate, formatTime, hhmmToMinutes, minutesOfDayInTz, monthRange, toIsoDate, todayDateOnly, zonedDateTime } from "@/lib/dates";
-import { allowedWorkLocations, hhmm, scheduleFor, WORK_LOCATION_WORDS, type Schedule } from "@/lib/domain/attendance-policy";
+import { allowedWorkLocations, daySchedule, hhmm, isClientPlace, WORK_LOCATION_WORDS, type Schedule } from "@/lib/domain/attendance-policy";
 import { can } from "@/lib/permissions";
 import type { AppContext } from "@/lib/session";
 import { NO_EMPLOYEE } from "@/lib/ids";
 import { audit } from "./audit";
 import { notifyEmployees, notifyRoles } from "./notifications";
-import { getPolicy, scheduleOf, type Policy } from "./office-rules";
+import { clientOpeningTime, getPolicy, scheduleOf, type Policy } from "./office-rules";
 
 // "Please mark my attendance" (client, 25 Nov 2026). Someone who forgot to mark in, or could not
 // (phone, location, network), asks in the ERP. Every senior above them (up to four levels) is told
@@ -50,13 +50,12 @@ export async function maySeniorMark(ctx: AppContext, employeeId: string): Promis
 }
 
 async function scheduleForRequest(organizationId: string, policy: Policy, employeeId: string, loc: { workLocation: string | null; workPlace: string | null }, existing: { scheduledStart: string | null; scheduledEnd: string | null } | null): Promise<Schedule> {
-  // At a client whose office opening time is set, the day follows the client's time (as at mark-in).
-  const opens = loc.workLocation && loc.workLocation !== "OFFICE" && loc.workPlace
-    ? (await prisma.client.findFirst({ where: { organizationId, tradeName: { equals: loc.workPlace.trim(), mode: "insensitive" }, officeOpensAt: { not: null } }, select: { officeOpensAt: true } }))?.officeOpensAt ?? null
-    : null;
-  if (opens) return scheduleFor(policy.times, { attendanceProfile: "ONSITE", siteReportingTime: opens });
-  const emp = await prisma.employee.findUniqueOrThrow({ where: { id: employeeId }, select: { attendanceProfile: true, siteReportingTime: true, siteDayMinutes: true } });
-  return scheduleOf(policy, emp, existing);
+  // The day by the person's team, as at their own mark-in (2 Dec 2026): with the place known, it is
+  // worked out afresh (a client's opening time, the multi-client visit day); else the usual day.
+  const emp = await prisma.employee.findUniqueOrThrow({ where: { id: employeeId }, select: { attendanceProfile: true, siteReportingTime: true } });
+  if (!loc.workLocation) return scheduleOf(policy, emp, existing);
+  const clientOpens = isClientPlace(loc.workLocation) ? await clientOpeningTime(organizationId, loc.workPlace) : null;
+  return daySchedule(policy.times, emp, { inLocation: loc.workLocation, clientOpens });
 }
 
 /** Days already marked on request this month (before `day`), for the "3 a month" warning. */

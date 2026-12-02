@@ -8,6 +8,8 @@ import Link from "next/link";
 import { assetsOf } from "@/lib/services/assets";
 import { dateOnly, formatDate, formatDateTime, isoDateInTz, minutesToHhmm, monthRange } from "@/lib/dates";
 import { OPEN_STATUSES } from "@/lib/domain/task-workflow";
+import { TEAM_WORDS, teamOf, teamOptions } from "@/lib/domain/attendance-policy";
+import { getPolicy } from "@/lib/services/office-rules";
 import { employeeFiles, loadEmployeeProfile, onboardingDefaults } from "@/lib/services/employee-view";
 import { Card, DetailList, humanize, Notice, PageHeader, StatusBadge, TabNav } from "@/components/ui";
 import { OnboardingForm } from "../onboarding-form";
@@ -111,7 +113,7 @@ export default async function EmployeeDetailPage({ params, searchParams }: PageP
                   ["Date of joining", formatDate(e.dateOfJoining)],
                   ["Probation", e.probationEndDate ? `${formatDate(e.probationStartDate)} – ${formatDate(e.probationEndDate)}` : null],
                   ["Reports to", e.reportsTo.map((r) => `${r.manager.firstName} ${r.manager.lastName ?? ""}`.trim()).join(", ")],
-                  ["Attendance hours profile", humanize(e.attendanceProfile)],
+                  ["Team", TEAM_WORDS[teamOf(e.attendanceProfile)]],
                   ["Login ID", e.membership?.user.username],
                   ["Approved", e.approvedAt ? `${formatDateTime(e.approvedAt)} by ${e.approvedBy?.name ?? "—"}` : null],
                 ]}
@@ -217,6 +219,7 @@ export default async function EmployeeDetailPage({ params, searchParams }: PageP
                     designations={designations.map((d) => ({ value: d.id, label: d.name }))}
                     departments={departments.map((d) => ({ value: d.id, label: d.name }))}
                     colleagues={colleagues.map((c) => ({ value: c.id, label: `${c.firstName} ${c.lastName ?? ""}`.trim() }))}
+                    teams={teamOptions((await getPolicy(ctx.organization.id)).times)}
                   />
                 </Card>
               )}

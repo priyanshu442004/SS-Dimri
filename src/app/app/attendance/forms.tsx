@@ -84,10 +84,12 @@ const KINDS = [
 ] as const;
 
 /** One form for everything the rules ask to be raised in the ERP; the fields follow the choice. */
-export function RequestForm({ action, today, initialKind, defaults, clients = [], officeLabel = "Office", firmStart = "09:30", markInfo, places = ["OFFICE", "CLIENT_OFFICE", "CLIENT_VISIT"] }: {
+export function RequestForm({ action, today, initialKind, defaults, clients = [], officeLabel = "Office", firmStart = "09:30", markInfo, places = ["OFFICE", "CLIENT_OFFICE", "CLIENT_VISIT"], team = "STANDARD" }: {
   action: Act; today: string; initialKind?: string;
   defaults: { arrival: string; leaving: string; overtimeUntil: string; monthBack?: string; reachedAt?: string };
   clients?: PlaceClient[]; officeLabel?: string; firmStart?: string;
+  /** The person's team: the backend team keeps office hours at a client too (2 Dec 2026). */
+  team?: string;
   /** Mark-attendance: cut-off today and how many days were already marked on request this month. */
   markInfo?: { cutoff: string; used: number; limit: number; pastCutoff: boolean; markedIn: boolean };
   /** Where the Team Lead lets them work (Team timings); all three when nothing is set. */
@@ -124,7 +126,7 @@ export function RequestForm({ action, today, initialKind, defaults, clients = []
               { value: "OFFICE", label: officeLabel }, { value: "CLIENT_OFFICE", label: "Client office" }, { value: "CLIENT_VISIT", label: "Client visit" },
             ].filter((o) => places.includes(o.value))} />
           </div>
-          {where !== "OFFICE" && <ClientPlacePicker clients={clients} label={where === "CLIENT_OFFICE" ? "Which client's office?" : "Which client are you visiting?"} firmStart={firmStart} />}
+          {where !== "OFFICE" && <ClientPlacePicker clients={clients} label={where === "CLIENT_OFFICE" ? "Which client's office?" : "Which client are you visiting?"} firmStart={firmStart} timing={team === "STANDARD" ? "office" : "client"} />}
         </>
       ) : (
       <div className="grid gap-3 sm:grid-cols-2">
@@ -159,81 +161,84 @@ export function RequestDecisionForm({ action, late, approveLabel, rejectLabel }:
   );
 }
 
-const DAY_PRESETS = [6, 7, 7.5, 8, 8.5, 9, 9.5, 10];
 const toHhmm = (min: number) => `${String(Math.floor((((min % 1440) + 1440) % 1440) / 60)).padStart(2, "0")}:${String(((min % 60) + 60) % 60).padStart(2, "0")}`;
 
 type Place = "OFFICE" | "CLIENT_OFFICE" | "CLIENT_VISIT";
+type Team = "STANDARD" | "ONSITE" | "MULTI_CLIENT";
+/** Where each team marks in unless the Team Lead ticks otherwise. */
+const TEAM_PLACES: Record<Team, Place[]> = { STANDARD: ["OFFICE"], ONSITE: ["CLIENT_OFFICE"], MULTI_CLIENT: ["OFFICE", "CLIENT_OFFICE", "CLIENT_VISIT"] };
 
 /**
- * Team timings: where the person works — office, client office, client visit, one or more (client
- * feedback, 26 Nov 2026) — which are then the only choices at their mark-in. With "Client office", the
- * client and its own reporting time and working hours (25 Nov 2026: the day is not always 8 hours).
- * One tap for the usual lengths, or type any; the leaving time is shown as you choose.
+ * Team timings (2 Dec 2026): first the team, which decides the hours; for the outsourcing team also the
+ * client and its opening time; then where they may mark in.
  */
-export function ScheduleForm({ action, employees, officeHours, defaults, firmSiteHours = 8, clientsByEmployee = {}, labels }: {
-  action: Act; employees: Option[]; officeHours: string; firmSiteHours?: number;
-  defaults?: { employeeId?: string; places?: Place[]; time?: string; site?: string; hours?: number };
-  /** Each team member's allocated clients for the "Client / site" list (tracker S.No. 124: only allocated clients). */
+type ScheduleDefaults = { employeeId?: string; team?: Team; places?: Place[]; time?: string; site?: string };
+
+export function ScheduleForm({ action, employees, defaults, current = {}, teams, outsourcingMinutes, clientsByEmployee = {}, labels }: {
+  action: Act; employees: Option[];
+  defaults?: ScheduleDefaults;
+  /** Each team member's present settings: picking someone shows what is set for them now. */
+  current?: Record<string, ScheduleDefaults>;
+  /** The three teams with their hours, e.g. "Backend team" / "Office 09:30–18:30 (9 h)". */
+  teams: { value: Team; label: string; hint: string }[];
+  /** Length of the outsourcing team's day (minutes). */
+  outsourcingMinutes: number;
+  /** Each team member's allocated clients for the client list (tracker S.No. 124: only allocated clients). */
   clientsByEmployee?: Record<string, PlaceClient[]>;
   labels: Record<Place, string>;
 }) {
   const [employeeId, setEmployeeId] = useState(defaults?.employeeId ?? "");
   const clients = employeeId ? clientsByEmployee[employeeId] ?? [] : [];
   const who = employees.find((e) => e.value === employeeId)?.label.split(" — ")[0];
-  const [places, setPlaces] = useState<Place[]>(defaults?.places?.length ? defaults.places : ["CLIENT_OFFICE"]);
+  const [team, setTeam] = useState<Team>(defaults?.team ?? "STANDARD");
+  const [places, setPlaces] = useState<Place[]>(defaults?.places?.length ? defaults.places : TEAM_PLACES[defaults?.team ?? "STANDARD"]);
   const [time, setTime] = useState(defaults?.time ?? "10:00");
-  const [hours, setHours] = useState(String(defaults?.hours ?? firmSiteHours));
-  const h = Number(hours);
   const [hh, mm] = time.split(":").map(Number);
-  const ends = Number.isFinite(h) && h > 0 && Number.isFinite(hh) ? toHhmm(hh * 60 + (mm || 0) + Math.round(h * 60)) : null;
-  const site = places.includes("CLIENT_OFFICE");
+  const ends = Number.isFinite(hh) ? toHhmm(hh * 60 + (mm || 0) + outsourcingMinutes) : null;
   const toggle = (p: Place) => setPlaces((xs) => (xs.includes(p) ? xs.filter((x) => x !== p) : [...xs, p]));
-  const HINT: Record<Place, string> = {
-    OFFICE: `Office hours ${officeHours}`,
-    CLIENT_OFFICE: "Works at a client's office, on that client's timing",
-    CLIENT_VISIT: "Goes out to clients during the day",
-  };
+  const pickTeam = (t: Team) => { setTeam(t); setPlaces(TEAM_PLACES[t]); };
   return (
     <ActionForm action={action}>
-      <SelectField label="Team member" name="employeeId" required options={employees} value={employeeId} onChange={(e) => setEmployeeId(e.target.value)} />
+      <SelectField label="Team member" name="employeeId" required options={employees} value={employeeId} onChange={(e) => {
+        const id = e.target.value;
+        setEmployeeId(id);
+        const c = current[id];
+        if (c) { setTeam(c.team ?? "STANDARD"); setPlaces(c.places?.length ? c.places : TEAM_PLACES[c.team ?? "STANDARD"]); if (c.time) setTime(c.time); }
+      }} />
       <fieldset>
-        <legend className="mb-1.5 text-sm font-medium">Works at <span className="font-normal text-muted">(tick one or more)</span></legend>
-        <div className="grid gap-2 sm:grid-cols-3">
-          {(["OFFICE", "CLIENT_OFFICE", "CLIENT_VISIT"] as Place[]).map((p) => (
-            <label key={p} className={`flex cursor-pointer items-start gap-2 rounded-lg border px-3 py-2 text-sm transition-colors ${places.includes(p) ? "border-ink bg-paper" : "border-line hover:border-ink/30"}`}>
-              <input type="checkbox" name="places[]" value={p} checked={places.includes(p)} onChange={() => toggle(p)} className="mt-0.5 accent-ink" />
-              <span><span className={places.includes(p) ? "font-medium" : undefined}>{labels[p]}</span><span className="block text-xs text-muted">{HINT[p]}</span></span>
+        <legend className="mb-1.5 text-sm font-medium">Team</legend>
+        <div className="grid gap-2">
+          {teams.map((t) => (
+            <label key={t.value} className={`flex cursor-pointer items-start gap-2 rounded-lg border px-3 py-2 text-sm transition-colors ${team === t.value ? "border-ink bg-paper" : "border-line hover:border-ink/30"}`}>
+              <input type="radio" name="team" value={t.value} checked={team === t.value} onChange={() => pickTeam(t.value)} className="mt-0.5 accent-ink" />
+              <span><span className={team === t.value ? "font-medium" : undefined}>{t.label}</span><span className="block text-xs text-muted">{t.hint}</span></span>
             </label>
           ))}
         </div>
-        <p className={`mt-1.5 text-xs ${places.length ? "text-muted" : "text-danger"}`}>
-          {places.length === 0 ? "Tick at least one place." : `At mark-in they can choose only: ${places.map((p) => labels[p]).join(", ")}.`}
-        </p>
       </fieldset>
-      {site && (
+      {team === "ONSITE" && (
         <div className="grid gap-3 rounded-lg border border-line p-3 sm:grid-cols-2">
-          <p className="text-xs text-muted sm:col-span-2">
-            <strong className="text-ink">Client office timing.</strong> Their day follows this timing{places.length > 1 ? " on every day, also when they mark in elsewhere" : ""}.
-          </p>
           <div className="sm:col-span-2">
-            <ClientPlacePicker key={employeeId} clients={clients} name="siteName" required label={who ? `Client / site — ${who}'s allocated clients` : "Client / site"} defaultValue={employeeId === defaults?.employeeId ? defaults?.site : undefined} firmStart={officeHours} scheduleHint
+            <ClientPlacePicker key={employeeId} clients={clients} name="siteName" required label={who ? `Client — ${who}'s allocated clients` : "Client"} defaultValue={current[employeeId]?.site ?? (employeeId === defaults?.employeeId ? defaults?.site : undefined)} scheduleHint
               onPick={(c) => { if (c.opens) setTime(c.opens); }} />
             {!employeeId ? <p className="mt-1 text-xs text-muted">Choose the team member first: their allocated clients are listed.</p>
-              : clients.length === 0 && <p className="mt-1 text-xs text-warn">No client is allocated to {who ?? "this person"}. <Link href="/app/allocations" className="font-medium underline">Allocate them on Team allocation</Link> first, or type the site&apos;s name.</p>}
+              : clients.length === 0 && <p className="mt-1 text-xs text-warn">No client is allocated to {who ?? "this person"}. <Link href="/app/allocations" className="font-medium underline">Allocate them on Team allocation</Link> first, or type the client&apos;s name.</p>}
           </div>
-          <TextField label="Reporting time" name="siteReportingTime" type="time" required value={time} onChange={(e) => setTime(e.target.value)} />
-          <TextField label="Working hours" name="siteDayHours" type="number" required min={1} max={16} step={0.25} value={hours} onChange={(e) => setHours(e.target.value)} hint={ends ? `Day: ${time}–${ends}` : "Hours in the day, e.g. 8 or 8.5"} />
-          <div className="-mt-1 flex flex-wrap gap-1.5 sm:col-span-2" role="group" aria-label="Usual working hours">
-            {DAY_PRESETS.map((p) => (
-              <button key={p} type="button" aria-pressed={h === p} onClick={() => setHours(String(p))}
-                className={`rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${h === p ? "border-ink bg-ink text-paper" : "border-line bg-surface text-muted hover:border-ink/30 hover:text-ink"}`}>
-                {p} h{p === firmSiteHours ? " (usual)" : ""}
-              </button>
-            ))}
-          </div>
+          <TextField label="Client's opening time" name="siteReportingTime" type="time" required value={time} onChange={(e) => setTime(e.target.value)} hint={ends ? `Day: ${time}–${ends}` : undefined} />
         </div>
       )}
-      {!site && places.length > 0 && <p className="text-xs text-muted">Their day follows office hours ({officeHours}).</p>}
+      <fieldset>
+        <legend className="mb-1.5 text-sm font-medium">Marks in at</legend>
+        <div className="flex flex-wrap gap-2">
+          {(["OFFICE", "CLIENT_OFFICE", "CLIENT_VISIT"] as Place[]).map((p) => (
+            <label key={p} className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-1.5 text-sm transition-colors ${places.includes(p) ? "border-ink bg-paper font-medium" : "border-line hover:border-ink/30"}`}>
+              <input type="checkbox" name="places[]" value={p} checked={places.includes(p)} onChange={() => toggle(p)} className="accent-ink" />
+              {labels[p]}
+            </label>
+          ))}
+        </div>
+        {places.length === 0 && <p className="mt-1.5 text-xs text-danger">Tick at least one place.</p>}
+      </fieldset>
       <SubmitButton>Save timing</SubmitButton>
     </ActionForm>
   );

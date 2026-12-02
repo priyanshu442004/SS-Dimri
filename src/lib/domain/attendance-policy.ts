@@ -23,7 +23,10 @@ export type PolicyTimes = {
   leavingGraceUntil: string; // "18:45"
   halfDayIfLeavingBefore: string; // "17:30"
   autoAbsentAt: string; // "12:00"
-  onsiteRequiredMinutes: number; // 480 = 8 h for the client-site team
+  /** Outsourcing team: length of the day from the client's opening time (540 = 9 h, 2 Dec 2026). */
+  onsiteRequiredMinutes: number;
+  /** Multi-client visit team: length of a day marked in or out at a client (510 = 8 h 30 min, 2 Dec 2026). */
+  multiClientSiteMinutes?: number;
 };
 
 /** Minutes of the day. `start`/`end` is the scheduled day; the rest derive from it. */
@@ -53,36 +56,58 @@ export function allowedWorkLocations(set: readonly string[] | null | undefined):
   return picked.length ? picked : [...WORK_LOCATIONS];
 }
 
+/**
+ * The three teams (client, 2 Dec 2026). The value is stored as the employee's attendance profile:
+ *   STANDARD      Backend team — office hours (9:30–18:30), wherever they mark in.
+ *   ONSITE        Outsourcing team — the client's timing: 9 hours from the client's opening time.
+ *   MULTI_CLIENT  Multi-client visit team — office hours on an office day; 8 h 30 min on a day
+ *                 marked in or out at a client.
+ */
+export const TEAMS = ["STANDARD", "ONSITE", "MULTI_CLIENT"] as const;
+export type Team = (typeof TEAMS)[number];
+export const TEAM_WORDS: Record<Team, string> = { STANDARD: "Backend team", ONSITE: "Outsourcing team", MULTI_CLIENT: "Multi-client visit team" };
+export const teamOf = (profile: string | null | undefined): Team => (TEAMS as readonly string[]).includes(profile ?? "") ? (profile as Team) : "STANDARD";
+
+const fmtHours = (min: number) => {
+  const h = Math.floor(min / 60);
+  const m = min % 60;
+  return m ? `${h} h ${m} min` : `${h} h`;
+};
+
+/** One line on how the team's day is worked out (forms, rules, notifications). */
+export function teamHoursText(team: Team, p: PolicyTimes): string {
+  const office = hhmmToMinutes(p.officeEnd) - hhmmToMinutes(p.officeStart);
+  if (team === "ONSITE") return `${fmtHours(p.onsiteRequiredMinutes)} from the client's opening time`;
+  if (team === "MULTI_CLIENT") return `office ${p.officeStart}–${p.officeEnd}; ${fmtHours(multiClientMinutes(p))} on a day at a client`;
+  return `office ${p.officeStart}–${p.officeEnd} (${fmtHours(office)})`;
+}
+
+/** The three teams as choices in a form: "Backend team — office 09:30–18:30 (9 h)". */
+export const teamOptions = (p: PolicyTimes) => TEAMS.map((t) => ({ value: t, label: `${TEAM_WORDS[t]} — ${teamHoursText(t, p)}` }));
+
+const multiClientMinutes = (p: PolicyTimes) => (p.multiClientSiteMinutes && p.multiClientSiteMinutes > 0 ? p.multiClientSiteMinutes : 510);
+
+/** A client's office or a client visit (not the firm's office). */
+export const isClientPlace = (loc: string | null | undefined) => loc === "CLIENT_OFFICE" || loc === "CLIENT_VISIT";
+
 export type ScheduleOwner = { attendanceProfile: string; siteReportingTime: string | null; siteDayMinutes?: number | null };
 
 /** Has this person a client-site schedule set by the Team Lead? */
 export const isSiteSchedule = (e: ScheduleOwner) => e.attendanceProfile === "ONSITE" && !!e.siteReportingTime;
 
 /**
- * The office day, or the client-site day moved to the reporting time the Team Lead fixed. The
- * grace, the half-day cut-off and the overtime start keep the same distance from the start / end,
- * and the absent cut-off moves with a later start (it never comes before 12:00).
+ * A day from its start and length. The grace, the half-day cut-off and the overtime start keep the
+ * same distance from the start / end as in the office day, and the absent cut-off moves with a
+ * later start (it never comes before 12:00).
  */
-export function scheduleFor(p: PolicyTimes, e: ScheduleOwner | null, recorded?: { start: string | null; end: string | null }): Schedule {
+export function daySpan(p: PolicyTimes, start: number, length: number): Schedule {
   const officeStart = hhmmToMinutes(p.officeStart);
   const officeEnd = hhmmToMinutes(p.officeEnd);
   const grace = hhmmToMinutes(p.reportingGraceUntil) - officeStart;
   const halfDayGap = officeEnd - hhmmToMinutes(p.halfDayIfLeavingBefore);
   const otGap = hhmmToMinutes(p.leavingGraceUntil) - officeEnd;
   const absent = hhmmToMinutes(p.autoAbsentAt);
-
-  let start = officeStart;
-  let end = officeEnd;
-  let site = false;
-  if (recorded?.start && recorded.end) {
-    start = hhmmToMinutes(recorded.start);
-    end = hhmmToMinutes(recorded.end);
-    site = start !== officeStart || end !== officeEnd;
-  } else if (e && isSiteSchedule(e)) {
-    start = hhmmToMinutes(e.siteReportingTime!);
-    end = start + (e.siteDayMinutes && e.siteDayMinutes > 0 ? e.siteDayMinutes : p.onsiteRequiredMinutes);
-    site = true;
-  }
+  const end = start + length;
   return {
     start,
     graceUntil: start + grace,
@@ -90,8 +115,61 @@ export function scheduleFor(p: PolicyTimes, e: ScheduleOwner | null, recorded?: 
     halfDayBefore: end - halfDayGap,
     overtimeAfter: end + otGap,
     absentAt: Math.max(absent, absent + (start - officeStart)),
-    site,
+    site: start !== officeStart || end !== officeEnd,
   };
+}
+
+/**
+ * Someone's working day by their team (2 Dec 2026):
+ *   Backend        the office day, wherever they mark in.
+ *   Outsourcing    from the client's opening time — the client they mark in at (its office opening
+ *                  time), else the reporting time the Team Lead set, else the office start — for 9 hours.
+ *   Multi-client   the office day; marked in or out at a client, 8 h 30 min from the start (the
+ *                  client's opening time when they report straight to a client that has one).
+ * `day` says where the day was marked (unknown before mark-in) and the opening time of the client
+ * marked in at, if it has one.
+ */
+export function daySchedule(
+  p: PolicyTimes,
+  e: ScheduleOwner | null,
+  day: { inLocation?: string | null; outLocation?: string | null; clientOpens?: string | null } = {},
+): Schedule {
+  const officeStart = hhmmToMinutes(p.officeStart);
+  const officeLength = hhmmToMinutes(p.officeEnd) - officeStart;
+  const team = teamOf(e?.attendanceProfile);
+  const clientOpens = isClientPlace(day.inLocation) && day.clientOpens ? hhmmToMinutes(day.clientOpens) : null;
+  if (team === "ONSITE") {
+    // Their client timing holds on every day (also a day they mark in at the office), as before.
+    const start = clientOpens ?? (e?.siteReportingTime ? hhmmToMinutes(e.siteReportingTime) : officeStart);
+    return daySpan(p, start, p.onsiteRequiredMinutes);
+  }
+  if (team === "MULTI_CLIENT") {
+    const atClient = isClientPlace(day.inLocation) || isClientPlace(day.outLocation);
+    return daySpan(p, clientOpens ?? officeStart, atClient ? multiClientMinutes(p) : officeLength);
+  }
+  return daySpan(p, officeStart, officeLength);
+}
+
+/**
+ * At mark-out: a multi-client visit team member who marked in at the office and marks out at a
+ * client works the shorter client day (8 h 30 min from the same start). Everyone else keeps the
+ * day fixed at mark-in.
+ */
+export function scheduleAtMarkOut(p: PolicyTimes, e: ScheduleOwner | null, current: Schedule, inLocation: string | null | undefined, outLocation: string | null | undefined): Schedule {
+  if (teamOf(e?.attendanceProfile) !== "MULTI_CLIENT" || isClientPlace(inLocation) || !isClientPlace(outLocation)) return current;
+  return daySpan(p, current.start, multiClientMinutes(p));
+}
+
+/**
+ * The schedule kept on a day's record (fixed at mark-in), or — with none recorded — the person's
+ * usual day by their team (before mark-in: office or their client reporting time).
+ */
+export function scheduleFor(p: PolicyTimes, e: ScheduleOwner | null, recorded?: { start: string | null; end: string | null }): Schedule {
+  if (recorded?.start && recorded.end) {
+    const start = hhmmToMinutes(recorded.start);
+    return daySpan(p, start, hhmmToMinutes(recorded.end) - start);
+  }
+  return daySchedule(p, e);
 }
 
 export const hhmm = (min: number) => {
@@ -147,7 +225,12 @@ export type PolicyNumbers = {
   paidLeavesPerMonth: number; // 1
   unrequestedAbsenceDays: number; // 2 ("double absent")
   noLeaveBonusDays: number; // 2
-  overtimeMinutesPerDay: number; // minutes that make one day's pay of overtime
+  overtimeMinutesPerDay: number; // minutes that make one day's pay of overtime (on an office-length day)
+  /**
+   * Length of the office day in minutes (540). When given, a day of another length (8 h 30 min at a
+   * client) values its overtime against its own hours: overtimeMinutesPerDay × day length ÷ office day.
+   */
+  officeDayMinutes?: number;
   /** Days a month attendance may be marked on the person's request; each later one is a half day (25 Nov 2026). */
   requestMarksPerMonth?: number; // 3
 };
@@ -226,6 +309,8 @@ export type MonthScore = {
   lateHalfDays: number;
   earlyHalfDays: number;
   overtimeMinutes: number;
+  /** Approved overtime in days of pay, each day's minutes valued against that day's own length (exact, not rounded). */
+  overtimeDays?: number;
   stayedUnapprovedMinutes: number;
   /** Everything unpaid, in days. */
   unpaidDays: number;
@@ -392,6 +477,7 @@ export function scoreMonth(days: (DayInput & { inMonth: boolean })[], p: PolicyN
     lateHalfDays,
     earlyHalfDays,
     overtimeMinutes: month.reduce((t, s) => t + s.overtimeMinutes, 0),
+    overtimeDays: month.reduce((t, s) => t + overtimeDayShare(s.overtimeMinutes, s.input.schedule, p), 0),
     stayedUnapprovedMinutes: month.reduce((t, s) => t + s.stayedUnapproved, 0),
     unpaidDays,
     payableDays: Math.max(0, round2(counted - unpaidDays)),
@@ -401,6 +487,14 @@ export function scoreMonth(days: (DayInput & { inMonth: boolean })[], p: PolicyN
     requestMarked: month.filter((s) => s.requestMarked).length,
     requestHalfDays,
   };
+}
+
+/** One day's approved overtime in days of pay: against an office-length day, overtimeMinutesPerDay make one day. */
+export function overtimeDayShare(minutes: number, s: Pick<Schedule, "start" | "end">, p: Pick<PolicyNumbers, "overtimeMinutesPerDay" | "officeDayMinutes">): number {
+  if (!minutes || p.overtimeMinutesPerDay <= 0) return 0;
+  const length = s.end - s.start;
+  const perDay = p.officeDayMinutes && p.officeDayMinutes > 0 && length > 0 ? (p.overtimeMinutesPerDay * length) / p.officeDayMinutes : p.overtimeMinutesPerDay;
+  return minutes / perDay;
 }
 
 // ---------------------------------------------------------------- pay
@@ -457,7 +551,7 @@ export function computePay(i: PayInput, p: PolicyNumbers): Pay {
   const conveyance = round2(i.conveyance ?? 0);
   const advanceDeduction = round2(i.advanceDeduction ?? 0);
   const extraDays = i.score.extraDays ?? 0;
-  const overtimeDaysExact = p.overtimeMinutesPerDay > 0 ? i.score.overtimeMinutes / p.overtimeMinutesPerDay : 0;
+  const overtimeDaysExact = i.score.overtimeDays ?? (p.overtimeMinutesPerDay > 0 ? i.score.overtimeMinutes / p.overtimeMinutesPerDay : 0);
   const overtimeDays = round2(overtimeDaysExact);
   const payableDaysTotal = round2(i.score.payableDays + overtimeDaysExact + bonusDays + extraDays);
   // The allowance is a monthly amount, paid for the payable days (in full for a full month with nothing deducted).

@@ -10,7 +10,7 @@ import { DownloadButton } from "@/components/ui";
 import { DeleteButton } from "@/components/delete-dialog";
 import { canDelete } from "@/lib/services/deletions";
 import { CalendarCheck2, CalendarOff, Camera, CircleCheck, CircleSlash, Clock4, LogOut, MapPin, MoonStar, UserCheck, Users, UtensilsCrossed } from "lucide-react";
-import { allowedWorkLocations, hhmm, noLeaveBonusDays, noticeDays } from "@/lib/domain/attendance-policy";
+import { allowedWorkLocations, daySchedule, hhmm, isClientPlace, noLeaveBonusDays, noticeDays, scheduleAtMarkOut, TEAM_WORDS, teamHoursText, teamOf, TEAMS } from "@/lib/domain/attendance-policy";
 import { leaveUsedThisMonth, parseTeamFilters, teamAttendanceRows, todayIso, type AttendanceFilter } from "@/lib/services/attendance";
 import { getPolicy, hasAcceptedRules, holidaySet, isOffDay, reporteeIds, scheduleOf, workLocationLabels } from "@/lib/services/office-rules";
 import { ownWorkClientOptions } from "@/lib/services/lookups";
@@ -161,6 +161,12 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
     const now = new Date();
     const nowMin = minutesOfDayInTz(now, tz);
     const schedule = scheduleOf(policy, emp, todayRec);
+    const myTeam = teamOf(emp.attendanceProfile);
+    // Multi-client visit team (2 Dec 2026): the shorter client day, while it still applies — before mark-in,
+    // or marked in at the office and not yet out (marking out at a client shortens the day).
+    const clientDay = myTeam === "MULTI_CLIENT" && !todayRec?.timeOut && !isClientPlace(todayRec?.workLocation)
+      ? scheduleAtMarkOut(policy.times, emp, schedule, todayRec?.workLocation ?? "OFFICE", "CLIENT_VISIT")
+      : null;
     // Only the places the Team Lead set in Team timings (all three when nothing is set); at mark-out,
     // also the place marked in at.
     const myPlaces = allowedWorkLocations(emp.allowedWorkLocations);
@@ -193,6 +199,7 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
       : nowMin < schedule.end && early?.status !== "APPROVED" ? `Your day ends at ${hhmm(schedule.end)}. Leaving before that needs your Team Lead's permission.`
       : nowMin > schedule.overtimeAfter && ot?.status !== "APPROVED" ? `You are past ${hhmm(schedule.overtimeAfter)} without approved overtime: the extra time is not counted.`
       : null;
+    const outWarningFull = outWarning && clientDay && nowMin < schedule.end ? `${outWarning} Marking out at a client: your day ends at ${hhmm(clientDay.end)}.` : outWarning;
     const needsRules = !hasAcceptedRules(emp.rulesAcknowledgedAt, policyRow.updatedAt);
 
     return (
@@ -206,8 +213,9 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
           <Card title={`Today · ${formatDate(day)}`}>
             <div className="mb-3 border-b border-line pb-4"><LiveClock timeZone={tz} /></div>
             <p className="mb-4 text-xs text-muted">
-              {schedule.site ? <>Client site{emp.siteName ? ` · ${emp.siteName}` : ""}: </> : <>{labels.OFFICE}: </>}
-              <strong className="text-ink">{hhmm(schedule.start)}–{hhmm(schedule.end)}</strong> · grace till {hhmm(schedule.graceUntil)} · not in by {hhmm(schedule.absentAt)} = absent
+              {TEAM_WORDS[myTeam]}{myTeam === "ONSITE" && emp.siteName ? ` · ${emp.siteName}` : ""}: <strong className="text-ink">{hhmm(schedule.start)}–{hhmm(schedule.end)}</strong>
+              {clientDay && <> ({hhmm(clientDay.start)}–{hhmm(clientDay.end)} on a day at a client)</>}
+              {" "}· grace till {hhmm(schedule.graceUntil)} · not in by {hhmm(schedule.absentAt)} = absent
             </p>
             {todayRec?.autoAbsentAt || (todayRec?.status === "ABSENT" && !todayRec.timeIn) ? (
               <Notice tone="danger">
@@ -263,7 +271,7 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
                         );
                       })()}
                       {emp.allowedWorkLocations.length > 0 && <p className="mb-2 text-xs text-muted">Your Team Lead has set where you work: {myPlaces.map((l) => labels[l]).join(", ")}.</p>}
-                      <MarkCard action={markAction.bind(null, "in")} kind="in" showLateReason={lateNow} labels={myLabels} clients={clientNames} firmStart={policyRow.officeStart} photo={policyRow.attendancePhoto} defaultLocation={myPlaces.length === 1 ? myPlaces[0] : emp.attendanceProfile === "ONSITE" && myPlaces.includes("CLIENT_OFFICE") ? "CLIENT_OFFICE" : null} defaultPlace={emp.siteName}
+                      <MarkCard action={markAction.bind(null, "in")} kind="in" showLateReason={lateNow} labels={myLabels} clients={clientNames} firmStart={policyRow.officeStart} photo={policyRow.attendancePhoto} defaultLocation={myPlaces.length === 1 ? myPlaces[0] : emp.attendanceProfile === "ONSITE" && myPlaces.includes("CLIENT_OFFICE") ? "CLIENT_OFFICE" : null} defaultPlace={emp.siteName} team={myTeam}
                         warning={lateNow ? `It is past ${hhmm(schedule.graceUntil)}, so this counts as a late arrival${nowMin - schedule.start > policy.numbers.veryLateAfterMinutes ? " of more than an hour (a half day)" : ""}.` : null} />
                     </DayStep>
 
@@ -294,8 +302,10 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
                           : nowMin < schedule.overtimeAfter && <Link href="/app/attendance?tab=requests&kind=OVERTIME" className="font-medium text-brand-700 hover:underline">Need to stay after {hhmm(schedule.overtimeAfter)}?</Link>}
                       </div>
                       {onLunch && <p className="mb-3 rounded-lg bg-info-bg px-3 py-2 text-xs text-info">You are on lunch: marking out also ends your lunch break.</p>}
-                      <MarkCard action={markAction.bind(null, "out")} kind="out" showLateReason={false} labels={outLabels} clients={clientNames} firmStart={policyRow.officeStart} photo={policyRow.attendancePhoto} defaultLocation={todayRec?.workLocation ?? null} defaultPlace={todayRec?.workPlace ?? null} warning={outWarning}
-                        early={{ endsAt: zonedDateTime(today, schedule.end, tz).getTime(), endText: hhmm(schedule.end), halfDayAt: zonedDateTime(today, schedule.halfDayBefore, tz).getTime(), halfDayText: hhmm(schedule.halfDayBefore), permission: early ? (early.status === "APPROVED" ? "APPROVED" : early.status === "PENDING" ? "PENDING" : early.status === "REJECTED" ? "REJECTED" : null) : null, permissionAt: early?.atTime ?? null, tz }} />
+                      <MarkCard action={markAction.bind(null, "out")} kind="out" showLateReason={false} labels={outLabels} clients={clientNames} firmStart={policyRow.officeStart} photo={policyRow.attendancePhoto} defaultLocation={todayRec?.workLocation ?? null} defaultPlace={todayRec?.workPlace ?? null} warning={outWarningFull} team={myTeam}
+                        early={{ endsAt: zonedDateTime(today, schedule.end, tz).getTime(), endText: hhmm(schedule.end), halfDayAt: zonedDateTime(today, schedule.halfDayBefore, tz).getTime(), halfDayText: hhmm(schedule.halfDayBefore),
+                          atClient: clientDay ? { endsAt: zonedDateTime(today, clientDay.end, tz).getTime(), endText: hhmm(clientDay.end), halfDayAt: zonedDateTime(today, clientDay.halfDayBefore, tz).getTime(), halfDayText: hhmm(clientDay.halfDayBefore) } : null,
+                          permission: early ? (early.status === "APPROVED" ? "APPROVED" : early.status === "PENDING" ? "PENDING" : early.status === "REJECTED" ? "REJECTED" : null) : null, permissionAt: early?.atTime ?? null, tz }} />
                     </DayStep>
                   </DayFlow>
                   {outAt && inAt && (
@@ -443,7 +453,7 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
         <div className="space-y-6">
           {ctx.employee && (
             <Card title="Inform or ask your Team Lead">
-              <RequestForm action={raiseRequestAction} today={today} initialKind={kind} clients={placeClients} officeLabel={labels.OFFICE} firmStart={policyRow.officeStart} markInfo={markInfo} places={allowedWorkLocations(emp?.allowedWorkLocations)}
+              <RequestForm action={raiseRequestAction} today={today} initialKind={kind} clients={placeClients} officeLabel={labels.OFFICE} firmStart={policyRow.officeStart} markInfo={markInfo} places={allowedWorkLocations(emp?.allowedWorkLocations)} team={emp?.attendanceProfile}
                 defaults={{ arrival: hhmm(s.start + 30), leaving: hhmm(s.halfDayBefore), overtimeUntil: hhmm(s.overtimeAfter + 60), monthBack: toIsoDate(addDays(dateOnly(today), -31)), reachedAt: hhmm(Math.min(nowMin, s.start)) }} />
             </Card>
           )}
@@ -715,8 +725,11 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
       if (!list.some((c) => c.name === a.client.tradeName)) list.push({ name: a.client.tradeName, opens: a.client.officeOpensAt, mine: true });
     }
     for (const list of Object.values(clientsByEmployee)) list.sort((x, y) => x.name.localeCompare(y.name));
-    const office = scheduleOf(policy, null);
-    const officeHours = `${hhmm(office.start)}–${hhmm(office.end)}`;
+    // What is set for a person now; with no places set they may mark in anywhere, so all three are ticked.
+    const settingsOf = (r: (typeof rows)[number]) => ({
+      team: teamOf(r.attendanceProfile), places: allowedWorkLocations(r.allowedWorkLocations),
+      time: r.siteReportingTime ?? undefined, site: r.siteName ?? undefined,
+    });
     const editId = typeof sp.edit === "string" ? sp.edit : "";
     const editing = rows.find((r) => r.id === editId);
     const options = rows.map((r) => ({ value: r.id, label: nameOf(r) + (r.designation ? ` — ${r.designation.name}` : "") }));
@@ -726,19 +739,21 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
         <Card title="Team timings" padded={false}>
           {rows.length === 0 ? <p className="p-4 text-sm text-muted">Nobody reports to you yet. Reporting is set on each employee&apos;s record (Whom to report).</p> : (
             <Table minWidth={620}>
-              <thead><tr><Th>Team member</Th><Th>Works at</Th><Th>Day</Th><Th>Today&apos;s lunch</Th><Th /></tr></thead>
+              <thead><tr><Th>Team member</Th><Th>Team</Th><Th>Day</Th><Th>Marks in at</Th><Th>Today&apos;s lunch</Th><Th /></tr></thead>
               <tbody>
                 {rows.map((r) => (
                   <tr key={r.id}>
                     <Td className="font-medium">{nameOf(r)}<div className="text-xs font-normal text-muted">{r.designation?.name}</div></Td>
-                    <Td>
-                      {r.allowedWorkLocations.length ? (
-                        <span className="flex flex-wrap gap-1">{allowedWorkLocations(r.allowedWorkLocations).map((l) => <Badge key={l} tone={l === "OFFICE" ? "neutral" : "info"}>{labels[l]}</Badge>)}</span>
-                      ) : r.schedule.site ? <Badge tone="info">Client site</Badge> : <span className="text-xs">{labels.OFFICE}</span>}
-                      {r.schedule.site && r.siteName && <div className="mt-0.5 text-xs">{r.siteName}</div>}
-                      {!r.allowedWorkLocations.length && <div className="text-[11px] text-muted">Any place at mark-in</div>}
+                    <Td className="text-xs">
+                      <Badge tone={teamOf(r.attendanceProfile) === "STANDARD" ? "neutral" : "info"}>{TEAM_WORDS[teamOf(r.attendanceProfile)]}</Badge>
+                      {teamOf(r.attendanceProfile) === "ONSITE" && r.siteName && <div className="mt-0.5">{r.siteName}</div>}
                     </Td>
-                    <Td className="whitespace-nowrap text-xs">{hhmm(r.schedule.start)}–{hhmm(r.schedule.end)} · {Math.round(((r.schedule.end - r.schedule.start) / 60) * 100) / 100} h<div className="text-muted">grace {hhmm(r.schedule.graceUntil)}</div></Td>
+                    <Td className="whitespace-nowrap text-xs">{hhmm(r.schedule.start)}–{hhmm(r.schedule.end)} · {Math.round(((r.schedule.end - r.schedule.start) / 60) * 100) / 100} h
+                      {teamOf(r.attendanceProfile) === "MULTI_CLIENT" && (() => { const c = daySchedule(policy.times, r, { inLocation: "CLIENT_VISIT" }); return <div>At a client {hhmm(c.start)}–{hhmm(c.end)} · {Math.round(((c.end - c.start) / 60) * 100) / 100} h</div>; })()}
+                      <div className="text-muted">grace {hhmm(r.schedule.graceUntil)}</div></Td>
+                    <Td className="text-xs">
+                      {r.allowedWorkLocations.length ? <span className="flex flex-wrap gap-1">{allowedWorkLocations(r.allowedWorkLocations).map((l) => <span key={l}>{labels[l]}</span>).reduce<React.ReactNode[]>((a, x, i) => (i ? [...a, ", ", x] : [x]), [])}</span> : <span className="text-muted">Any place</span>}
+                    </Td>
                     <Td className="text-xs">{r.today?.lunchShiftedTo ? `Moved to ${r.today.lunchShiftedTo}` : r.today?.timeIn ? `${policyRow.lunchStart}–${policyRow.lunchEnd}` : "—"}</Td>
                     <Td><Link href={`/app/attendance?tab=schedules&edit=${r.id}#timing`} className="text-xs font-medium text-brand-700 hover:underline">Change</Link></Td>
                   </tr>
@@ -748,11 +763,13 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
           )}
         </Card>
         <div className="space-y-6">
-          <Card title="Set a client-site timing">
-            <p id="timing" className="mb-3 scroll-mt-24 text-xs text-muted">For team members working at a client: fix the reporting time from the client&apos;s timing and location, and how many hours their day is (usually {policyRow.onsiteRequiredMinutes / 60} h — change it when the client works shorter or longer). Grace, half-day and overtime times move with it. Office team: {officeHours}.</p>
-            <ScheduleForm key={editId} action={setScheduleAction} employees={options} officeHours={officeHours} firmSiteHours={policyRow.onsiteRequiredMinutes / 60} clientsByEmployee={clientsByEmployee}
+          <Card title="Set team and timing">
+            <p id="timing" className="mb-3 scroll-mt-24 text-xs text-muted">The team decides the working hours; grace, half-day and overtime times move with the day.</p>
+            <ScheduleForm key={editId} action={setScheduleAction} employees={options} outsourcingMinutes={policyRow.onsiteRequiredMinutes} clientsByEmployee={clientsByEmployee}
               labels={labels}
-              defaults={editing ? { employeeId: editing.id, places: editing.allowedWorkLocations.length ? allowedWorkLocations(editing.allowedWorkLocations) : [editing.schedule.site ? "CLIENT_OFFICE" : "OFFICE"], time: editing.siteReportingTime ?? undefined, site: editing.siteName ?? undefined, hours: editing.siteDayMinutes ? editing.siteDayMinutes / 60 : undefined } : undefined} />
+              teams={TEAMS.map((t) => ({ value: t, label: TEAM_WORDS[t], hint: teamHoursText(t, policy.times) }))}
+              current={Object.fromEntries(rows.map((r) => [r.id, settingsOf(r)]))}
+              defaults={editing ? { employeeId: editing.id, ...settingsOf(editing) } : undefined} />
           </Card>
           <Card title="Move today's lunch (urgent work)">
             <p className="mb-3 text-xs text-muted">Lunch is {policyRow.lunchStart}–{policyRow.lunchEnd}. You may shift it for urgent work; it is never more than {lunchAllowance} minutes.</p>

@@ -23,6 +23,8 @@ export type EarlyInfo = {
   permissionAt?: string | null;
   /** The firm's time zone, for "it is … now". */
   tz: string;
+  /** Multi-client visit team marked in at the office (2 Dec 2026): marking out at a client makes it the shorter client day. */
+  atClient?: { endsAt: number; endText: string; halfDayAt: number; halfDayText: string } | null;
 };
 
 /** The device clock, read only when a button is pressed (the server re-checks with its own clock). */
@@ -35,7 +37,7 @@ const dur = (m: number) => (m >= 60 ? `${Math.floor(m / 60)} h${m % 60 ? ` ${m %
  * explains how to allow it instead of marking. The work location (office / client office /
  * client visit) is recorded with the time. Location is read once, only when the button is pressed.
  */
-export function MarkCard({ action, kind, showLateReason, labels, clients, defaultLocation, defaultPlace, warning, firmStart = "09:30", photo = "OPTIONAL", early }: {
+export function MarkCard({ action, kind, showLateReason, labels, clients, defaultLocation, defaultPlace, warning, firmStart = "09:30", photo = "OPTIONAL", early, team = "STANDARD" }: {
   action: Act;
   kind: "in" | "out";
   showLateReason: boolean;
@@ -51,6 +53,8 @@ export function MarkCard({ action, kind, showLateReason, labels, clients, defaul
   warning?: string | null;
   /** Mark out only: the day's end, so marking out before it asks first. */
   early?: EarlyInfo | null;
+  /** The person's team (2 Dec 2026): the backend team keeps office hours at a client too. */
+  team?: string;
 }) {
   // The "leaving before your day ends?" dialog: opened by the page's own check, or by the server's.
   const [ask, setAsk] = useState<{ at: number; serverText?: string } | null>(null);
@@ -72,6 +76,8 @@ export function MarkCard({ action, kind, showLateReason, labels, clients, defaul
   const [locError, setLocError] = useState<string | null>(null);
   const [where, setWhere] = useState<Location | "">(defaultLocation ?? (kind === "in" ? "" : "OFFICE"));
   const id = useId();
+  // The day's end for the place chosen at mark-out (a client place can mean the shorter client day).
+  const dayEnd = early ? (where && where !== "OFFICE" && early.atClient ? { ...early, ...early.atClient } : early) : null;
 
   function setConfirmEarly(on: boolean) {
     leaveConfirmed.current = on;
@@ -81,7 +87,7 @@ export function MarkCard({ action, kind, showLateReason, labels, clients, defaul
   function press() {
     if (!validate()) return;
     const t = clockNow();
-    if (kind === "out" && early && t < early.endsAt) { setConfirmEarly(false); setAsk({ at: t }); return; }
+    if (kind === "out" && dayEnd && t < dayEnd.endsAt) { setConfirmEarly(false); setAsk({ at: t }); return; }
     submitWithLocation();
   }
 
@@ -155,7 +161,8 @@ export function MarkCard({ action, kind, showLateReason, labels, clients, defaul
       </fieldset>
       {where && where !== "OFFICE" && (
         // A new place starts empty; going back to the morning's place brings its client back.
-        <ClientPlacePicker key={where} clients={clients} defaultValue={where === defaultLocation ? defaultPlace : null} label={where === "CLIENT_OFFICE" ? "Client office" : kind === "out" ? "Client you are at" : "Client you are visiting"} firmStart={firmStart} />
+        <ClientPlacePicker key={where} clients={clients} defaultValue={where === defaultLocation ? defaultPlace : null} label={where === "CLIENT_OFFICE" ? "Client office" : kind === "out" ? "Client you are at" : "Client you are visiting"} firmStart={firmStart}
+          timing={kind === "out" ? "none" : team === "STANDARD" ? "office" : "client"} />
       )}
       {showLateReason && (
         <div>
@@ -180,7 +187,7 @@ export function MarkCard({ action, kind, showLateReason, labels, clients, defaul
       </button>
       <p className="text-xs text-muted">Your map location is required and saved only at this moment. Nothing is tracked in the background.</p>
       <p role="alert" aria-live="assertive" className={locError ? "rounded-lg border border-danger/30 bg-danger-bg px-3 py-2 text-sm text-danger" : "sr-only"}>{locError}</p>
-      {ask && <LeaveEarlyDialog at={ask.at} early={early ?? null} serverText={ask.serverText} onStay={() => { setAsk(null); setConfirmEarly(false); }} onLeave={confirmLeave} />}
+      {ask && <LeaveEarlyDialog at={ask.at} early={dayEnd} serverText={ask.serverText} onStay={() => { setAsk(null); setConfirmEarly(false); }} onLeave={confirmLeave} />}
     </form>
   );
 }
@@ -211,7 +218,7 @@ function LeaveEarlyDialog({ at, early, serverText, onStay, onLeave }: { at: numb
             <div className="min-w-0">
               <h2 id="leave-early-title" className="font-editorial text-xl leading-tight text-ink">Leaving before your day ends?</h2>
               <p id="leave-early-text" className="mt-1.5 text-sm text-muted">
-                {early ? <>Your office time ends at <strong className="text-ink">{early.endText}</strong>. It is <strong className="text-ink">{now}</strong> now — <strong className="text-ink">{dur(left!)}</strong> early.</> : serverText}
+                {early ? <>Your day ends at <strong className="text-ink">{early.endText}</strong>. It is <strong className="text-ink">{now}</strong> now — <strong className="text-ink">{dur(left!)}</strong> early.</> : serverText}
               </p>
             </div>
           </div>

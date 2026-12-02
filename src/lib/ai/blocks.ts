@@ -49,7 +49,14 @@ export const tableBlockSchema = z.object({
 export const blockSchema = z.union([kpiBlockSchema, chartBlockSchema, tableBlockSchema]);
 /** A PDF / Excel file the assistant made (25 Nov 2026); only the server creates these. */
 export type FileBlock = { type: "file"; fileId: string; kind: "pdf" | "xlsx"; fileName: string; title: string; sizeBytes: number; summary: string };
-export type Block = z.infer<typeof blockSchema> | FileBlock;
+/** Client documents the assistant found (2 Dec 2026): name and download link only — it never reads them. Only the server creates these. */
+export type ClientFilesBlock = {
+  type: "client_files";
+  title?: string;
+  files: { fileId: string; title: string; fileName: string; client: string; kind: string; uploaded: string | null; sizeKb: number; type: string }[];
+  note?: string;
+};
+export type Block = z.infer<typeof blockSchema> | FileBlock | ClientFilesBlock;
 export type KpiBlock = z.infer<typeof kpiBlockSchema>;
 export type ChartBlock = z.infer<typeof chartBlockSchema>;
 export type TableBlock = z.infer<typeof tableBlockSchema>;

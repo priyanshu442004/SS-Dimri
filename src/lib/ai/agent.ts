@@ -9,7 +9,7 @@ import { FactIndex } from "./files/facts";
 
 // One answer: model ↔ tools loop, streamed to the browser as events.
 
-const PRESENTATION = new Set(["show_kpis", "show_chart", "show_table", "suggest_follow_up"]);
+const PRESENTATION = new Set(["show_kpis", "show_chart", "show_table", "suggest_follow_up", "show_files"]);
 
 export type HistoryMessage = { role: "user" | "assistant"; content: string; quote?: string | null; context?: string | null; reasoning?: string | null; blocks?: unknown; followUp?: string | null };
 export type AgentResult = { content: string; blocks: Block[]; followUp: string | null; context: string; reasoning: string; stopped: boolean };
@@ -48,6 +48,11 @@ export function historyMessages(history: HistoryMessage[], thinking: boolean): C
         if (b.type === "file") {
           // A file made earlier: replayed as its call, so "change that Excel" / "make it a PDF" refers back to it.
           replay.push({ call: { id: `h${i}_b${j}`, type: "function", function: { name: b.kind === "pdf" ? "create_pdf" : "create_excel", arguments: JSON.stringify({ title: b.title, fileName: b.fileName }) } }, result: `File "${b.fileName}" was made and given to the user (${b.summary}).` });
+          return;
+        }
+        if (b.type === "client_files") {
+          // Files shown earlier: replayed with their ids, so "send that again" / "the other year too" can refer back.
+          replay.push({ call: { id: `h${i}_b${j}`, type: "function", function: { name: "show_files", arguments: JSON.stringify({ fileIds: b.files.map((f) => f.fileId), title: b.title }) } }, result: `Shown to the user as download cards: ${b.files.map((f) => `${f.title} (${f.client}, fileId ${f.fileId})`).join("; ")}.` });
           return;
         }
         const { type, ...args } = b;

@@ -149,6 +149,7 @@ const policySchema = z.object({
   markOutReminderAt: hhmm.optional(), autoAbsentAt: hhmm, morningPlanBy: hhmm,
   /** Shown in hours (8, 8.5 …), stored in minutes. */
   onsiteRequiredHours: z.coerce.number("Enter the hours").min(1, "At least 1 hour").max(16, "At most 16 hours"),
+  multiClientSiteHours: z.coerce.number("Enter the hours").min(1, "At least 1 hour").max(16, "At most 16 hours").default(8.5),
   requestMarksPerMonth: zInt(0, 31),
   conveyanceRatePerKm: z.coerce.number().min(0).max(1000),
   salaryPayDay: zInt(1, 28),
@@ -169,8 +170,8 @@ export async function savePolicyAction(_p: ActionState, fd: FormData): Promise<A
   if (!parsed.success) return parsed.state;
   return safeAction(async () => {
     const ctx = await actionContext("org.manage");
-    const { onsiteRequiredHours, ...rest } = parsed.data;
-    const data = { ...rest, onsiteRequiredMinutes: Math.round(onsiteRequiredHours * 60) };
+    const { onsiteRequiredHours, multiClientSiteHours, ...rest } = parsed.data;
+    const data = { ...rest, onsiteRequiredMinutes: Math.round(onsiteRequiredHours * 60), multiClientSiteMinutes: Math.round(multiClientSiteHours * 60) };
     await prisma.$transaction(async (tx) => {
       await tx.attendancePolicy.upsert({
         where: { organizationId: ctx.organization.id },

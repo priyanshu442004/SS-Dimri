@@ -11,7 +11,7 @@ import { NO_EMPLOYEE } from "@/lib/ids";
 import { audit } from "./audit";
 import { closeDayExtras, NO_LOCATION } from "./attendance";
 import { getPolicy, scheduleOf } from "./office-rules";
-import { hhmm } from "@/lib/domain/attendance-policy";
+import { daySchedule, hhmm } from "@/lib/domain/attendance-policy";
 import { hasFile, storeUpload, validateUpload } from "./files";
 import { notifyEmployees, notifyRoles, notifyUsers } from "./notifications";
 
@@ -62,7 +62,9 @@ async function markEmployee(ctx: AppContext, employeeId: string, v: z.infer<type
   if (v.kind === "in" && existing?.timeIn) throw new BusinessRuleError(`${name} is already marked in today (${formatTime(existing.timeIn, tz)}).`);
   if (v.kind === "in" && existing && existing.status !== "PRESENT") throw new BusinessRuleError(`${name} is recorded as ${existing.autoAbsentAt ? "absent by the ERP" : existing.status.toLowerCase().replace("_", " ")} today; it cannot be changed to present.`);
   const policy = await getPolicy(org);
-  const schedule = scheduleOf(policy, await prisma.employee.findUniqueOrThrow({ where: { id: emp.id }, select: { attendanceProfile: true, siteReportingTime: true, siteDayMinutes: true } }), existing);
+  // Marked by a Team Lead with a photo: recorded at the office, so an office day by their team (2 Dec 2026).
+  const team = await prisma.employee.findUniqueOrThrow({ where: { id: emp.id }, select: { attendanceProfile: true, siteReportingTime: true } });
+  const schedule = v.kind === "in" ? daySchedule(policy.times, team, { inLocation: "OFFICE" }) : scheduleOf(policy, team, existing);
   if (v.kind === "in" && minutesOfDayInTz(now, tz) >= schedule.absentAt) {
     const onLeave = await prisma.leaveRequest.count({ where: { employeeId: emp.id, status: { in: ["APPROVED", "PENDING"] }, fromDate: { lte: day }, toDate: { gte: day } } });
     if (!onLeave) throw new BusinessRuleError(`It is past ${hhmm(schedule.absentAt)}: ${name} cannot be marked present today (office rule 3).`);

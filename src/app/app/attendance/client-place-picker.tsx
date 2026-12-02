@@ -13,14 +13,16 @@ export type PlaceClient = { name: string; opens: string | null; mine: boolean };
  * (a client not yet registered). When the client has an office opening time, it is shown: late-coming
  * is checked against it.
  */
-export function ClientPlacePicker({ clients, defaultValue, label, firmStart, name = "workPlace", required, onPick, scheduleHint }: {
-  clients: PlaceClient[]; defaultValue?: string | null; label: string; firmStart: string;
+export function ClientPlacePicker({ clients, defaultValue, label, firmStart, name = "workPlace", required, onPick, scheduleHint, timing = "client" }: {
+  clients: PlaceClient[]; defaultValue?: string | null; label: string; firmStart?: string;
   /** Form field name (Team timings posts it as "siteName"). */
   name?: string; required?: boolean;
   /** Called when a client is picked from the list. */
   onPick?: (c: PlaceClient) => void;
   /** Team timings: the note speaks of the reporting time, not of today's late-coming. */
   scheduleHint?: boolean;
+  /** What the late-coming hint says (2 Dec 2026): "client" = checked against the client's opening time, "office" = backend team (office hours), "none" = no hint (mark-out). */
+  timing?: "client" | "office" | "none";
 }) {
   const [value, setValue] = useState(defaultValue ?? "");
   const [open, setOpen] = useState(false);
@@ -76,6 +78,8 @@ export function ClientPlacePicker({ clients, defaultValue, label, firmStart, nam
         {scheduleHint ? (picked?.opens ? <>{picked.name} opens at <strong className="text-ink">{picked.opens}</strong> — set as the reporting time; change it if needed.</>
           : picked ? null
           : value.trim() ? "Not a registered client: saved as typed. Pick from the list if the client is registered." : null)
+          : timing === "none" ? null
+          : timing === "office" ? (picked || value.trim() ? <>Backend team: your day is office hours ({firmStart}) at a client too.</> : null)
           : picked?.opens ? <>Late-coming today is checked against <strong className="text-ink">{picked.name}</strong>&apos;s opening time, <strong className="text-ink">{picked.opens}</strong>.</>
           : picked ? <>No opening time is set for this client: late-coming is checked against the office time ({firmStart}).</>
           : value.trim() ? "Not a registered client name: the office time applies. Pick from the list if the client is registered." : null}

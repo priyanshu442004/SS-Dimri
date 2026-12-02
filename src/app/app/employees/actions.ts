@@ -96,7 +96,7 @@ const accessSchema = z.object({
   designationId: z.uuid().optional(),
   departmentId: z.uuid().optional(),
   employmentStatus: z.enum(["PROBATION", "ACTIVE"], "Use “Move to Ex-Employee” for someone who has left"),
-  attendanceProfile: z.enum(["STANDARD", "ONSITE", "FAR_CLIENT", "REDUCED_HOURS"]),
+  attendanceProfile: z.enum(["STANDARD", "ONSITE", "MULTI_CLIENT"], "Choose the team"),
   "managerIds[]": z.array(z.uuid()).default([]),
 });
 

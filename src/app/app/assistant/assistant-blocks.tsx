@@ -5,7 +5,7 @@ import { clsx } from "clsx";
 import { Download, ExternalLink, FileSpreadsheet, FileText, Sparkles, TrendingDown, TrendingUp } from "lucide-react";
 import { BarList, ChartCard, Donut, SERIES, StackedColumns, TrendLine } from "@/components/charts";
 import { fmt, type Format } from "@/lib/chart-format";
-import type { Block, BlockFormat, ChartBlock, FileBlock, KpiBlock, TableBlock } from "@/lib/ai/blocks";
+import type { Block, BlockFormat, ChartBlock, ClientFilesBlock, FileBlock, KpiBlock, TableBlock } from "@/lib/ai/blocks";
 
 // Renders the assistant's KPI cards, charts and tables. Charts reuse the product's own SVG
 // chart set so they look like every other dashboard in the ERP.
@@ -324,14 +324,47 @@ export function FileCard({ block }: { block: FileBlock }) {
   );
 }
 
+const shortDate = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+
+/** Client documents the assistant found (2 Dec 2026): Open / Download through the ERP's own file check. */
+export function ClientFilesCard({ block }: { block: ClientFilesBlock }) {
+  return (
+    <section className="rounded-xl border border-line bg-surface p-3 shadow-sm" data-testid="ai-client-files">
+      {block.title && <h3 className="mb-2 text-sm font-semibold text-ink">{block.title}</h3>}
+      <ul className="divide-y divide-line">
+        {block.files.map((f) => {
+          const href = `/api/files/${f.fileId}`;
+          const viewable = f.type === "application/pdf" || f.type.startsWith("image/");
+          return (
+            <li key={f.fileId} className="flex flex-wrap items-center gap-3 py-2 first:pt-0 last:pb-0" data-testid="ai-client-file">
+              <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-subtle text-muted"><FileText className="size-5" aria-hidden /></span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-sm font-semibold text-ink">{f.title}</span>
+                <span className="block truncate text-xs text-muted">{f.client} · {f.fileName}{f.uploaded ? ` · uploaded ${shortDate(f.uploaded)}` : ""} · {size(f.sizeKb * 1024)}</span>
+              </span>
+              <span className="flex gap-2">
+                {viewable && <a href={`${href}?inline=1`} target="_blank" rel="noopener noreferrer" className="inline-flex h-9 items-center gap-1.5 rounded-md border border-line px-3 text-sm font-medium hover:bg-subtle"><ExternalLink className="size-4" aria-hidden />Open</a>}
+                <a href={href} className="inline-flex h-9 items-center gap-1.5 rounded-md bg-ink px-3 text-sm font-medium text-paper hover:opacity-90"><Download className="size-4" aria-hidden />Download</a>
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+      {block.note && <p className="mt-2 text-xs text-muted">{block.note}</p>}
+    </section>
+  );
+}
+
 /** Charts and tables (shown below the answer text), and files made. */
 export function VisualBlocks({ blocks, onAsk }: { blocks: Block[]; onAsk?: Ask }) {
   const charts = blocks.filter((b): b is ChartBlock => b.type === "chart");
   const tables = blocks.filter((b): b is TableBlock => b.type === "table");
   const files = blocks.filter((b): b is FileBlock => b.type === "file");
-  if (!charts.length && !tables.length && !files.length) return null;
+  const clientFiles = blocks.filter((b): b is ClientFilesBlock => b.type === "client_files");
+  if (!charts.length && !tables.length && !files.length && !clientFiles.length) return null;
   return (
     <div className="space-y-3">
+      {clientFiles.map((b, i) => <ClientFilesCard key={i} block={b} />)}
       {files.map((b) => <FileCard key={b.fileId} block={b} />)}
       {charts.length > 0 && <div className={clsx("grid gap-3", charts.length > 1 && "2xl:grid-cols-2")}>{charts.map((b, i) => <ChartBlockView key={i} block={b} onAsk={onAsk} />)}</div>}
       {tables.map((b, i) => <TableBlockView key={i} block={b} onAsk={onAsk} />)}
