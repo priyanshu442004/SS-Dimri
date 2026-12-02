@@ -13,8 +13,11 @@ import { hasFile, storeUpload } from "./files";
 import { notifyEmployees, notifyRoles } from "./notifications";
 
 // Conveyance claims and salary advances (tracker S.No. 84 and 85, 21 Nov 2026).
-//   Conveyance: a team member claims a day's travel (client, km / fare, bill photo); an administrator
-//   approves it, and approved claims are paid with that month's salary ("Any other").
+//   Conveyance: a team member claims a day's travel (client, km / fare, bill photo). Since 2 Dec 2026
+//   (client: "Conveyance per day approval not required, conveyance need to add direct in payroll sheet;
+//   if any confusion I will reject from payroll sheet") a claim goes straight into that month's salary
+//   ("Any other") with no approval step; an administrator can correct the amount or reject it from
+//   Payroll → Conveyance, and add a rejected one back.
 //   Advance: an administrator records an advance and its monthly deduction (EMI); each month's
 //   deduction and the balance are worked out from it, and the payslip shows both.
 
@@ -107,14 +110,15 @@ export async function submitConveyance(ctx: AppContext, v: z.infer<typeof convey
       data: {
         organizationId: ctx.organization.id, employeeId: ctx.employee!.id, claimDate: day, clientId: client?.id, place: v.place, mode: v.mode,
         km, totalRunKm, commuteKm, ratePerKm, amount, purpose: v.purpose, remark: v.remark, billFileId: file?.id,
+        status: "APPROVED", decidedAt: new Date(),
       },
     });
     if (own && v.rememberCommute && commuteKm !== null) await tx.employee.update({ where: { id: ctx.employee!.id }, data: { commuteKm } });
     await audit(tx, ctx, "conveyance.claimed", "conveyance_claim", c.id);
     await notifyRoles(tx, ctx.organization.id, ["OWNER", "ADMIN"], {
       type: "conveyance.claimed",
-      title: `Conveyance claim from ${ctx.employee!.firstName}: ₹${amount.toLocaleString("en-IN")}`,
-      body: `${formatDate(day)} · ${client?.tradeName ?? v.place ?? ""} · ${v.mode}${km ? ` · ${km} km for office` : ""}`,
+      title: `Conveyance added to payroll for ${ctx.employee!.firstName}: ₹${amount.toLocaleString("en-IN")}`,
+      body: `${formatDate(day)} · ${client?.tradeName ?? v.place ?? ""} · ${v.mode}${km ? ` · ${km} km for office` : ""} · reject it in Payroll → Conveyance if it is not right`,
       link: "/app/payroll?tab=conveyance",
     }, ctx.user.id);
     return c;
@@ -122,9 +126,10 @@ export async function submitConveyance(ctx: AppContext, v: z.infer<typeof convey
   return claim;
 }
 
+/** The person's own claim, while no administrator has acted on it (it is in payroll on its own). */
 export async function cancelConveyance(ctx: AppContext, id: string) {
-  const c = await prisma.conveyanceClaim.findFirst({ where: { id, employeeId: ctx.employee?.id ?? NO_EMPLOYEE, status: "PENDING" } });
-  if (!c) throw new BusinessRuleError("Only your own claims that are still waiting can be withdrawn.");
+  const c = await prisma.conveyanceClaim.findFirst({ where: { id, employeeId: ctx.employee?.id ?? NO_EMPLOYEE, status: { in: ["PENDING", "APPROVED"] }, decidedById: null } });
+  if (!c) throw new BusinessRuleError("Only your own claims that an administrator has not acted on can be withdrawn.");
   await prisma.$transaction(async (tx) => {
     await tx.conveyanceClaim.update({ where: { id }, data: { status: "CANCELLED" } });
     await audit(tx, ctx, "conveyance.withdrawn", "conveyance_claim", id);
@@ -133,9 +138,12 @@ export async function cancelConveyance(ctx: AppContext, id: string) {
 
 export const conveyanceDecisionSchema = z.object({ decision: z.enum(["approve", "reject"]), note: zOptionalText(500), amount: z.coerce.number().positive().max(1_000_000).optional() });
 
-/** An administrator approves (optionally correcting the amount) or rejects a claim. */
+/**
+ * From the payroll sheet an administrator keeps a claim in payroll ("approve", optionally correcting the
+ * amount, or adding a rejected one back) or rejects it (takes it out of that month's salary).
+ */
 export async function decideConveyance(ctx: AppContext, id: string, v: z.infer<typeof conveyanceDecisionSchema>) {
-  if (!can(ctx, "payroll.manage")) throw new BusinessRuleError("Only an administrator can decide conveyance claims.");
+  if (!can(ctx, "payroll.manage")) throw new BusinessRuleError("Only an administrator can change conveyance in payroll.");
   const c = await prisma.conveyanceClaim.findFirst({ where: { id, organizationId: ctx.organization.id } });
   if (!c || c.status === "CANCELLED") throw new BusinessRuleError("Claim not found or withdrawn.");
   if (c.employeeId === ctx.employee?.id && ctx.role !== "OWNER") throw new BusinessRuleError("You cannot approve your own claim.");
@@ -147,9 +155,11 @@ export async function decideConveyance(ctx: AppContext, id: string, v: z.infer<t
     });
     if (res.count !== 1) throw new BusinessRuleError("The claim was changed by someone else. Refresh the page.");
     await audit(tx, ctx, approve ? "conveyance.approved" : "conveyance.rejected", "conveyance_claim", id);
-    await notifyEmployees(tx, ctx.organization.id, [c.employeeId], {
+    // Tell the person only when something changed for them (taken out, put back, or a corrected amount).
+    const changed = !approve || c.status !== "APPROVED" || (v.amount !== undefined && v.amount !== Number(c.amount));
+    if (changed) await notifyEmployees(tx, ctx.organization.id, [c.employeeId], {
       type: "conveyance.decided",
-      title: `Your conveyance claim for ${formatDate(c.claimDate)} was ${approve ? `approved (₹${Number(v.amount ?? c.amount).toLocaleString("en-IN")}, paid with ${c.claimDate.toLocaleDateString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" })} salary)` : "rejected"}`,
+      title: `Your conveyance of ${formatDate(c.claimDate)} ${approve ? `is in payroll at ₹${Number(v.amount ?? c.amount).toLocaleString("en-IN")} (paid with ${c.claimDate.toLocaleDateString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" })} salary)` : "was rejected and taken out of payroll"}`,
       body: v.note,
       link: "/app/payroll?tab=conveyance",
     });
@@ -176,12 +186,12 @@ export async function conveyanceSheet(ctx: AppContext, month: string, employeeId
   });
 }
 
-/** Claims for the administrators: waiting ones, and the month's decided ones. */
+/** The month's claims for the administrators: those in payroll and those rejected. */
 export async function conveyanceForMonth(ctx: AppContext, month: string) {
   const { start, end } = monthRange(`${month}-01`);
   return prisma.conveyanceClaim.findMany({
-    where: { organizationId: ctx.organization.id, OR: [{ status: "PENDING" }, { claimDate: { gte: start, lte: end }, status: { in: ["APPROVED", "REJECTED"] } }] },
-    orderBy: [{ status: "desc" }, { claimDate: "asc" }],
+    where: { organizationId: ctx.organization.id, claimDate: { gte: start, lte: end }, status: { in: ["APPROVED", "REJECTED"] } },
+    orderBy: [{ claimDate: "asc" }, { createdAt: "asc" }],
     take: 500,
     include: { client: { select: { tradeName: true } }, employee: { select: { firstName: true, lastName: true } }, decidedBy: { select: { name: true } } },
   });

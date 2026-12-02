@@ -10,8 +10,8 @@ import { myRequestsAll, requestsToDecideAll } from "@/lib/services/requests-inbo
 import { getPolicy } from "@/lib/services/office-rules";
 import { LeaveCancelDecisionForm, LeaveDecisionForm, RequestDecisionForm } from "../attendance/forms";
 import { decideLeaveAction, decideLeaveCancelAction, decideMarkRequestAction, decideRequestAction, withdrawLeaveAction } from "../attendance/actions";
-import { AdvanceDecisionForm, ConveyanceDecisionForm } from "../payroll/forms";
-import { decideAdvanceRequestAction, decideConveyanceAction } from "../payroll/actions";
+import { AdvanceDecisionForm } from "../payroll/forms";
+import { decideAdvanceRequestAction } from "../payroll/actions";
 
 const nameOf = (e: { firstName: string; lastName: string | null }) => `${e.firstName} ${e.lastName ?? ""}`.trim();
 const inr = (n: number) => `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
@@ -49,7 +49,7 @@ export async function RequestsTab({ ctx }: { ctx: AppContext }) {
     <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
       <div className="min-w-0 space-y-6">
         <h2 className="text-sm font-semibold text-ink">Waiting for your decision ({inbox.total})</h2>
-        {inbox.total === 0 && <EmptyState kind="inbox" title="Nothing waiting for you">Requests from your team (late / half-day, leave, weekly off, Sunday work, mark attendance, conveyance, advance) appear here to approve or reject.</EmptyState>}
+        {inbox.total === 0 && <EmptyState kind="inbox" title="Nothing waiting for you">Requests from your team (late / half-day, leave, weekly off, Sunday work, mark attendance, advance) appear here to approve or reject.</EmptyState>}
 
         <Section title="Please mark attendance — today" count={inbox.marks.length} href="/app/attendance?tab=requests">
           {inbox.marks.map((r) => {
@@ -97,17 +97,6 @@ export async function RequestsTab({ ctx }: { ctx: AppContext }) {
           ))}
         </Section>
 
-        <Section title="Conveyance claims" count={inbox.conveyance.length} href="/app/payroll?tab=conveyance">
-          {inbox.conveyance.map((c) => (
-            <Item key={c.id}>
-              <p className="font-medium">{nameOf(c.employee)} · {formatDate(c.claimDate)} · {inr(Number(c.amount))}</p>
-              <p className="text-xs text-muted">{[c.client?.tradeName, c.place].filter(Boolean).join(" · ") || "—"}{c.mode ? ` · ${c.mode}` : ""}{c.km ? ` · ${Number(c.km)} km` : ""}{c.purpose ? ` · ${c.purpose}` : ""}</p>
-              {c.billFileId ? <a href={`/api/files/${c.billFileId}`} target="_blank" rel="noopener noreferrer" className="text-xs font-medium text-brand-700 hover:underline">View bill</a> : <p className="text-xs text-warn">No bill attached</p>}
-              <div className="mt-2"><ConveyanceDecisionForm action={decideConveyanceAction.bind(null, c.id)} amount={Number(c.amount)} /></div>
-            </Item>
-          ))}
-        </Section>
-
         <Section title="Advance requests" count={inbox.advances.length} href="/app/payroll?tab=advances">
           {inbox.advances.map((r) => (
             <Item key={r.id}>
@@ -144,7 +133,7 @@ export async function RequestsTab({ ctx }: { ctx: AppContext }) {
               {mine.conv.map((c) => (
                 <li key={c.id} className="flex flex-wrap items-start justify-between gap-2 py-2">
                   <span className="min-w-0"><span className="font-medium">Conveyance</span> · {formatDate(c.claimDate)} · {inr(Number(c.amount))}<span className="block text-xs text-muted">{[c.client?.tradeName, c.place].filter(Boolean).join(" · ")}</span></span>
-                  <StatusBadge status={c.status} />
+                  <StatusBadge status={c.status} label={c.status === "APPROVED" ? "In payroll" : undefined} />
                 </li>
               ))}
               {mine.adv.map((r) => (

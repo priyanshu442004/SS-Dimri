@@ -10,10 +10,11 @@ import { advanceRequestsWaiting } from "./claims";
 
 // Notifications → Requests (tracker S.No. 108, reopened 28 Nov 2026): every request in one place —
 // late / half-day, leave early, overtime, weekly off, Sunday / holiday work, mark attendance, leave,
-// leave cancellation, conveyance and advance — to approve or reject without visiting each page, and the
+// leave cancellation and advance — to approve or reject without visiting each page, and the
 // person's own requests with their status. The same rules decide who sees what as on each page:
-// Team Leads (and whoever covers for them) for their team, administrators for everyone, payroll
-// requests (conveyance, advance) for administrators.
+// Team Leads (and whoever covers for them) for their team, administrators for everyone, advance
+// requests for administrators. Conveyance needs no approval since 2 Dec 2026: it goes straight into
+// payroll and administrators reject it there if needed (it is still listed under the person's own requests).
 
 /** Everything waiting for this member's decision. */
 export async function requestsToDecideAll(ctx: AppContext) {
@@ -21,8 +22,7 @@ export async function requestsToDecideAll(ctx: AppContext) {
   const lead = scope === "ALL" || scope.length > 0;
   const notMe = { not: ctx.employee?.id ?? NO_EMPLOYEE };
   const who = scope === "ALL" ? notMe : { in: scope };
-  const payroll = can(ctx, "payroll.manage");
-  const [attendance, marks, leaves, cancels, conveyance, advances] = await Promise.all([
+  const [attendance, marks, leaves, cancels, advances] = await Promise.all([
     lead
       ? prisma.attendanceRequest.findMany({
           where: { organizationId: ctx.organization.id, employeeId: who, kind: { not: "MARK_ATTENDANCE" }, status: "PENDING" },
@@ -40,18 +40,10 @@ export async function requestsToDecideAll(ctx: AppContext) {
         })
       : Promise.resolve([]),
     leaveCancelsToDecide(ctx),
-    payroll
-      ? prisma.conveyanceClaim.findMany({
-          where: { organizationId: ctx.organization.id, status: "PENDING", ...(ctx.role === "OWNER" ? {} : { employeeId: notMe }) },
-          orderBy: [{ claimDate: "asc" }],
-          take: 200,
-          include: { client: { select: { tradeName: true } }, employee: { select: { firstName: true, lastName: true } } },
-        })
-      : Promise.resolve([]),
     advanceRequestsWaiting(ctx),
   ]);
-  const total = attendance.length + marks.length + leaves.length + cancels.length + conveyance.length + advances.length;
-  return { attendance, marks, leaves, cancels, conveyance, advances, total };
+  const total = attendance.length + marks.length + leaves.length + cancels.length + advances.length;
+  return { attendance, marks, leaves, cancels, advances, total };
 }
 
 /** How many requests wait for this member (badge on the Requests tab). Cheap counts only. */
@@ -61,15 +53,14 @@ export async function requestsWaitingCount(ctx: AppContext) {
   const notMe = { not: ctx.employee?.id ?? NO_EMPLOYEE };
   const who = scope === "ALL" ? notMe : { in: scope };
   const payroll = can(ctx, "payroll.manage");
-  const [a, m, l, c, cv, ad] = await Promise.all([
+  const [a, m, l, c, ad] = await Promise.all([
     lead ? prisma.attendanceRequest.count({ where: { organizationId: ctx.organization.id, employeeId: who, kind: { not: "MARK_ATTENDANCE" }, status: "PENDING" } }) : 0,
     markRequestsToDecide(ctx).then((r) => r.length),
     lead ? prisma.leaveRequest.count({ where: { organizationId: ctx.organization.id, status: "PENDING", employeeId: who } }) : 0,
     lead ? prisma.leaveRequest.count({ where: { organizationId: ctx.organization.id, status: "APPROVED", cancelStatus: "PENDING", employeeId: who } }) : 0,
-    payroll ? prisma.conveyanceClaim.count({ where: { organizationId: ctx.organization.id, status: "PENDING", ...(ctx.role === "OWNER" ? {} : { employeeId: notMe }) } }) : 0,
     payroll ? prisma.advanceRequest.count({ where: { organizationId: ctx.organization.id, status: "PENDING" } }) : 0,
   ]);
-  return a + m + l + c + cv + ad;
+  return a + m + l + c + ad;
 }
 
 /** The member's own requests of the last 45 days, newest first, across every kind. */

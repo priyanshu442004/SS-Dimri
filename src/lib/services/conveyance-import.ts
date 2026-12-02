@@ -16,8 +16,8 @@ import { conveyanceClientOptions } from "./claims";
 // Conveyance claims from Excel (tracker S.No. 127, 30 Nov 2026): "Download template → fill → upload",
 // in the columns of the SSDA conveyance sheet (Date, Name of client, Total run, Commuted home to office,
 // KM run for office, Rate per km, Amount, Remark), as well as entering claims one by one (S.No. 104, 113).
-// A team member imports their own claims (sent for approval like any claim); an administrator can
-// import for anyone (Employee code column) and approve them in the same step.
+// A team member imports their own claims; an administrator can import for anyone (Employee code
+// column). Since 2 Dec 2026 they go straight into payroll, like a claim entered on the form.
 
 const COLUMNS = {
   code: ["employee code", "emp code", "employee no", "employee id"],
@@ -170,39 +170,36 @@ async function analyse(ctx: AppContext, file: File): Promise<{ preview: SheetPre
 
 export const previewConveyanceImport = async (ctx: AppContext, file: File) => (await analyse(ctx, file)).preview;
 
-/** Saves the ready rows. Administrators may approve them at once; others send them for approval. */
-export async function runConveyanceImport(ctx: AppContext, file: File, approve: boolean) {
+/**
+ * Saves the ready rows straight into payroll (2 Dec 2026: no approval step for conveyance); an
+ * administrator rejects any that are not right from Payroll → Conveyance.
+ */
+export async function runConveyanceImport(ctx: AppContext, file: File) {
   const { planned } = await analyse(ctx, file);
   if (!planned.length) throw new BusinessRuleError("No row is ready to import.");
-  const admin = can(ctx, "payroll.manage");
-  const approveNow = approve && admin;
   await prisma.$transaction(async (tx) => {
     for (const p of planned) {
-      const ownApproval = p.employeeId === ctx.employee?.id && ctx.role !== "OWNER";
       await tx.conveyanceClaim.create({
         data: {
           organizationId: ctx.organization.id, employeeId: p.employeeId, claimDate: dateOnly(p.claimDate), clientId: p.clientId, place: p.place, mode: p.mode,
           km: p.km, totalRunKm: p.totalRunKm, commuteKm: p.commuteKm, ratePerKm: p.ratePerKm, amount: p.amount, remark: p.remark, purpose: "Imported from Excel",
-          ...(approveNow && !ownApproval ? { status: "APPROVED", decidedById: ctx.user.id, decidedAt: new Date(), decisionNote: "Approved on import" } : {}),
+          status: "APPROVED", decidedAt: new Date(),
         },
       });
     }
-    await audit(tx, ctx, "conveyance.imported", "organization", ctx.organization.id, { count: planned.length, approved: approveNow });
+    await audit(tx, ctx, "conveyance.imported", "organization", ctx.organization.id, { count: planned.length, direct: true });
     const total = planned.reduce((t, p) => t + p.amount, 0);
     const people = [...new Set(planned.map((p) => p.employeeId))];
-    if (approveNow) {
-      for (const id of people.filter((x) => x !== ctx.employee?.id)) {
-        const mine = planned.filter((p) => p.employeeId === id);
-        await notifyEmployees(tx, ctx.organization.id, [id], { type: "conveyance.decided", title: `${mine.length} conveyance claim${mine.length === 1 ? "" : "s"} added and approved: ${inr(mine.reduce((t, p) => t + p.amount, 0))}`, body: "Paid with that month's salary.", link: "/app/payroll?tab=conveyance" });
-      }
-    } else {
-      await notifyRoles(tx, ctx.organization.id, ["OWNER", "ADMIN"], {
-        type: "conveyance.claimed",
-        title: `${planned.length} conveyance claim${planned.length === 1 ? "" : "s"} imported${people.length === 1 ? ` by ${planned[0].name}` : ""}: ${inr(total)}`,
-        body: "Waiting for approval.",
-        link: "/app/notifications?tab=requests",
-      }, ctx.user.id);
+    for (const id of people.filter((x) => x !== ctx.employee?.id)) {
+      const mine = planned.filter((p) => p.employeeId === id);
+      await notifyEmployees(tx, ctx.organization.id, [id], { type: "conveyance.decided", title: `${mine.length} conveyance claim${mine.length === 1 ? "" : "s"} added to payroll: ${inr(mine.reduce((t, p) => t + p.amount, 0))}`, body: "Paid with that month's salary.", link: "/app/payroll?tab=conveyance" });
     }
+    await notifyRoles(tx, ctx.organization.id, ["OWNER", "ADMIN"], {
+      type: "conveyance.claimed",
+      title: `${planned.length} conveyance claim${planned.length === 1 ? "" : "s"} added to payroll${people.length === 1 ? ` for ${planned[0].name}` : ""}: ${inr(total)}`,
+      body: "Reject any that are not right in Payroll → Conveyance.",
+      link: "/app/payroll?tab=conveyance",
+    }, ctx.user.id);
   });
-  return { saved: planned.length, approved: approveNow, total: planned.reduce((t, p) => t + p.amount, 0) };
+  return { saved: planned.length, total: planned.reduce((t, p) => t + p.amount, 0) };
 }

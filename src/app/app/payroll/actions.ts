@@ -54,7 +54,7 @@ export async function submitConveyanceAction(_p: ActionState, fd: FormData): Pro
     const ctx = await actionContext("payroll.view_own");
     const claim = await submitConveyance(ctx, parsed.data, fd);
     revalidatePath("/app/payroll");
-    return { ok: true, message: `Conveyance claim of ${inr(Number(claim.amount))}${claim.km ? ` (${Number(claim.km)} km for office)` : ""} sent for approval. Once approved it is paid with that month's salary.` };
+    return { ok: true, message: `Conveyance of ${inr(Number(claim.amount))}${claim.km ? ` (${Number(claim.km)} km for office)` : ""} added to that month's salary.` };
   });
 }
 
@@ -75,7 +75,7 @@ export async function decideConveyanceAction(id: string, _p: ActionState, fd: Fo
     await decideConveyance(ctx, id, parsed.data);
     revalidatePath("/app/payroll");
     revalidatePath("/app/notifications");
-    return { ok: true, message: parsed.data.decision === "approve" ? "Approved: it is added to that month's salary." : "Claim rejected." };
+    return { ok: true, message: parsed.data.decision === "approve" ? "Saved: it is in that month's salary." : "Rejected: taken out of that month's salary." };
   });
 }
 
@@ -185,10 +185,10 @@ export async function runConveyanceImportAction(fd: FormData): Promise<SheetRunR
     const ctx = await actionContext("payroll.view_own");
     const file = fd.get("file");
     if (!hasFile(file)) return { ok: false, message: "Choose an Excel or CSV file first." };
-    const out = await runConveyanceImport(ctx, file, fd.get("approve") === "on");
+    const out = await runConveyanceImport(ctx, file);
     revalidatePath("/app/payroll");
     revalidatePath("/app/notifications");
-    return { ok: true, message: `${out.saved} claim${out.saved === 1 ? "" : "s"} imported (${inr(out.total)}).${out.approved ? " Approved: added to that month's salary." : " Sent for approval."}` };
+    return { ok: true, message: `${out.saved} claim${out.saved === 1 ? "" : "s"} imported (${inr(out.total)}) and added to that month's salary.` };
   });
   return { ok: r.ok !== false, message: r.message ?? "Something went wrong. Please try again." };
 }

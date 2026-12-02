@@ -130,21 +130,32 @@ export function ConveyanceForm({ action, clients, today, minDate, rate, commute 
           <input id="conv-bill" name="bill" type="file" accept="application/pdf,image/*" capture="environment" className="block w-full text-sm file:mr-3 file:rounded-md file:border file:border-line file:bg-surface file:px-3 file:py-1.5 file:text-sm" />
         </div>
       </div>
-      <SubmitButton>Send claim for approval</SubmitButton>
+      <SubmitButton>Add to payroll</SubmitButton>
     </ActionForm>
   );
 }
 
-export function ConveyanceDecisionForm({ action, amount }: { action: Act; amount: number }) {
+/**
+ * One claim on the payroll sheet (2 Dec 2026: no approval step): an administrator corrects the amount
+ * or rejects it; a rejected claim can be added back.
+ */
+export function ConveyancePayrollForm({ action, amount, rejected }: { action: Act; amount: number; rejected?: boolean }) {
+  if (rejected) {
+    return (
+      <ActionForm action={action}>
+        <SubmitButton name="decision" value="approve" variant="secondary" size="sm">Add back to payroll</SubmitButton>
+      </ActionForm>
+    );
+  }
   return (
     <ActionForm action={action}>
       <div className="grid gap-2 sm:grid-cols-2">
-        <TextField label="Approved amount (₹)" name="amount" type="number" min={1} step="1" defaultValue={String(amount)} />
-        <TextField label="Note (optional)" name="note" />
+        <TextField label="Amount in payroll (₹)" name="amount" type="number" min={1} step="1" defaultValue={String(amount)} />
+        <TextField label="Note (optional)" name="note" placeholder="Why rejected / changed" />
       </div>
       <div className="flex gap-2">
-        <SubmitButton name="decision" value="approve" size="sm">Approve</SubmitButton>
         <SubmitButton name="decision" value="reject" variant="danger" size="sm">Reject</SubmitButton>
+        <SubmitButton name="decision" value="approve" variant="secondary" size="sm">Save amount</SubmitButton>
       </div>
     </ActionForm>
   );

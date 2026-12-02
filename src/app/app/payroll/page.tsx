@@ -15,7 +15,7 @@ import { decideAdvanceRequestAction, previewConveyanceImportAction, previewSalar
 import { SheetImport } from "@/components/sheet-import";
 import { addAdvanceAction, cancelConveyanceAction, decideConveyanceAction, deleteAdvanceAction, deleteSalaryAction, editAdvanceAction, editSalaryAction, setSalaryAction, submitConveyanceAction } from "./actions";
 import { AdvanceDecisionForm, AdvanceRequestForm } from "./forms";
-import { AdvanceEditForm, AdvanceForm, ConveyanceDecisionForm, ConveyanceForm, SalaryEditForm, SalaryForm } from "./forms";
+import { AdvanceEditForm, AdvanceForm, ConveyanceForm, ConveyancePayrollForm, SalaryEditForm, SalaryForm } from "./forms";
 import { PrintButton } from "./print-button";
 import { getPolicy } from "@/lib/services/office-rules";
 
@@ -125,7 +125,7 @@ export default async function PayrollPage({ searchParams }: PageProps<"/app/payr
           [`Worked on Sunday / holiday (approved)${s.extraDays ? ` · ${days(s.extraDays)}` : ""}`, r.pay.extraPay ? `+ ${inr(r.pay.extraPay)}` : "—"],
           [`Salary for ${r.pay.payableDaysTotal} payable days (on the slip: payable + overtime + bonus + extra days)`, inr(r.pay.salaryForDays)],
           ["Fixed allowance", r.pay.fixedAllowance ? `+ ${inr(r.pay.fixedAllowance)}` : "—"],
-          [`Any other: conveyance (${r.conveyanceClaims} approved claim${r.conveyanceClaims === 1 ? "" : "s"})`, r.pay.conveyance ? `+ ${inr(r.pay.conveyance)}` : "—"],
+          [`Any other: conveyance (${r.conveyanceClaims} claim${r.conveyanceClaims === 1 ? "" : "s"})`, r.pay.conveyance ? `+ ${inr(r.pay.conveyance)}` : "—"],
           [`Advance recovered${r.pay.advanceDeduction || r.advanceBalance ? ` · balance after this month ${inr(r.advanceBalance)}` : ""}`, r.pay.advanceDeduction ? `− ${inr(r.pay.advanceDeduction)}` : "—"],
           [`Fines: EOD not filed (${r.fines.eodMissed.length})${r.fines.leadMissed.length ? `, not escalated as Team Lead (${r.fines.leadMissed.length})` : ""}`, r.fines.amount ? `− ${inr(r.fines.amount)}` : "—"],
           ["Net pay", <strong key="n">{inr(r.pay.net)}</strong>],
@@ -284,7 +284,10 @@ export default async function PayrollPage({ searchParams }: PageProps<"/app/payr
     );
   }
 
-  /** Conveyance claims (tracker S.No. 84): everyone claims; administrators approve; approved claims are paid with that month's salary. */
+  /**
+   * Conveyance claims (tracker S.No. 84): everyone claims, and since 2 Dec 2026 a claim goes straight into
+   * that month's salary — administrators correct or reject it here, on the payroll sheet.
+   */
   async function Conveyance() {
     const [mine, clients, everyone, policyRow, me, sheet] = await Promise.all([
       myConveyance(ctx),
@@ -295,8 +298,8 @@ export default async function PayrollPage({ searchParams }: PageProps<"/app/payr
       ctx.employee ? conveyanceSheet(ctx, month, ctx.employee.id) : Promise.resolve([]),
     ]);
     const all = everyone.filter((c) => matches(`${c.employee.firstName} ${c.employee.lastName ?? ""}`));
-    const waiting = all.filter((c) => c.status === "PENDING");
-    const decided = all.filter((c) => c.status !== "PENDING");
+    const inPayroll = all.filter((c) => c.status !== "REJECTED");
+    const rejected = all.filter((c) => c.status === "REJECTED");
     const rate = policyRow ? Number(policyRow.conveyanceRatePerKm) : 4.5;
     const monthBack = toIsoDate(new Date(Date.now() - 62 * 86_400_000));
     const place = (c: { client: { tradeName: string } | null; place: string | null }) => [c.client?.tradeName, c.place].filter(Boolean).join(" · ") || "—";
@@ -305,7 +308,7 @@ export default async function PayrollPage({ searchParams }: PageProps<"/app/payr
         <div className="min-w-0 space-y-6">
           {ctx.employee && (
             <Card title="Claim conveyance">
-              <p className="mb-3 text-sm text-muted">Claim each day&apos;s travel for office work. Once an administrator approves it, it is added to that month&apos;s salary as &ldquo;Any other&rdquo; — no separate sheet needed.</p>
+              <p className="mb-3 text-sm text-muted">Enter each day&apos;s travel for office work. It is added straight to that month&apos;s salary as &ldquo;Any other&rdquo; — no approval needed; an administrator rejects it from the payroll sheet if it is not right.</p>
               <ConveyanceForm action={submitConveyanceAction} clients={clients} today={today} minDate={monthBack} rate={rate} commute={me?.commuteKm ? Number(me.commuteKm) : null} />
             </Card>
           )}
@@ -314,7 +317,7 @@ export default async function PayrollPage({ searchParams }: PageProps<"/app/payr
               <Card title={manage ? "Import conveyance from Excel (SSDA sheet)" : "Import my conveyance sheet from Excel"}>
                 <p className="mb-3 text-sm text-muted">Prefer the Excel sheet? Download the template in the SSDA conveyance-sheet format, fill your trips for the month and upload it — or claim day by day with the form above.</p>
                 <SheetImport templateHref="/app/payroll/conveyance-template" templateLabel="Download the conveyance template" preview={previewConveyanceImportAction} run={runConveyanceImportAction} what="conveyance claims"
-                  options={manage ? <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="approve" className="size-4 accent-brand-700" /> Approve them on import (claims of other team members)</label> : undefined} />
+                />
               </Card>
             </section>
           )}
@@ -333,8 +336,8 @@ export default async function PayrollPage({ searchParams }: PageProps<"/app/payr
                       <Td className="whitespace-nowrap">{formatDate(c.claimDate)}</Td>
                       <Td className="text-xs">{place(c)}{c.km ? ` · ${Number(c.km)} km` : ""}{c.mode ? ` · ${c.mode}` : ""}{c.billFileId && <> · <a href={`/api/files/${c.billFileId}`} target="_blank" rel="noopener noreferrer" className="text-brand-700 hover:underline">bill</a>{canDeleteFiles(ctx) && <DeleteFileButton fileId={c.billFileId} what="bill" compact />}</>}{c.decisionNote && <div className="text-muted">{c.decidedBy?.name}: {c.decisionNote}</div>}</Td>
                       <Td>{inr(Number(c.amount))}</Td>
-                      <Td><StatusBadge status={c.status} />{c.status === "APPROVED" && <div className="text-xs text-muted">paid with {monthLabel(toIsoDate(c.claimDate).slice(0, 7))}</div>}</Td>
-                      <Td>{c.status === "PENDING" && <ActionButton variant="ghost" action={cancelConveyanceAction.bind(null, c.id)} confirm="Withdraw this claim?">Withdraw</ActionButton>}</Td>
+                      <Td><StatusBadge status={c.status} label={c.status === "APPROVED" ? "In payroll" : undefined} />{c.status === "APPROVED" && <div className="text-xs text-muted">paid with {monthLabel(toIsoDate(c.claimDate).slice(0, 7))}</div>}</Td>
+                      <Td>{(c.status === "PENDING" || c.status === "APPROVED") && !c.decidedById && <ActionButton variant="ghost" action={cancelConveyanceAction.bind(null, c.id)} confirm="Withdraw this claim?">Withdraw</ActionButton>}</Td>
                     </tr>
                   ))}
                 </tbody>
@@ -344,32 +347,33 @@ export default async function PayrollPage({ searchParams }: PageProps<"/app/payr
         </div>
         {manage && (
           <div className="min-w-0 space-y-6">
-            <Card title={`Waiting for approval (${waiting.length})`}>
-              {waiting.length === 0 ? <p className="text-sm text-muted">No claim is waiting.</p> : (
+            <Card title={`In payroll · ${monthName(month)} (${inPayroll.length})`}>
+              <p className="mb-3 text-xs text-muted">Claims go straight into salary — no approval step. Correct the amount or reject a claim here; a rejected claim is taken out of that month&apos;s salary.</p>
+              {inPayroll.length === 0 ? <p className="text-sm text-muted">No conveyance for this month.</p> : (
                 <ul className="space-y-4">
-                  {waiting.map((c) => (
+                  {inPayroll.map((c) => (
                     <li key={c.id} className="rounded-md border border-line p-3 text-sm">
                       <p className="font-medium">{c.employee.firstName} {c.employee.lastName ?? ""} · {formatDate(c.claimDate)} · {inr(Number(c.amount))}</p>
-                      <p className="text-xs text-muted">{place(c)}{c.mode ? ` · ${c.mode}` : ""}{c.totalRunKm ? ` · total run ${Number(c.totalRunKm)} km − home ↔ office ${Number(c.commuteKm ?? 0)} km = ${Number(c.km ?? 0)} km × ₹${Number(c.ratePerKm ?? 0)}` : c.km ? ` · ${Number(c.km)} km` : ""}{c.purpose ? ` · ${c.purpose}` : ""}{c.remark ? ` · ${c.remark}` : ""}</p>
+                      <p className="text-xs text-muted">{place(c)}{c.mode ? ` · ${c.mode}` : ""}{c.totalRunKm ? ` · total run ${Number(c.totalRunKm)} km − home ↔ office ${Number(c.commuteKm ?? 0)} km = ${Number(c.km ?? 0)} km × ₹${Number(c.ratePerKm ?? 0)}` : c.km ? ` · ${Number(c.km)} km` : ""}{c.purpose ? ` · ${c.purpose}` : ""}{c.remark ? ` · ${c.remark}` : ""}{c.decisionNote ? ` · ${c.decidedBy?.name ?? ""}: ${c.decisionNote}` : ""}</p>
                       {c.billFileId ? <><a href={`/api/files/${c.billFileId}`} target="_blank" rel="noopener noreferrer" className="text-xs font-medium text-brand-700 hover:underline">View bill</a>{canDeleteFiles(ctx) && <DeleteFileButton fileId={c.billFileId} what="bill" className="ml-2" />}</> : <p className="text-xs text-warn">No bill attached</p>}
-                      <div className="mt-2"><ConveyanceDecisionForm action={decideConveyanceAction.bind(null, c.id)} amount={Number(c.amount)} /></div>
+                      <div className="mt-2"><ConveyancePayrollForm action={decideConveyanceAction.bind(null, c.id)} amount={Number(c.amount)} /></div>
                     </li>
                   ))}
                 </ul>
               )}
+              <p className="mt-3 text-xs text-muted">Total in {monthName(month)} salaries: {inr(inPayroll.reduce((t, c) => t + Number(c.amount), 0))}</p>
             </Card>
-            <Card title={`Decided · ${monthName(month)}`} padded={false}>
-              {decided.length === 0 ? <p className="p-4 text-sm text-muted">Nothing decided for this month.</p> : (
+            <Card title={`Rejected · ${monthName(month)} (${rejected.length})`} padded={false}>
+              {rejected.length === 0 ? <p className="p-4 text-sm text-muted">Nothing rejected for this month.</p> : (
                 <Table minWidth={560}>
-                  <thead><tr><Th>Team member</Th><Th>Date</Th><Th>Amount</Th><Th>Status</Th></tr></thead>
+                  <thead><tr><Th>Team member</Th><Th>Date</Th><Th>Amount</Th><Th>Note</Th><Th /></tr></thead>
                   <tbody>
-                    {decided.map((c) => (
-                      <tr key={c.id}><Td>{c.employee.firstName} {c.employee.lastName ?? ""}</Td><Td className="whitespace-nowrap">{formatDate(c.claimDate)}</Td><Td>{inr(Number(c.amount))}</Td><Td><StatusBadge status={c.status} /></Td></tr>
+                    {rejected.map((c) => (
+                      <tr key={c.id}><Td>{c.employee.firstName} {c.employee.lastName ?? ""}</Td><Td className="whitespace-nowrap">{formatDate(c.claimDate)}</Td><Td>{inr(Number(c.amount))}</Td><Td className="text-xs">{c.decisionNote ?? "—"}</Td><Td><ConveyancePayrollForm action={decideConveyanceAction.bind(null, c.id)} amount={Number(c.amount)} rejected /></Td></tr>
                     ))}
                   </tbody>
                 </Table>
               )}
-              <p className="p-3 text-xs text-muted">Approved: {inr(decided.filter((c) => c.status === "APPROVED").reduce((t, c) => t + Number(c.amount), 0))} — added to {monthName(month)} salaries.</p>
             </Card>
           </div>
         )}
@@ -562,7 +566,7 @@ function ConveyanceSheetTable({ rows, rate }: { rows: SheetRow[]; rate: number }
           <tr className="bg-paper"><Td className="font-semibold" >Total</Td><Td /><Td /><Td /><Td /><Td className="font-semibold">{rows.reduce((t, r) => t + (n(r.km) ?? 0), 0)}</Td><Td /><Td className="font-semibold">{inr(claimed)}</Td><Td /><Td /></tr>
         </tbody>
       </Table>
-      <p className="p-3 text-xs text-muted">Approved {inr(approved)} — paid with this month&apos;s salary as “Conveyance reimbursement”. Own vehicle: (total run − home ↔ office km) × ₹{rate} a km.</p>
+      <p className="p-3 text-xs text-muted">In payroll {inr(approved)} — paid with this month&apos;s salary as “Conveyance reimbursement”. Own vehicle: (total run − home ↔ office km) × ₹{rate} a km.</p>
     </>
   );
 }

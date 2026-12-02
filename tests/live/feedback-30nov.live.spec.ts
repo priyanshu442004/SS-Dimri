@@ -211,7 +211,7 @@ test("S.No. 131: leave — request, approve, then cancel (lead approves the canc
   await expect(a.getByText("Cancelled (not taken)").first()).toBeVisible();
 });
 
-test("S.No. 127: conveyance from Excel (SSDA sheet columns) → approval", async () => {
+test("S.No. 127: conveyance from Excel (SSDA sheet columns) → straight into payroll", async () => {
   const a = pages.a;
   await a.goto("/app/payroll?tab=conveyance");
   const tpl = await a.request.get("/app/payroll/conveyance-template");
@@ -225,10 +225,11 @@ test("S.No. 127: conveyance from Excel (SSDA sheet columns) → approval", async
   await expect(a.getByText("2 ready")).toBeVisible();
   await expect(a.getByText(/70 − 34 = 36 km × ₹4.5 = ₹162/)).toBeVisible();
   await a.getByRole("button", { name: "Import 2 conveyance claims" }).click();
-  await toastOk(a, /2 claims imported \(₹222\)/);
+  await toastOk(a, /2 claims imported \(₹222\) and added to that month's salary/);
+  // Since 2 Dec 2026 conveyance needs no approval: it is in payroll at once.
   const o = pages.owner;
-  await o.goto("/app/notifications?tab=requests");
-  await expect(o.getByRole("heading", { name: /Conveyance claims \(2\)/ })).toBeVisible();
+  await o.goto(`/app/payroll?tab=conveyance&month=${istIso(-2).slice(0, 7)}`);
+  await expect(o.getByText(/In payroll · .*\(\d+\)/)).toBeVisible();
 });
 
 test("S.No. 103: salary increments from Excel", async () => {
