@@ -333,7 +333,7 @@ test("attendance 3: mark out from the office before the day ends — the dialog 
   await page.getByRole("button", { name: "Mark out" }).click();
   const dialog = page.getByRole("alertdialog", { name: "Leaving before your day ends?" });
   await expect(dialog).toBeVisible();
-  await expect(dialog).toContainText("Your office time ends at");
+  await expect(dialog).toContainText("Your day ends at");
   await expect(dialog).toContainText(/early\./);
   await expect(dialog).toContainText(/half day/);
   await expect(dialog).toContainText(/needs your Team Lead's permission/);
