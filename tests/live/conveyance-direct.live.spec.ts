@@ -93,7 +93,7 @@ test("2: admin has nothing to approve; the amount is already in the payroll shee
   await o.goto("/app/notifications?tab=requests");
   await expect(o.getByRole("heading", { name: /Conveyance claims/ })).toHaveCount(0);
   await o.goto(`/app/payroll?tab=team&month=${month}`);
-  await expect(o.getByRole("row", { name: /Asha Staff/ }).getByText("₹ 120.00", { exact: true })).toBeVisible();
+  await expect(o.getByRole("row", { name: /Asha Staff/ }).getByText("₹ 120.00", { exact: true }).first()).toBeVisible();
   await o.goto(`/app/payroll?tab=conveyance&month=${month}`);
   await expect(o.getByText(/In payroll · .*\(1\)/)).toBeVisible();
   await expect(o.getByText(/Total in .* salaries: ₹ 120\.00/)).toBeVisible();
@@ -123,6 +123,6 @@ test("3: admin rejects it from the payroll sheet, then adds it back", async () =
   await o.reload();
   await expect(o.getByText(/In payroll · .*\(1\)/)).toBeVisible();
   await o.goto(`/app/payroll?tab=team&month=${month}`);
-  await expect(o.getByRole("row", { name: /Asha Staff/ }).getByText("₹ 120.00", { exact: true })).toBeVisible();
+  await expect(o.getByRole("row", { name: /Asha Staff/ }).getByText("₹ 120.00", { exact: true }).first()).toBeVisible();
   expect(problems).toEqual([]);
 });
