@@ -46,7 +46,7 @@ async function claim(minIntervalSeconds: number): Promise<boolean> {
   return got.length > 0;
 }
 
-type Sub = { id: string; organizationId: string; ref: string; candidateEmail: string; candidateName: string; mailedAt: Date | null; mailMessageIds: string[] };
+type Sub = { id: string; organizationId: string; positionId: string | null; ref: string; candidateEmail: string; candidateName: string; mailedAt: Date | null; mailMessageIds: string[] };
 
 async function run(minIntervalSeconds: number): Promise<SyncResult> {
   const cfg = careersMailbox();
@@ -55,7 +55,7 @@ async function run(minIntervalSeconds: number): Promise<SyncResult> {
   const since = new Date(Date.now() - LOOKBACK_DAYS * 86400_000);
   const subs: Sub[] = await prisma.resumeSubmission.findMany({
     where: { mailedAt: { gte: since } },
-    select: { id: true, organizationId: true, ref: true, candidateEmail: true, candidateName: true, mailedAt: true, mailMessageIds: true },
+    select: { id: true, organizationId: true, positionId: true, ref: true, candidateEmail: true, candidateName: true, mailedAt: true, mailMessageIds: true },
   });
   await retryFailed();
   if (!subs.length) return { ran: false, reason: "nothing sent", found: 0, checkedAt: null };
@@ -233,7 +233,7 @@ async function saveReply(folder: string, p: Pending, source: Buffer): Promise<bo
 
 /** Read the five details from a reply (labels first, DeepSeek for the rest) and put them on the resume. */
 async function applyDetails(replyId: string, fullText: string, body: string) {
-  const reply = await prisma.candidateReply.findUniqueOrThrow({ where: { id: replyId }, include: { submission: { select: { id: true, organizationId: true, candidateName: true, candidateEmail: true, ref: true, mailedAt: true, mailMessageIds: true, replyCount: true } } } });
+  const reply = await prisma.candidateReply.findUniqueOrThrow({ where: { id: replyId }, include: { submission: { select: { id: true, organizationId: true, positionId: true, candidateName: true, candidateEmail: true, ref: true, mailedAt: true, mailMessageIds: true, replyCount: true } } } });
   const labelled = labelledDetails(fullText);
   const missing = DETAIL_FIELDS.filter((f) => !labelled[f]);
   const ai = await aiDetails(body, missing);
@@ -261,9 +261,9 @@ async function applyDetails(replyId: string, fullText: string, body: string) {
   });
 }
 
-async function notifyAdmins(tx: Prisma.TransactionClient, sub: { id: string; organizationId: string }, note: { type: string; title: string; body: string }) {
+async function notifyAdmins(tx: Prisma.TransactionClient, sub: { id: string; organizationId: string; positionId: string | null }, note: { type: string; title: string; body: string }) {
   const admins = await tx.organizationMembership.findMany({ where: { organizationId: sub.organizationId, status: "ACTIVE", role: { in: ["OWNER", "ADMIN"] } }, select: { userId: true } });
-  await notifyUsers(tx, sub.organizationId, admins.map((a) => a.userId), { ...note, link: `/app/careers?view=${sub.id}` });
+  await notifyUsers(tx, sub.organizationId, admins.map((a) => a.userId), { ...note, link: sub.positionId ? `/app/careers/positions/${sub.positionId}?view=${sub.id}` : `/app/careers?view=${sub.id}` });
 }
 
 /** Replies whose details could not be read (the AI was down): tried again, up to three times. */

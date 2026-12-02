@@ -76,7 +76,7 @@ export async function GET(_req: Request, { params }: RouteContext<"/api/files/[i
     allowed = file.resumeSubmission.uploadedById === ctx.user.id || can(ctx, "careers.manage");
   } else if (file.jobOpeningJd) {
     // The JD of an open position (Careers): the whole team once it is published; drafts and closed ones, administrators.
-    allowed = can(ctx, "careers.manage") || (file.jobOpeningJd.status === "OPEN" && can(ctx, "careers.use"));
+    allowed = can(ctx, "careers.manage") || (file.jobOpeningJd.status !== "DRAFT" && can(ctx, "careers.use"));
   } else if (file.conveyanceBill) {
     // A conveyance bill: the person who claimed it and those who approve claims.
     allowed = file.conveyanceBill.employeeId === me || can(ctx, "payroll.manage");

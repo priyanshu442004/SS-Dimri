@@ -126,8 +126,9 @@ test("setup: firm, lead + two staff, two clients, office hours around now", asyn
 });
 
 // ---------------------------------------------------------------- Careers: open positions
+// Superseded on 2 Dec 2026 by careers-flow.live.spec.ts (resumes are uploaded only from a position).
 
-test("careers 1: admin creates and publishes a position (salary range, JD text and JD file)", async ({ browser }) => {
+test.skip("careers 1: admin creates and publishes a position (salary range, JD text and JD file)", async ({ browser }) => {
   const page = pages.owner;
   await page.goto("/app/careers?tab=positions");
   await expect(page.getByText("No open positions yet")).toBeVisible();
@@ -169,7 +170,7 @@ test("careers 1: admin creates and publishes a position (salary range, JD text a
   await expect(page.getByRole("link", { name: /Article Assistant/ })).toContainText("Draft (not published)");
 });
 
-test("careers 2: the team is notified, sees only published positions, opens the details and the JD", async () => {
+test.skip("careers 2: the team is notified, sees only published positions, opens the details and the JD", async () => {
   const page = pages.a;
   await page.goto("/app/notifications");
   await expect(page.getByText("Open position: GST Executive").first()).toBeVisible();
@@ -195,7 +196,7 @@ test("careers 2: the team is notified, sees only published positions, opens the 
   await p.close();
 });
 
-test("careers 3: upload against the position — shared by someone else (name, mobile, address, other)", async ({ browser }) => {
+test.skip("careers 3: upload against the position — shared by someone else (name, mobile, address, other)", async ({ browser }) => {
   const page = pages.a;
   await page.goto(`/app/careers/positions/${positionId}`);
   await expect(page.getByText("For the position")).toBeVisible();
@@ -234,7 +235,7 @@ test("careers 3: upload against the position — shared by someone else (name, m
   await shot(page, "c3-my-uploads");
 });
 
-test("careers 4: admin sees position + referral in the register, panel, filter and Excel; closes and removes", async () => {
+test.skip("careers 4: admin sees position + referral in the register, panel, filter and Excel; closes and removes", async () => {
   const page = pages.owner;
   await page.goto("/app/notifications");
   await expect(page.getByText("New resume: Ravi Kumar for GST Executive").first()).toBeVisible();
@@ -396,9 +397,11 @@ test("phone view: the day flow and positions read well on a small screen", async
   await page.goto("/app/attendance");
   await expect(page.getByText("Day complete")).toBeVisible();
   await shot(page, "m1-attendance-phone");
-  await page.goto(`/app/careers/positions/${positionId}`);
-  await expect(page.getByText("Upload candidate resume")).toBeVisible();
-  await shot(page, "m2-position-phone");
+  if (positionId) {
+    await page.goto(`/app/careers/positions/${positionId}`);
+    await expect(page.getByText("Upload candidate resume")).toBeVisible();
+    await shot(page, "m2-position-phone");
+  }
 });
 
 test("no page errors or server errors anywhere", () => {

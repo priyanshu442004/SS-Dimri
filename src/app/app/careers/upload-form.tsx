@@ -21,7 +21,6 @@ import { scanResumeAction, submitResumeAction, type ScanState } from "./actions"
 const ACCEPT = ".pdf,.docx,.jpg,.jpeg,.png,.webp";
 const MB = 1024 * 1024;
 const OTHER = "__other__";
-const GENERAL = "__none__";
 
 export type UploadPosition = { id: string; title: string; designation: string };
 
@@ -39,10 +38,10 @@ function hintFor(c: EmailCandidate): string | null {
 }
 
 /**
- * `positions`: the open positions to choose from; `fixed`: the position whose page this form is on
- * (feedback 1 Dec 2026 — resumes are uploaded against an open position).
+ * `position`: the open position whose page this form is on. Every resume is uploaded against one
+ * (feedback 1 Dec 2026; the only place to upload since 2 Dec 2026).
  */
-export function UploadForm({ selfName, team, positions = [], fixed }: { selfName: string; team: string[]; positions?: UploadPosition[]; fixed?: UploadPosition }) {
+export function UploadForm({ selfName, team, position }: { selfName: string; team: string[]; position: UploadPosition }) {
   const router = useRouter();
   const formRef = useRef<HTMLFormElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -56,7 +55,6 @@ export function UploadForm({ selfName, team, positions = [], fixed }: { selfName
   const [typed, setTyped] = useState("");
   const [checked, setChecked] = useState(false);
   const [name, setName] = useState("");
-  const [position, setPosition] = useState<string>(fixed?.id ?? "");
   const [shared, setShared] = useState(false);
   const [referrer, setReferrer] = useState("");
   const [refPhone, setRefPhone] = useState("");
@@ -76,7 +74,6 @@ export function UploadForm({ selfName, team, positions = [], fixed }: { selfName
     formRef.current?.reset();
     setFile(null); setScan(null); setScanError(null); setChoice(""); setTyped(""); setChecked(false);
     setName(""); setShared(false); setReferrer(""); setRefPhone(""); setRefAddress(""); setRefOther(""); setErrors({});
-    if (!fixed) setPosition("");
     if (inputRef.current) inputRef.current.value = "";
   }
 
@@ -119,7 +116,6 @@ export function UploadForm({ selfName, team, positions = [], fixed }: { selfName
   function submit(e: FormEvent<HTMLFormElement>, confirmed = false) {
     e.preventDefault();
     const errs: Record<string, string> = {};
-    if (!fixed && positions.length > 0 && !position) errs.positionId = "Choose the position this candidate is for";
     if (!file) errs.resume = "Choose the resume file";
     if (!email) errs.candidateEmail = candidates.length > 1 ? "Choose the candidate's email address" : "Enter the candidate's email address";
     if (needsCheck && !checked) errs.checked = "Tick that you checked this address against the resume";
@@ -137,7 +133,7 @@ export function UploadForm({ selfName, team, positions = [], fixed }: { selfName
     fd.set("candidateEmail", email);
     fd.set("candidateName", name.trim());
     fd.set("referredBy", shared ? "OTHER" : "SELF");
-    if (position && position !== GENERAL) fd.set("positionId", position);
+    fd.set("positionId", position.id);
     if (shared) {
       fd.set("referrerName", referrer.trim());
       fd.set("referrerPhone", refPhone.trim());
@@ -175,22 +171,10 @@ export function UploadForm({ selfName, team, positions = [], fixed }: { selfName
       )}
 
       {/* 0 · the open position */}
-      {fixed ? (
-        <p className="flex items-center gap-2 rounded-xl border border-brand-100 bg-brand-50/60 px-3 py-2.5 text-sm">
-          <BriefcaseBusiness className="size-4 shrink-0 text-brand-700" aria-hidden />
-          <span className="min-w-0">For the position <strong className="text-ink">{fixed.title}</strong> <span className="text-muted">· {fixed.designation}</span></span>
-        </p>
-      ) : positions.length > 0 ? (
-        <label className="block text-sm">
-          <span className="mb-1.5 flex items-center gap-1.5 font-medium"><BriefcaseBusiness className="size-4 text-muted" aria-hidden /> Open position <span className="text-danger">*</span></span>
-          <select value={position} onChange={(e) => setPosition(e.target.value)} aria-invalid={!!errors.positionId} className={inputCls}>
-            <option value="">Choose the position this candidate is for…</option>
-            {positions.map((p) => <option key={p.id} value={p.id}>{p.title} — {p.designation}</option>)}
-            <option value={GENERAL}>Not for a listed position (general resume)</option>
-          </select>
-          {errors.positionId && <span className="mt-1 block text-xs text-danger">{errors.positionId}</span>}
-        </label>
-      ) : null}
+      <p className="flex items-center gap-2 rounded-xl border border-brand-100 bg-brand-50/60 px-3 py-2.5 text-sm">
+        <BriefcaseBusiness className="size-4 shrink-0 text-brand-700" aria-hidden />
+        <span className="min-w-0">For the position <strong className="text-ink">{position.title}</strong> <span className="text-muted">· {position.designation}</span></span>
+      </p>
 
       {/* 1 · the file */}
       <div>

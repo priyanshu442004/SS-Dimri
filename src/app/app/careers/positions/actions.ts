@@ -5,13 +5,11 @@ import { redirect } from "next/navigation";
 import { BusinessRuleError, parseForm, safeAction, type ActionState } from "@/lib/actions";
 import { actionContext } from "@/lib/session";
 import { hasFile } from "@/lib/services/files";
-import { createPosition, deletePosition, positionSchema, setPositionStatus, updatePosition } from "@/lib/services/job-openings";
+import { createPosition, deletePosition, positionDetail, positionSchema, setPositionStatus, updatePosition } from "@/lib/services/job-openings";
 
 const isId = (id: string) => /^[0-9a-f-]{36}$/i.test(id);
-const done = (id?: string) => {
-  revalidatePath("/app/careers");
-  if (id) revalidatePath(`/app/careers/positions/${id}`);
-};
+// "layout": the Careers page and every position page.
+const done = () => revalidatePath("/app/careers", "layout");
 
 function jdFile(fd: FormData) {
   const files = fd.getAll("jd").filter(hasFile);
@@ -30,12 +28,12 @@ export async function savePositionAction(id: string | null, _p: ActionState, fd:
     if (id === null) {
       const p = await createPosition(ctx, parsed.data, jdFile(fd));
       created = p.id;
-      done(p.id);
+      done();
       return;
     }
     await updatePosition(ctx, id, parsed.data, jdFile(fd));
     created = id;
-    done(id);
+    done();
   });
   if (created) redirect(`/app/careers/positions/${created}?saved=${id ? "updated" : parsed.data.publish ? "published" : "draft"}`);
   return r;
@@ -45,9 +43,11 @@ export async function setPositionStatusAction(id: string, status: "OPEN" | "CLOS
   return safeAction(async () => {
     if (!isId(id)) throw new BusinessRuleError("Position not found.");
     const ctx = await actionContext("careers.manage");
+    const before = await positionDetail(ctx, id);
     const p = await setPositionStatus(ctx, id, status);
-    done(id);
-    return { ok: true, message: status === "OPEN" ? `“${p.title}” is published — the whole team can see it and upload resumes.` : `“${p.title}” is closed. It no longer takes resumes.` };
+    done();
+    if (status === "CLOSED") return { ok: true, message: `“${p.title}” is closed. It takes no new resumes; the ones already uploaded stay here to review.` };
+    return { ok: true, message: before?.publishedAt ? `“${p.title}” is open again — the team has been told and can upload resumes.` : `“${p.title}” is published — the whole team can see it and upload resumes.` };
   });
 }
 

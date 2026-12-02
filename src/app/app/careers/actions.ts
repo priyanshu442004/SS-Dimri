@@ -4,11 +4,12 @@ import { revalidatePath } from "next/cache";
 import { BusinessRuleError, parseForm, safeAction, type ActionState } from "@/lib/actions";
 import { actionContext } from "@/lib/session";
 import { hasFile } from "@/lib/services/files";
-import { deleteResume, followUpSchema, sendFollowUp, resendAck, resendFailed, scanResume, statusSchema, submitResume, submitSchema, updateResume, type ResumeScan } from "@/lib/services/careers";
+import { deleteResume, followUpSchema, moveResume, moveSchema, sendFollowUp, resendAck, resendFailed, scanResume, statusSchema, submitResume, submitSchema, updateResume, type ResumeScan } from "@/lib/services/careers";
 import { rereadReply, syncCareersMailbox } from "@/lib/careers/mailbox";
 
 const isId = (id: string) => /^[0-9a-f-]{36}$/i.test(id);
-const done = () => revalidatePath("/app/careers");
+// "layout": the Careers page and every position page (the candidate panel opens on both).
+const done = () => revalidatePath("/app/careers", "layout");
 
 export type ScanState = { ok: boolean; message?: string; scan?: ResumeScan & { previous: { at: string; mailed: boolean }[] } };
 
@@ -82,6 +83,18 @@ export async function updateResumeAction(id: string, _p: ActionState, fd: FormDa
     await updateResume(ctx, id, parsed.data);
     done();
     return { ok: true, message: "Saved." };
+  });
+}
+
+export async function moveResumeAction(id: string, _p: ActionState, fd: FormData): Promise<ActionState> {
+  const parsed = parseForm(moveSchema, fd);
+  if (!parsed.success) return parsed.state;
+  return safeAction(async () => {
+    if (!isId(id)) throw new BusinessRuleError("Resume not found.");
+    const ctx = await actionContext("careers.manage");
+    const p = await moveResume(ctx, id, parsed.data.positionId);
+    done();
+    return { ok: true, message: `Moved to “${p.title}”. The candidate is not emailed again.` };
   });
 }
 

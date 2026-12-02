@@ -47,12 +47,12 @@ async function storeJd(ctx: AppContext, file: File | null, positionId: string) {
   return file ? storeUpload(ctx, file, { area: "careers", ownerId: positionId }) : null;
 }
 
-/** Everyone on the team (not clients), except the person publishing: told about a newly published position. */
-async function announce(tx: Prisma.TransactionClient, ctx: AppContext, p: { id: string; title: string; designation: string }) {
+/** Everyone on the team (not clients), except the person publishing: told when a position is published or opened again. */
+async function announce(tx: Prisma.TransactionClient, ctx: AppContext, p: { id: string; title: string; designation: string }, again = false) {
   const members = await tx.organizationMembership.findMany({ where: { organizationId: ctx.organization.id, status: "ACTIVE", role: { not: "CLIENT" }, userId: { not: ctx.user.id } }, select: { userId: true } });
   await notifyUsers(tx, ctx.organization.id, members.map((m) => m.userId), {
-    type: "careers.position", title: `Open position: ${p.title}`,
-    body: `${p.designation}. Open it in Careers to see the details and upload a candidate's resume.`, link: `/app/careers/positions/${p.id}`,
+    type: "careers.position", title: `${again ? "Open again" : "Open position"}: ${p.title}`,
+    body: `${p.designation}. ${again ? "It is taking resumes again — open" : "Open"} it in Careers to see the details and upload a candidate's resume.`, link: `/app/careers/positions/${p.id}`,
   });
 }
 
@@ -98,7 +98,11 @@ export async function updatePosition(ctx: AppContext, id: string, v: PositionInp
   return p;
 }
 
-/** Publish (OPEN), close (CLOSED) or open again. The team is told the first time a position is published. */
+/**
+ * Publish (DRAFT → OPEN), close (OPEN → CLOSED) or open again (CLOSED → OPEN). The team is told when
+ * a position is published and when it is opened again. A closed position keeps its resumes: they can
+ * still be reviewed, emailed and moved; it only stops taking new ones.
+ */
 export async function setPositionStatus(ctx: AppContext, id: string, status: Exclude<PositionStatus, "DRAFT">) {
   mustManage(ctx);
   const old = await ownPosition(ctx, id);
@@ -108,8 +112,8 @@ export async function setPositionStatus(ctx: AppContext, id: string, status: Exc
       where: { id },
       data: status === "OPEN" ? { status, publishedAt: old.publishedAt ?? new Date(), closedAt: null } : { status, closedAt: new Date() },
     });
-    await audit(tx, ctx, status === "OPEN" ? "careers.position_published" : "careers.position_closed", "job_opening", id, { title: p.title });
-    if (status === "OPEN" && !old.publishedAt) await announce(tx, ctx, p);
+    await audit(tx, ctx, status === "CLOSED" ? "careers.position_closed" : old.publishedAt ? "careers.position_reopened" : "careers.position_published", "job_opening", id, { title: p.title });
+    if (status === "OPEN") await announce(tx, ctx, p, !!old.publishedAt);
     return p;
   });
 }
@@ -133,8 +137,9 @@ export async function deletePosition(ctx: AppContext, id: string) {
 const listInclude = { jdFile: { select: { id: true, originalFileName: true, deletedAt: true } } } as const;
 
 /**
- * Positions for the Careers page. Administrators: every position (newest first, open ones first) with
- * how many resumes each has. Team members: the published ones, with how many they uploaded.
+ * Positions for the Careers page. Administrators: every position (open, then drafts, then closed) with
+ * how many resumes each has, how many candidates replied and how many are not reviewed yet. Team
+ * members: the published (open) ones, with how many they uploaded.
  */
 export async function listPositions(ctx: AppContext) {
   const admin = can(ctx, "careers.manage");
@@ -142,45 +147,39 @@ export async function listPositions(ctx: AppContext) {
     where: { organizationId: ctx.organization.id, ...(admin ? {} : { status: "OPEN" }) },
     orderBy: [{ publishedAt: { sort: "desc", nulls: "first" } }, { createdAt: "desc" }],
     include: listInclude,
-    take: 200,
+    take: 300,
   });
-  const counts = rows.length
-    ? await prisma.resumeSubmission.groupBy({
-        by: ["positionId"],
-        where: { organizationId: ctx.organization.id, positionId: { in: rows.map((r) => r.id) }, ...(admin ? {} : { uploadedById: ctx.user.id }) },
-        _count: { _all: true },
-      })
-    : [];
-  const count = new Map(counts.map((c) => [c.positionId, c._count._all]));
+  const ids = rows.map((r) => r.id);
+  const base = { organizationId: ctx.organization.id, positionId: { in: ids }, ...(admin ? {} : { uploadedById: ctx.user.id }) };
+  const group = (where: Prisma.ResumeSubmissionWhereInput) => (ids.length
+    ? prisma.resumeSubmission.groupBy({ by: ["positionId"], where: { ...base, ...where }, _count: { _all: true }, _max: { createdAt: true } })
+    : Promise.resolve([]));
+  const [all, replied, fresh] = await Promise.all([group({}), admin ? group({ replyCount: { gt: 0 } }) : [], admin ? group({ status: "NEW" }) : []]);
+  const map = (g: Awaited<ReturnType<typeof group>>) => new Map(g.map((c) => [c.positionId, c]));
+  const [a, r, f] = [map(all), map(replied), map(fresh)];
   const order = { OPEN: 0, DRAFT: 1, CLOSED: 2 } as Record<string, number>;
   return rows
-    .map((r) => ({ ...r, resumes: count.get(r.id) ?? 0 }))
-    .sort((a, b) => (order[a.status] ?? 3) - (order[b.status] ?? 3));
+    .map((p) => ({ ...p, resumes: a.get(p.id)?._count._all ?? 0, lastResumeAt: a.get(p.id)?._max.createdAt ?? null, replied: r.get(p.id)?._count._all ?? 0, toReview: f.get(p.id)?._count._all ?? 0 }))
+    .sort((x, y) => (order[x.status] ?? 3) - (order[y.status] ?? 3) || (y.closedAt?.getTime() ?? 0) - (x.closedAt?.getTime() ?? 0));
 }
 
-/** One position. Team members see only published ones; administrators any. */
+/**
+ * One position. Administrators: any. Team members: open and closed ones (a closed one read-only, so the
+ * link on their uploads and in old notifications still works); never a draft.
+ */
 export async function positionDetail(ctx: AppContext, id: string) {
   const admin = can(ctx, "careers.manage");
   return prisma.jobOpening.findFirst({
-    where: { id, organizationId: ctx.organization.id, ...(admin ? {} : { status: "OPEN" }) },
+    where: { id, organizationId: ctx.organization.id, ...(admin ? {} : { status: { in: ["OPEN", "CLOSED"] } }) },
     include: { ...listInclude, createdBy: { select: { name: true } } },
   });
 }
 
-/** The positions a resume can be uploaded against (the upload form's list). */
-export async function openPositions(ctx: AppContext) {
-  return prisma.jobOpening.findMany({
-    where: { organizationId: ctx.organization.id, status: "OPEN" },
-    orderBy: { publishedAt: "desc" },
-    select: { id: true, title: true, designation: true },
-  });
-}
-
-/** The position a resume is uploaded against must be this firm's and open. */
+/** Every resume is uploaded against a position, which must be this firm's and open. */
 export async function positionForUpload(ctx: AppContext, id: string | undefined) {
-  if (!id) return null;
+  if (!id) throw new BusinessRuleError("Choose the open position this resume is for. Open the position in Careers and upload it there.");
   const p = await prisma.jobOpening.findFirst({ where: { id, organizationId: ctx.organization.id }, select: { id: true, title: true, status: true } });
   if (!p) throw new BusinessRuleError("That position was not found. Reload the page and choose it again.");
-  if (p.status !== "OPEN") throw new BusinessRuleError(`“${p.title}” is ${p.status === "CLOSED" ? "closed" : "not published"} and is not taking resumes. Choose another position.`);
+  if (p.status !== "OPEN") throw new BusinessRuleError(`“${p.title}” ${p.status === "CLOSED" ? "was closed" : "is not published yet"} and is not taking resumes. Reload the page, or choose another open position.`);
   return p;
 }

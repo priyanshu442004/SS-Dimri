@@ -66,3 +66,14 @@ export function ResendForm({ action, email }: { action: Act; email: string }) {
     </ActionForm>
   );
 }
+
+/** Put the resume under another position (or give an older resume one). The candidate is not emailed again. */
+export function MoveForm({ action, current, options }: { action: Act; current: string; options: { value: string; label: string }[] }) {
+  return (
+    <ActionForm action={action}>
+      <SelectField label={current ? "This resume is for" : "Which position is this resume for?"} name="positionId" defaultValue={current} options={options} placeholder={current ? null : "Choose the position…"}
+        hint={current ? "Uploaded against the wrong position? Choose the right one. The candidate is not emailed again." : "Older resumes were uploaded without a position. Choose one; the candidate is not emailed again."} />
+      <SubmitButton size="sm" variant="secondary">{current ? "Move" : "Save"}</SubmitButton>
+    </ActionForm>
+  );
+}

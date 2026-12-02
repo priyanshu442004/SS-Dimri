@@ -146,7 +146,8 @@ export const submitSchema = z.object({
   referredBy: z.enum(["SELF", "OTHER"], { error: "Choose who referred this candidate" }),
   referrerName: z.string().trim().max(200).optional(),
   // Feedback 1 Dec 2026: the open position, and how to reach whoever shared the resume.
-  positionId: z.union([z.uuid("Choose the position again"), z.literal("")]).optional().transform((s) => s || undefined),
+  // Feedback 2 Dec 2026: every resume is for an open position (the form sits on the position's page).
+  positionId: z.uuid({ error: "Choose the open position this resume is for" }),
   referrerPhone: z.string().trim().max(20).optional().transform((s) => (s ? s.replace(/[\s-]/g, "") : undefined)),
   referrerAddress: z.string().trim().max(500).optional().transform((s) => s || undefined),
   referrerOther: z.string().trim().max(500).optional().transform((s) => s || undefined),
@@ -212,17 +213,17 @@ export async function submitResume(ctx: AppContext, files: File[], v: z.infer<ty
       data: {
         organizationId: ctx.organization.id, ref, fileId: stored.id, candidateName: v.candidateName, candidateEmail: email,
         candidatePhone: scan.phone, emailSource: source, emailsFound: scan.candidates.map((c) => c.email),
-        referredBy: v.referredBy, referrerName, uploadedById: ctx.user.id, positionId: position?.id ?? null,
+        referredBy: v.referredBy, referrerName, uploadedById: ctx.user.id, positionId: position.id,
         referrerPhone: other ? (v.referrerPhone ?? null) : null, referrerAddress: other ? (v.referrerAddress ?? null) : null, referrerOther: other ? (v.referrerOther ?? null) : null,
         mailStatus: recentlyMailed ? "SKIPPED" : "PENDING",
         mailError: recentlyMailed ? `Already emailed on ${formatDate(earlier!.mailedAt!)}; not sent again.` : null,
       },
     });
-    await audit(tx, ctx, "careers.resume_uploaded", "resume_submission", s.id, { ref, source, referredBy: v.referredBy, positionId: position?.id ?? null });
+    await audit(tx, ctx, "careers.resume_uploaded", "resume_submission", s.id, { ref, source, referredBy: v.referredBy, positionId: position.id });
     const admins = await tx.organizationMembership.findMany({ where: { organizationId: ctx.organization.id, status: "ACTIVE", role: { in: ["OWNER", "ADMIN"] }, userId: { not: ctx.user.id } }, select: { userId: true } });
     await notifyUsers(tx, ctx.organization.id, admins.map((a) => a.userId), {
-      type: "careers.resume", title: `New resume: ${v.candidateName}${position ? ` for ${position.title}` : ""}`,
-      body: `Uploaded by ${fullName(ctx)}${other ? `, shared by ${referrerName}${v.referrerPhone ? ` (${v.referrerPhone})` : ""}` : ""}.`, link: `/app/careers?view=${s.id}`,
+      type: "careers.resume", title: `New resume: ${v.candidateName} for ${position.title}`,
+      body: `Uploaded by ${fullName(ctx)}${other ? `, shared by ${referrerName}${v.referrerPhone ? ` (${v.referrerPhone})` : ""}` : ""}.`, link: `/app/careers/positions/${position.id}?view=${s.id}`,
     });
     return s;
   });
@@ -355,6 +356,25 @@ export async function updateResume(ctx: AppContext, id: string, v: z.infer<typeo
     await tx.resumeSubmission.update({ where: { id }, data: { status: v.status, adminNote: v.adminNote ?? null } });
     await audit(tx, ctx, "careers.status", "resume_submission", id, { status: v.status });
   });
+}
+
+export const moveSchema = z.object({ positionId: z.uuid({ error: "Choose the position" }) });
+
+/**
+ * Put a resume under another position (uploaded against the wrong one, or an older resume that has no
+ * position). Any position of the firm — open, closed or a draft. The candidate is not emailed again.
+ */
+export async function moveResume(ctx: AppContext, id: string, positionId: string) {
+  mustManage(ctx);
+  const s = await ownSubmission(ctx, id);
+  const p = await prisma.jobOpening.findFirst({ where: { id: positionId, organizationId: ctx.organization.id }, select: { id: true, title: true } });
+  if (!p) throw new BusinessRuleError("That position was not found. Reload the page and choose it again.");
+  if (s.positionId === p.id) return p;
+  await prisma.$transaction(async (tx) => {
+    await tx.resumeSubmission.update({ where: { id }, data: { positionId: p.id } });
+    await audit(tx, ctx, "careers.resume_moved", "resume_submission", id, { from: s.positionId, to: p.id });
+  });
+  return p;
 }
 
 /** Remove a resume entirely (an upload by mistake): the record, its replies and the stored file. */
