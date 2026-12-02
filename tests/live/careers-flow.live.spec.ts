@@ -10,7 +10,7 @@ import { disconnectRules, seedTeam } from "../e2e/rules-db";
 //          without a position are listed and can be given one;
 //   staff: sees only open positions, uploads only from a position's page, keeps read access to a closed
 //          one they uploaded to, never sees a draft; an upload to a position closed meanwhile is refused.
-const run = process.env.LIVE_RUN ?? Date.now().toString(36);
+const run = process.env.LIVE_RUN || Date.now().toString(36);
 const owner = { name: `E2E Careers Firm ${run}`, email: `cvflow-${run}@e2e.invalid`, password: "CvFlow-Pass-12345" };
 const mail = (k: string) => `cvflow-${k}-${run}@e2e.invalid`;
 const SHOTS = "test-results/visual/careers-flow";
@@ -233,7 +233,7 @@ test("7 · move a resume to another position; give an older resume without a pos
   await page.locator("tr").filter({ hasText: "Neha Verma" }).getByRole("link", { name: /Open/ }).click();
   const panel = page.getByRole("dialog", { name: "Neha Verma" });
   await panel.getByLabel("This resume is for").selectOption({ label: "Audit Assistant" });
-  await panel.getByRole("button", { name: "Move" }).click();
+  await panel.getByRole("button", { name: "Move", exact: true }).click();
   await toast(page, /Moved to “Audit Assistant”/);
   await page.goto(`/app/careers/positions/${auditId}`);
   await expect(page.getByRole("cell", { name: /Neha Verma/ })).toBeVisible();
