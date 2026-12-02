@@ -20,7 +20,9 @@ import {
   engagementSchema,
   getClientForCtx,
   invitePortalUser,
+  isPortal,
   issuePortalResetLink,
+  revealClientPassword,
   portalInviteSchema,
   setPortalUserStatus,
   gstinSchemaForm,
@@ -264,4 +266,15 @@ export async function setPortalUserStatusAction(clientId: string, membershipId: 
     await setPortalUserStatus(ctx, clientId, membershipId, status);
     revalidatePath(`/app/clients/${clientId}`);
   });
+}
+
+/** Shows one saved portal password to a member with the "clients.passwords" right (logged). */
+export async function revealClientPasswordAction(clientId: string, portal: string): Promise<ActionState & { password?: string }> {
+  let password = "";
+  const r = await safeAction(async () => {
+    const ctx = await actionContext("clients.passwords");
+    if (!isPortal(portal)) throw new BusinessRuleError("Unknown portal.");
+    password = await revealClientPassword(ctx, clientId, portal);
+  });
+  return r.ok === false ? r : { ok: true, password };
 }

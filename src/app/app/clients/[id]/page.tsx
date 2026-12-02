@@ -28,6 +28,8 @@ import {
 } from "../actions";
 import { ContactForm, DetailsForm, DocumentForm, EngagementForm, GstinDetailsForm, GstinForm, PortalInviteForm, ResetLinkForm, RepresentativeForm, TransitionForm } from "./forms";
 import { gstinLabel, gstState } from "@/lib/domain/gst-state";
+import { PasswordReveal } from "./password-reveal";
+import { revealClientPasswordAction } from "../actions";
 
 const TABS = ["overview", "details", "registration", "services", "documents", "portal", "activity"] as const;
 
@@ -77,7 +79,7 @@ export default async function ClientDetailPage({ params, searchParams }: PagePro
         ]}
       />
 
-      {tab === "overview" && <Overview c={c} role={ctx} edit={edit} viewAll={viewAll} basis={ctx.organization.pendingDaysBasis} groupMates={groupMates} />}
+      {tab === "overview" && <Overview c={c} role={ctx} edit={edit} viewAll={viewAll} seePasswords={can(ctx, "clients.passwords")} basis={ctx.organization.pendingDaysBasis} groupMates={groupMates} />}
 
       {tab === "details" && edit && (
         <Card className="max-w-4xl">
@@ -253,7 +255,7 @@ async function DetailsFormLoader({ clientId, c }: { clientId: string; c: FullCli
 
 type GroupMate = { id: string; tradeName: string; clientCode: string | null; state: string | null; status: string; gstRegistrations: { gstin: string; state: string | null }[] };
 
-async function Overview({ c, role, edit, viewAll, basis, groupMates }: { basis: "CALENDAR" | "BUSINESS"; c: FullClient; role: Parameters<typeof clientActions>[1]; edit: boolean; viewAll: boolean; groupMates: GroupMate[] }) {
+async function Overview({ c, role, edit, viewAll, seePasswords, basis, groupMates }: { basis: "CALENDAR" | "BUSINESS"; c: FullClient; role: Parameters<typeof clientActions>[1]; edit: boolean; viewAll: boolean; seePasswords: boolean; groupMates: GroupMate[] }) {
   const [tasks, pending] = await Promise.all([
     prisma.task.findMany({
       where: { clientId: c.id, status: { notIn: ["COMPLETED", "CANCELLED"] } },
@@ -270,6 +272,8 @@ async function Overview({ c, role, edit, viewAll, basis, groupMates }: { basis: 
   ]);
   const actions = clientActions(c.status as ClientStatus, role);
   const cls = (b: string) => c.classifications.find((x) => x.basis === b)?.option.label;
+  const portals = ([["gst", "GST", c.gstUserId, c.gstPasswordEncrypted], ["incomeTax", "Income Tax", c.incomeTaxUserId, c.incomeTaxPasswordEncrypted], ["traces", "TRACES", c.tracesUserId, c.tracesPasswordEncrypted], ["ewayBill", "E-way bill", c.ewayBillUserId, c.ewayBillPasswordEncrypted]] as const)
+    .filter(([, , id, pw]) => id || pw).map(([key, k, id, pw]) => [key, k, id, !!pw] as const);
   return (
     <div className="grid gap-6 lg:grid-cols-[2fr_1fr]">
       <div className="space-y-6">
@@ -298,7 +302,17 @@ async function Overview({ c, role, edit, viewAll, basis, groupMates }: { basis: 
               ["Date of birth / incorporation", c.dateOfBirth ? formatDate(c.dateOfBirth) : null],
               ["IT file no.", c.itFileNo],
               ["Departments", c.departments.join(", ")],
-              ["Portal logins", ([["GST", c.gstUserId, c.gstPasswordEncrypted], ["Income Tax", c.incomeTaxUserId, c.incomeTaxPasswordEncrypted], ["TRACES", c.tracesUserId, c.tracesPasswordEncrypted], ["E-way bill", c.ewayBillUserId, c.ewayBillPasswordEncrypted]] as const).filter(([, id, pw]) => id || pw).map(([k, id, pw]) => `${k}: ${id ?? "—"}${pw ? " (password saved)" : ""}`).join(" · ")],
+              ["Portal logins", portals.length ? (
+                <ul className="space-y-1">
+                  {portals.map(([key, k, id, pw]) => (
+                    <li key={key} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <span>{k}: {id ?? "—"}</span>
+                      {pw && (seePasswords ? <PasswordReveal label={k} reveal={revealClientPasswordAction.bind(null, c.id, key)} /> : <span className="text-xs text-muted">(password saved)</span>)}
+                    </li>
+                  ))}
+                  {!seePasswords && portals.some(([, , , pw]) => pw) && <li className="text-xs text-muted">Passwords are shown only to people an administrator allows (Employees → the person → Module access &amp; extra rights → &ldquo;See client portal passwords&rdquo;).</li>}
+                </ul>
+              ) : null],
               ["Remark", c.masterRemark],
               ...(c.extraFields && typeof c.extraFields === "object" && !Array.isArray(c.extraFields) ? Object.entries(c.extraFields as Record<string, string>).map(([k, v]) => [k, String(v)] as [string, string]) : []),
               ["Primary contact", c.contacts[0] ? `${c.contacts[0].name} ${c.contacts[0].mobile ?? ""}` : null],

@@ -18,6 +18,7 @@ Roles: **Owner**, **Admin** (administrator), **Manager**, **Senior**, **Team mem
 | Compliance — all rows, add columns, export all (`compliance.manage`) | ✔ | ✔ | ✔ | ✔ | grant⁴ |
 | Import clients from Excel (`clients.import`) | ✔ | ✔ | ✔ | grant⁴ | grant⁴ |
 | Delete clients / staff / tasks / other entries (`clients.delete`, `employees.delete`, `tasks.delete`, `records.delete`) | ✔ | ✔ | grant⁴ | grant⁴ | grant⁴ |
+| See client portal passwords — GST, Income Tax, TRACES, E-way bill (`clients.passwords`; each view is in the audit log) | ✔ | ✔ | grant | grant | grant |
 | View employee list / profiles | ✔ | ✔ | ✔ | ✔ | |
 | View all clients | ✔ | ✔ | ✔ | ✔ | own¹ |
 | Quick-register / edit clients, GSTINs, contacts, representatives, services | ✔ | ✔ | ✔ | | |

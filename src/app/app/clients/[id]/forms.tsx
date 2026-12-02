@@ -66,7 +66,7 @@ export function DetailsForm({
       </fieldset>
 
       <fieldset className="grid gap-4 sm:grid-cols-3">
-        <legend className="mb-2 text-sm font-semibold">Portal logins <span className="font-normal text-muted">(passwords are stored encrypted and never shown; type one only to set or change it)</span></legend>
+        <legend className="mb-2 text-sm font-semibold">Portal logins <span className="font-normal text-muted">(passwords are stored encrypted; people with the right see them on the client page — type one here only to set or change it)</span></legend>
         <TextField label="GST user ID" name="gstUserId" defaultValue={d.gstUserId} autoComplete="off" />
         <TextField label="Income Tax user ID" name="incomeTaxUserId" defaultValue={d.incomeTaxUserId} autoComplete="off" hint="Usually the PAN" />
         <TextField label="TRACES user ID" name="tracesUserId" defaultValue={d.tracesUserId} autoComplete="off" />

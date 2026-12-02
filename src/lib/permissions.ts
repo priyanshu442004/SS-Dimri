@@ -46,6 +46,12 @@ export const CAPABILITIES = {
   "clients.edit": MANAGERS,
   "clients.approve": ADMINS,
   "clients.delete": ADMINS,
+  /**
+   * See the saved GST / Income Tax / TRACES / E-way bill passwords of the clients one can open (client,
+   * 2 Dec 2026: "give the right on the admin portal ... admin will allow the person who is required").
+   * Administrators have it; anyone else only when an administrator grants it. Every view is logged.
+   */
+  "clients.passwords": ADMINS,
   "services.manage": ADMINS,
   "allocations.use": EVERYONE,
   "allocations.view_all": LEADS,
@@ -175,6 +181,7 @@ export const GRANTABLE_RIGHTS: { capability: Capability; label: string; group: s
   { capability: "clients.import", label: "Import clients from Excel", group: "Clients" },
   { capability: "clients.approve", label: "Approve clients", group: "Clients" },
   { capability: "clients.delete", label: "Delete clients", group: "Clients" },
+  { capability: "clients.passwords", label: "See client portal passwords (GST, Income Tax, TRACES, E-way bill) — each view is logged", group: "Clients" },
   { capability: "allocations.view_all", label: "See everyone's team allocation", group: "Team allocation" },
   { capability: "allocations.manage", label: "Allocate team members & import allocations", group: "Team allocation" },
   { capability: "tasks.view_all", label: "See all tasks", group: "Tasks" },

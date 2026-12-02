@@ -10,7 +10,7 @@ import { clientTransition, type ClientAction, type ClientStatus } from "@/lib/do
 import { can } from "@/lib/permissions";
 import { inLine, seesFirm } from "@/lib/hierarchy";
 import { GST_TYPE_KEYS, type GstType } from "@/lib/domain/gst-type";
-import { encryptField, encryptWithLast4 } from "@/lib/security/encryption";
+import { decryptField, encryptField, encryptWithLast4 } from "@/lib/security/encryption";
 import { aadhaarSchema, gstinSchema, intlMobileSchema, mobileSchema, panSchema, tanSchema } from "@/lib/validation/identifiers";
 import type { AppContext } from "@/lib/session";
 import { createCredentialUser } from "./accounts";
@@ -522,4 +522,28 @@ export async function setPortalUserStatus(ctx: AppContext, clientId: string, mem
     if (status === "DISABLED") await tx.session.deleteMany({ where: { userId: m.userId } });
     await audit(tx, ctx, `client.portal_user_${status.toLowerCase()}`, "client", clientId);
   });
+}
+
+// ---------------------------------------------------------------- portal passwords (2 Dec 2026)
+
+export const PORTALS = { gst: "GST", incomeTax: "Income Tax", traces: "TRACES", ewayBill: "E-way bill" } as const;
+export type Portal = keyof typeof PORTALS;
+export const isPortal = (p: string): p is Portal => Object.hasOwn(PORTALS, p);
+
+/**
+ * A saved portal password, for a member with the "clients.passwords" right (administrators, or anyone an
+ * administrator granted it to) who can open this client. Each view is written to the audit log.
+ */
+export async function revealClientPassword(ctx: AppContext, clientId: string, portal: Portal) {
+  if (!can(ctx, "clients.passwords")) throw new BusinessRuleError("You do not have the right to see client passwords. Ask an administrator.");
+  const c = await prisma.client.findFirst({
+    where: { AND: [clientScope(ctx), { id: clientId }] },
+    select: { id: true, gstPasswordEncrypted: true, incomeTaxPasswordEncrypted: true, tracesPasswordEncrypted: true, ewayBillPasswordEncrypted: true },
+  });
+  if (!c) throw new BusinessRuleError("Client not found.");
+  const stored = { gst: c.gstPasswordEncrypted, incomeTax: c.incomeTaxPasswordEncrypted, traces: c.tracesPasswordEncrypted, ewayBill: c.ewayBillPasswordEncrypted }[portal];
+  if (!stored) throw new BusinessRuleError(`No ${PORTALS[portal]} password is saved for this client.`);
+  const password = decryptField(stored);
+  await prisma.$transaction((tx) => audit(tx, ctx, "client.password_viewed", "client", c.id, { portal }));
+  return password;
 }

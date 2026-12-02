@@ -74,6 +74,14 @@ describe("photo attendance check", () => {
       expect(GRANTABLE_RIGHTS.some((r) => r.capability === c)).toBe(true);
     }
   });
+  it("client portal passwords: administrators, or a person an administrator allows (2 Dec 2026)", () => {
+    expect(can("OWNER", "clients.passwords")).toBe(true);
+    expect(can("ADMIN", "clients.passwords")).toBe(true);
+    for (const r of ["MANAGER", "SENIOR", "STAFF", "CLIENT"] as const) expect(can(r, "clients.passwords")).toBe(false);
+    expect(can({ role: "STAFF", grantedCapabilities: ["clients.passwords"] }, "clients.passwords")).toBe(true);
+    expect(can({ role: "STAFF", grantedCapabilities: ["clients.passwords"], moduleRestricted: true, allowedModules: ["payroll"] }, "clients.passwords")).toBe(false);
+    expect(GRANTABLE_RIGHTS.some((r) => r.capability === "clients.passwords")).toBe(true);
+  });
   it("a peon limited to other modules cannot mark for others", () => {
     expect(can({ role: "SENIOR", moduleRestricted: true, allowedModules: ["payroll"] }, "attendance.mark_others")).toBe(false);
   });
