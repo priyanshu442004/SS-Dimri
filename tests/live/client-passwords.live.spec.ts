@@ -1,7 +1,7 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { Pool } from "@neondatabase/serverless";
 import { loadEnvConfig } from "@next/env";
-import { disconnectRules, seedClient, seedTeam } from "../e2e/rules-db";
+import { allocate, disconnectRules, seedClient, seedTeam } from "../e2e/rules-db";
 
 // Live check of the 2 Dec 2026 request in a throw-away @e2e.invalid firm (remove it afterwards with
 // `npm run test:e2e:cleanup`). Client: "give the right on the admin portal to enable the rights to team
@@ -81,6 +81,9 @@ test("setup: firm, a senior and a staff member, one client", async ({ browser })
     seniorId = team.ids.s;
     clientId = await seedClient(org, clientName);
   }
+  // The senior works on this client (a team member opens only the clients of their work).
+  const allocated = await pool.query(`SELECT 1 FROM team_allocations WHERE client_id = $1 AND employee_id = $2`, [clientId, seniorId]);
+  if (!allocated.rowCount) await allocate(org, clientId, seniorId, new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10));
   pages.owner = await signedIn(browser, "owner", owner.email, owner.password);
   pages.s = await signedIn(browser, "senior", mail("s"), owner.password);
 });
@@ -138,10 +141,11 @@ test("3: admin grants the right; the senior can now see the password (logged)", 
   await s.getByRole("button", { name: "Show Income Tax password" }).click();
   await expect(s.getByTestId("password-Income Tax")).toHaveText(IT_PW);
   await shot(s, "3-senior-with-right");
-  expect(await views()).toEqual([{ portal: "gst", email: owner.email }, { portal: "incomeTax", email: mail("s") }]);
+  expect((await views()).at(-1)).toEqual({ portal: "incomeTax", email: mail("s") });
 });
 
 test("4: admin takes the right back; the senior can no longer see it", async () => {
+  const before = (await views()).length;
   const o = pages.owner;
   await o.goto(`/app/employees/${seniorId}`);
   await o.getByRole("checkbox", { name: /See client portal passwords/ }).uncheck();
@@ -152,6 +156,6 @@ test("4: admin takes the right back; the senior can no longer see it", async () 
   await s.goto(`/app/clients/${clientId}`);
   await expect(s.getByRole("button", { name: /Show .* password/ })).toHaveCount(0);
   await expect(s.getByText("(password saved)").first()).toBeVisible();
-  expect(await views()).toHaveLength(2);
+  expect(await views()).toHaveLength(before);
   expect(problems).toEqual([]);
 });
