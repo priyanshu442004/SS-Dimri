@@ -93,6 +93,11 @@ export function SheetImport({ templateHref, templateLabel = "Download the Excel 
             <Badge tone="ok">{checked.ready} ready</Badge>
             {checked.errors > 0 && <Badge tone="danger">{checked.errors} with errors (skipped)</Badge>}
             {checked.skipped > 0 && <Badge tone="neutral">{checked.skipped} skipped</Badge>}
+            {checked.errors > 0 && (
+              <button type="button" onClick={() => downloadErrorReport(checked, what, file?.name)} className={buttonClass("secondary", "sm")}>
+                <Download className="size-4" aria-hidden /> Download error report
+              </button>
+            )}
           </div>
           {checked.note && <Notice tone="info">{checked.note}</Notice>}
           <div className="max-h-96 overflow-auto rounded-lg border border-line">
@@ -124,4 +129,19 @@ export function SheetImport({ templateHref, templateLabel = "Download the Excel 
       )}
     </div>
   );
+}
+
+/** The rejected rows and why, as a CSV that opens in Excel (row number as in the uploaded sheet). */
+function downloadErrorReport(p: SheetPreview, what: string, fileName?: string) {
+  const esc = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
+  const lines = [["Row in your sheet", "Item", "Details", "Problem — fix and upload again"].map(esc).join(",")];
+  for (const r of p.rows.filter((x) => x.outcome === "error")) lines.push([r.row, r.who, r.detail, r.message ?? ""].map(esc).join(","));
+  const blob = new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `${(fileName ?? what).replace(/\.[^.]+$/, "")} - error report.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }

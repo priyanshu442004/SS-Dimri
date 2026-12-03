@@ -1,3 +1,5 @@
+import { employeeScope } from "@/lib/hierarchy";
+import { teamOfDepartment } from "@/lib/domain/staff-departments";
 import { notFound } from "next/navigation";
 import { DeleteFileButton } from "@/components/delete-file-button";
 import { canDeleteFiles } from "@/lib/services/file-removal";
@@ -27,6 +29,8 @@ export default async function EmployeeDetailPage({ params, searchParams }: PageP
   const { id } = await params;
   const sp = await searchParams;
   const tab = sp.tab === "edit" || sp.tab === "letters" ? sp.tab : "profile";
+  // Leads open only the people in their own line (hierarchy rule); admins everyone.
+  if (!(await prisma.employee.count({ where: { AND: [employeeScope(ctx), { id }] } }))) notFound();
   const e = await loadEmployeeProfile(ctx.organization.id, id);
   if (!e) notFound();
   const manage = can(ctx, "employees.manage");
@@ -40,7 +44,8 @@ export default async function EmployeeDetailPage({ params, searchParams }: PageP
   const [designations, departments, colleagues] = manage
     ? await Promise.all([
         prisma.designation.findMany({ where: { organizationId: ctx.organization.id, OR: [{ isActive: true }, { employees: { some: { id } } }] }, orderBy: { sortOrder: "asc" } }),
-        prisma.department.findMany({ where: { organizationId: ctx.organization.id }, orderBy: { name: "asc" } }),
+        // Staff departments only (3 Dec 2026); the person's present one stays listed until it is changed.
+        prisma.department.findMany({ where: { organizationId: ctx.organization.id, OR: [{ forStaff: true }, { employees: { some: { id } } }] }, orderBy: [{ forStaff: "desc" }, { code: "asc" }, { name: "asc" }] }),
         prisma.employee.findMany({
           where: { organizationId: ctx.organization.id, id: { not: e.id }, employmentStatus: { not: "EXITED" } },
           orderBy: { firstName: "asc" },
@@ -217,9 +222,10 @@ export default async function EmployeeDetailPage({ params, searchParams }: PageP
                       managerIds: e.reportsTo.map((r) => r.managerId),
                     }}
                     designations={designations.map((d) => ({ value: d.id, label: d.name }))}
-                    departments={departments.map((d) => ({ value: d.id, label: d.name }))}
+                    departments={departments.map((d) => ({ value: d.id, label: d.forStaff ? d.name : `${d.name} (old — choose a new department)`, team: teamOfDepartment(d.forStaff ? d.name : null) ?? undefined }))}
+                    canDriver={can(ctx, "attendance.reporting_time")}
                     colleagues={colleagues.map((c) => ({ value: c.id, label: `${c.firstName} ${c.lastName ?? ""}`.trim() }))}
-                    teams={teamOptions((await getPolicy(ctx.organization.id)).times)}
+                    teams={teamOptions((await getPolicy(ctx.organization.id)).times).filter((t) => t.value !== "DRIVER" || can(ctx, "attendance.reporting_time") || e.attendanceProfile === "DRIVER")}
                   />
                 </Card>
               )}

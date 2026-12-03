@@ -6,7 +6,8 @@ import { addDays, dateOnly, formatDate, monthRange, todayDateOnly, toIsoDate } f
 import { can } from "@/lib/permissions";
 import type { AppContext } from "@/lib/session";
 import { NO_EMPLOYEE } from "@/lib/ids";
-import { advanceInMonth, type AdvanceTerms } from "@/lib/domain/advance";
+import { advanceInMonth, advanceLimit, advancePolicyProblems, serviceMonths, type AdvancePolicy, type AdvanceTerms } from "@/lib/domain/advance";
+import { monthlyAmount } from "@/lib/domain/payroll";
 export { advanceInMonth };
 import { audit } from "./audit";
 import { hasFile, storeUpload } from "./files";
@@ -308,12 +309,47 @@ export const advanceRequestSchema = z.object({
   reason: z.string().trim().min(3, "Give the reason").max(500),
 });
 
-/** A team member asks for an advance; the administrators are told. */
+/** The firm's advance policy (Settings → Leave & timing → Advance policy). */
+export async function advancePolicyOf(organizationId: string): Promise<AdvancePolicy> {
+  const row = await prisma.attendancePolicy.findUnique({ where: { organizationId } });
+  return {
+    minServiceMonths: row?.advanceMinServiceMonths ?? 0,
+    maxTimesSalary: row?.advanceMaxTimesSalary != null ? Number(row.advanceMaxTimesSalary) : null,
+    maxAmount: row?.advanceMaxAmount != null ? Number(row.advanceMaxAmount) : null,
+    maxInstalments: row?.advanceMaxInstalments ?? 0,
+    maxEmiPercent: row?.advanceMaxEmiPercent ?? 0,
+    oneOpenOnly: row?.advanceOneOpenOnly ?? false,
+  };
+}
+
+/** What the policy allows this person now: their salary, service, open balance and the limit (for the form and the checks). */
+export async function advanceStanding(organizationId: string, employeeId: string, tz: string) {
+  const today = todayDateOnly(tz);
+  const month = toIsoDate(today).slice(0, 7);
+  const [policy, emp, open] = await Promise.all([
+    advancePolicyOf(organizationId),
+    prisma.employee.findUniqueOrThrow({
+      where: { id: employeeId },
+      select: { dateOfJoining: true, salaryRecords: { where: { effectiveFrom: { lte: today } }, orderBy: [{ effectiveFrom: "desc" }, { createdAt: "desc" }], take: 1, select: { agreedSalary: true, salaryPeriod: true } } },
+    }),
+    advanceTotals(organizationId, month, [employeeId]),
+  ]);
+  const s = emp.salaryRecords[0];
+  const monthlySalary = s ? monthlyAmount(Number(s.agreedSalary), s.salaryPeriod) : null;
+  // Balance still to recover after this month's deduction (an advance ending this month is done).
+  const openBalance = open.get(employeeId)?.balance ?? 0;
+  return { policy, monthlySalary, serviceMonths: serviceMonths(emp.dateOfJoining, today), openBalance, limit: advanceLimit(policy, monthlySalary) };
+}
+
+/** A team member asks for an advance; the administrators are told. The advance policy is checked first. */
 export async function requestAdvance(ctx: AppContext, v: z.infer<typeof advanceRequestSchema>) {
   if (!ctx.employee) throw new BusinessRuleError("Your login is not linked to a staff record.");
   if (v.monthlyDeduction > v.amount) throw new BusinessRuleError("The monthly deduction cannot be more than the advance.");
   const waiting = await prisma.advanceRequest.count({ where: { employeeId: ctx.employee.id, status: "PENDING" } });
   if (waiting) throw new BusinessRuleError("You already have an advance request waiting. Withdraw it first to change it.");
+  const st = await advanceStanding(ctx.organization.id, ctx.employee.id, ctx.organization.timezone);
+  const problems = advancePolicyProblems(st.policy, { amount: v.amount, monthlyDeduction: v.monthlyDeduction, monthlySalary: st.monthlySalary, serviceMonths: st.serviceMonths, openBalance: st.openBalance });
+  if (problems.length) throw new BusinessRuleError(`Not as per the advance policy: ${problems.join(" ")}`);
   const months = Math.ceil(v.amount / v.monthlyDeduction);
   await prisma.$transaction(async (tx) => {
     const r = await tx.advanceRequest.create({ data: { organizationId: ctx.organization.id, employeeId: ctx.employee!.id, amount: v.amount, monthlyDeduction: v.monthlyDeduction, reason: v.reason } });
@@ -358,6 +394,12 @@ export async function decideAdvanceRequest(ctx: AppContext, id: string, v: z.inf
   const nextMonth = `${m === 12 ? y + 1 : y}-${String(m === 12 ? 1 : m + 1).padStart(2, "0")}`;
   const startMonth = v.startMonth ?? nextMonth;
   if (approve && emi > amount) throw new BusinessRuleError("The monthly deduction cannot be more than the advance.");
+  // Approved figures follow the same advance policy as the request (tracker S.No. 142).
+  if (approve) {
+    const st = await advanceStanding(ctx.organization.id, r.employeeId, ctx.organization.timezone);
+    const problems = advancePolicyProblems(st.policy, { amount, monthlyDeduction: emi, monthlySalary: st.monthlySalary, serviceMonths: st.serviceMonths, openBalance: st.openBalance });
+    if (problems.length) throw new BusinessRuleError(`These figures are not as per the advance policy (Settings → Leave & timing): ${problems.join(" ")}`);
+  }
   if (approve && startMonth < today.slice(0, 7)) throw new BusinessRuleError("Deductions cannot start before this month.");
   await prisma.$transaction(async (tx) => {
     let advanceId: string | null = null;
@@ -386,7 +428,12 @@ export async function myAdvanceRequests(ctx: AppContext) {
 
 export async function advanceRequestsWaiting(ctx: AppContext) {
   if (!can(ctx, "payroll.manage")) return [];
-  return prisma.advanceRequest.findMany({ where: { organizationId: ctx.organization.id, status: "PENDING" }, orderBy: { createdAt: "asc" }, include: { employee: { select: { id: true, firstName: true, lastName: true, permanentEmployeeCode: true, temporaryEmployeeCode: true } } } });
+  const rows = await prisma.advanceRequest.findMany({ where: { organizationId: ctx.organization.id, status: "PENDING" }, orderBy: { createdAt: "asc" }, include: { employee: { select: { id: true, firstName: true, lastName: true, permanentEmployeeCode: true, temporaryEmployeeCode: true } } } });
+  // The advance policy check, shown to the administrator next to each request (tracker S.No. 142).
+  return Promise.all(rows.map(async (r) => {
+    const st = await advanceStanding(ctx.organization.id, r.employeeId, ctx.organization.timezone);
+    return { ...r, policyProblems: advancePolicyProblems(st.policy, { amount: Number(r.amount), monthlyDeduction: Number(r.monthlyDeduction), monthlySalary: st.monthlySalary, serviceMonths: st.serviceMonths, openBalance: st.openBalance }) };
+  }));
 }
 
 export const monthLabel = (m: string) => new Date(`${m}-01T00:00:00Z`).toLocaleDateString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" });

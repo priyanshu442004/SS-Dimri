@@ -148,7 +148,8 @@ async function flagLateStays(organizationId: string, tz: string) {
     select: { id: true, employeeId: true, scheduledStart: true, scheduledEnd: true, employee: { select: { firstName: true, lastName: true, attendanceProfile: true, siteReportingTime: true, siteDayMinutes: true } } },
     take: 200,
   });
-  const due = open.filter((r) => nowMin > scheduleOf(policy, r.employee, r).overtimeAfter);
+  // Drivers' overtime needs no approval (driver policy, 3 Dec 2026): it is counted from their check-out.
+  const due = open.filter((r) => r.employee.attendanceProfile !== "DRIVER" && nowMin > scheduleOf(policy, r.employee, r).overtimeAfter);
   if (!due.length) return;
   const approved = new Set((await prisma.attendanceRequest.findMany({ where: { organizationId, requestDate: today, kind: "OVERTIME", status: "APPROVED", employeeId: { in: due.map((r) => r.employeeId) } }, select: { employeeId: true } })).map((r) => r.employeeId));
   const leads = await leadsOf(due.map((r) => r.employeeId));
@@ -209,6 +210,8 @@ export async function sweepAllFirms() {
     // Team allocation: end lapsed allocations and remind people of tomorrow's visits.
     // Temporary handovers (tracker S.No. 128): start on the first day, give everything back after the last.
     await import("./handovers").then((m) => m.sweepHandovers(o.id, o.timezone)).catch((e) => console.error("handover sweep failed", e instanceof Error ? e.message : e));
+    // Utility bills (3 Dec 2026): daily reminder to Maker + Checker from the internal due date, Owner too from the last date.
+    await import("./utility-bills").then((m) => m.sweepBillReminders(o.id, o.timezone)).catch((e) => console.error("utility bill reminders failed", e instanceof Error ? e.message : e));
     visitReminders += (await sweepAllocations(o.id, o.timezone).catch(() => ({ reminders: 0 }))).reminders;
   }
   // Safety net for the 18:00 IST AI report: if the evening call was missed, the next sweep makes and mails it.

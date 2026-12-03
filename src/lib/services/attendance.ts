@@ -1,9 +1,10 @@
 import "server-only";
+import { overridesOn, withOverride } from "@/lib/services/reporting-overrides";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { BusinessRuleError, ConfirmRequired, zCheckbox, zIsoDate, zOptionalText } from "@/lib/actions";
 import { addDays, dateOnly, formatDate, hhmmToMinutes, isoDateInTz, minutesOfDayInTz, monthRange, toIsoDate, todayDateOnly } from "@/lib/dates";
-import { allowedWorkLocations, daySchedule, hhmm, isClientPlace, leaveWithIntimation, noticeDays, scheduleAtMarkOut, timesOfDay, WORK_LOCATION_WORDS } from "@/lib/domain/attendance-policy";
+import { allowedWorkLocations, daySchedule, driverOvertime, driverOvertimeAmount, hhmm, isClientPlace, leaveWithIntimation, noticeDays, scheduleAtMarkOut, timesOfDay, WORK_LOCATION_WORDS } from "@/lib/domain/attendance-policy";
 import { isMissingTimeOut, lunchAllowanceMinutes, lunchMinutes, lunchOverMinutes, markOutReminderDue } from "@/lib/domain/attendance-extras";
 import type { AppContext } from "@/lib/session";
 import { can } from "@/lib/permissions";
@@ -73,7 +74,8 @@ export async function markAttendance(ctx: AppContext, kind: "in" | "out", v: z.i
   const [existing, policy, emp] = await Promise.all([
     prisma.attendanceRecord.findFirst({ where: { organizationId: ctx.organization.id, employeeId: ctx.employee.id, attendanceDate: day }, orderBy: { createdAt: "desc" } }),
     getPolicy(ctx.organization.id),
-    prisma.employee.findUniqueOrThrow({ where: { id: ctx.employee.id }, select: { attendanceProfile: true, siteReportingTime: true, siteDayMinutes: true, allowedWorkLocations: true } }),
+    prisma.employee.findUniqueOrThrow({ where: { id: ctx.employee.id }, select: { id: true, attendanceProfile: true, siteReportingTime: true, siteDayMinutes: true, allowedWorkLocations: true } })
+      .then((e) => withOverride(ctx.organization.id, e, day)),
   ]);
   const location = v.workLocation ?? existing?.workLocation ?? undefined;
   if (kind === "in" && !location) throw new BusinessRuleError("Choose where you are working today.");
@@ -439,13 +441,17 @@ export async function teamAttendanceRows(ctx: AppContext, policy: Policy, f: Tea
       const lunch = record ? lunchMinutes(record.lunchOutAt, record.lunchInAt, now) : null;
       const isToday = d.getTime() === today.getTime();
       // Still in now, past the overtime start (18:45) — the Team Lead is answerable for it (§8).
-      const stayingNow = isToday && !!record?.timeIn && !record.timeOut && minutesOfDayInTz(now, tz) > schedule.overtimeAfter;
+      const isDriver = e.attendanceProfile === "DRIVER";
+      const stayingNow = !isDriver && isToday && !!record?.timeIn && !record.timeOut && minutesOfDayInTz(now, tz) > schedule.overtimeAfter;
+      // Driver policy (3 Dec 2026): overtime = actual hours beyond the duty, no request needed, at the hourly rate.
+      const driverOtMinutes = isDriver ? driverOvertime(times?.workedMinutes ?? null, schedule, policy.numbers) : 0;
       rows.push({
         key: `${e.id}|${iso}`, date: d, employee: e, record, approvedLeave: !record && !!leave, halfDayLeave: !!leave?.isHalfDay, state,
         isLate: times?.lateBand === "LATE" || times?.lateBand === "VERY_LATE", lateMinutes: times?.lateMinutes ?? 0, lateBand: times?.lateBand ?? null,
         lateIntimation: lateNote ? { inAdvance: lateNote.inAdvance, atTime: lateNote.atTime, reason: lateNote.reason } : null,
         leftEarly: !!times?.leftEarly, earlyHalfDay: !!times?.earlyHalfDay, earlyApproved: dayReqs.some((r) => r.kind === "EARLY_LEAVE" && r.status === "APPROVED"),
-        stayedMinutes: times?.stayedMinutes ?? 0, otApproved, otRequested: dayReqs.some((r) => r.kind === "OVERTIME"), stayingNow,
+        stayedMinutes: isDriver ? 0 : times?.stayedMinutes ?? 0, otApproved, otRequested: dayReqs.some((r) => r.kind === "OVERTIME"), stayingNow,
+        isDriver, driverOtMinutes, driverOtAmount: driverOvertimeAmount(driverOtMinutes, policy.numbers),
         workedMinutes: times?.workedMinutes ?? null, schedule,
         lunchMinutes: lunch,
         lunchOver: lunchOverMinutes(record?.lunchInAt ? lunch : null, lunchAllowance),
@@ -505,6 +511,9 @@ export async function sweepAutoAbsent(organizationId: string, tz: string) {
     prisma.attendanceRequest.findMany({ where: { organizationId, requestDate: day, kind: { in: ["LATE_ARRIVAL", "WEEKLY_OFF"] }, status: { in: ["APPROVED", "PENDING"] } }, select: { employeeId: true, kind: true } }),
   ]);
   const has = new Set(records.map((r) => r.employeeId));
+  // A reporting time an administrator moved for today (driver policy) moves the absent cut-off with it.
+  const revised = await overridesOn(organizationId, day);
+  for (const e of employees) (e as typeof e & { reportingOverride?: string | null }).reportingOverride = revised.get(e.id) ?? null;
   // A late / half-day intimation waiting or approved: no Absent at 12:00 (tracker, 17 Nov 2026). Only
   // if the person still has not come by the end of the day is it marked.
   const informedLate = new Set(lateForms.filter((r) => r.kind === "LATE_ARRIVAL").map((r) => r.employeeId));

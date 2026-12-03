@@ -1,4 +1,5 @@
 import "server-only";
+import { withOverride } from "./reporting-overrides";
 import { z } from "zod";
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
@@ -63,7 +64,7 @@ async function markEmployee(ctx: AppContext, employeeId: string, v: z.infer<type
   if (v.kind === "in" && existing && existing.status !== "PRESENT") throw new BusinessRuleError(`${name} is recorded as ${existing.autoAbsentAt ? "absent by the ERP" : existing.status.toLowerCase().replace("_", " ")} today; it cannot be changed to present.`);
   const policy = await getPolicy(org);
   // Marked by a Team Lead with a photo: recorded at the office, so an office day by their team (2 Dec 2026).
-  const team = await prisma.employee.findUniqueOrThrow({ where: { id: emp.id }, select: { attendanceProfile: true, siteReportingTime: true } });
+  const team = await withOverride(org, await prisma.employee.findUniqueOrThrow({ where: { id: emp.id }, select: { id: true, attendanceProfile: true, siteReportingTime: true } }), day);
   const schedule = v.kind === "in" ? daySchedule(policy.times, team, { inLocation: "OFFICE" }) : scheduleOf(policy, team, existing);
   if (v.kind === "in" && minutesOfDayInTz(now, tz) >= schedule.absentAt) {
     const onLeave = await prisma.leaveRequest.count({ where: { employeeId: emp.id, status: { in: ["APPROVED", "PENDING"] }, fromDate: { lte: day }, toDate: { gte: day } } });

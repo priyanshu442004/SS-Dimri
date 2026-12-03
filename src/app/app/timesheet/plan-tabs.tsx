@@ -13,6 +13,7 @@ import { approvePlanAction, escalateAction, leadPlanAction, saveEodAction, saveP
 import { syncAssignedTasks } from "@/lib/services/plan-timer";
 import { Elapsed } from "./todo-timer";
 import { PlanEditor, type EditorLine } from "./plan-editor";
+import { BillsToday } from "../utility-bills/bills-today";
 import { AlarmClock, ClipboardCheck, FileWarning, IndianRupee, ListTodo, Pause, Play, Send, Check } from "lucide-react";
 
 type SP = Record<string, string | string[] | undefined>;
@@ -116,6 +117,8 @@ export async function MyPlanTab({ ctx, sp }: { ctx: AppContext; sp: SP }) {
       {plan?.escalatedAt && <Notice tone="warn">Your Team Lead escalated this missing EOD on {formatDateTime(plan.escalatedAt, tz)}.</Notice>}
       {plan?.leadEditedAt && !eodFiled && <Notice tone="info">Your Team Lead edited this plan on {formatDateTime(plan.leadEditedAt, tz)}. The list below shows their version.</Notice>}
 
+      {/* Utility bills due / overdue (client, 3 Dec 2026): in the plan every morning until paid. */}
+      {iso === today && <BillsToday ctx={ctx} />}
       {iso === today && !eodFiled && plan && plan.items.length > 0 && (
         <Card title="To-do list" icon={<ListTodo />} padded={false}>
           <p className="border-b border-line px-4 py-3 text-sm text-muted">

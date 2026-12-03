@@ -64,7 +64,7 @@ export default async function ServiceEditPage({ params }: PageProps<"/app/servic
   const { id } = await params;
   const [s, departments, engagements] = await Promise.all([
     prisma.service.findFirst({ where: { id, organizationId: ctx.organization.id } }),
-    prisma.department.findMany({ where: { organizationId: ctx.organization.id }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
+    prisma.department.findMany({ where: { organizationId: ctx.organization.id, forStaff: false }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
     prisma.clientService.findMany({
       where: { serviceId: id, status: "ACTIVE" },
       take: 50,

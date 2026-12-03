@@ -45,6 +45,8 @@ export type AgendaItem = {
   taskId: string | null;
   step: string | null;
   unallocated: boolean;
+  /** Where the line opens (utility bills: the bill), when not the task / client. */
+  href?: string | null;
 };
 
 export type AgendaFilters = { clientId?: string; department?: string; itemId?: string; q?: string };
@@ -170,7 +172,37 @@ export async function agendaBetween(ctx: AppContext, from: Date, to: Date, f: Ag
     }
   }
   for (const n of notices) out.push(noticeItem(n, today));
+  if (!f.itemId && !f.clientId && !f.q && (!f.department || f.department === "Office")) out.push(...(await billItems(ctx, from, to, today)));
   return out.sort(sortItems);
+}
+
+/** Utility bills (tracker, 3 Dec 2026) on the calendar: this cycle and later ones, and cycles paid in the window. */
+async function billItems(ctx: AppContext, from: Date, to: Date, today: Date): Promise<AgendaItem[]> {
+  const { billAgenda, billScope } = await import("./utility-bills");
+  const [cycles, paid] = await Promise.all([
+    billAgenda(ctx, from, to),
+    prisma.utilityBillPayment.findMany({ where: { organizationId: ctx.organization.id, bill: billScope(ctx), dueDate: { gte: from, lte: to } }, select: { id: true, dueDate: true, billId: true, bill: { select: { name: true, accountNumber: true, leadDays: true } } } }),
+  ]);
+  const bills = await prisma.utilityBill.findMany({ where: { id: { in: [...new Set(cycles.map((c) => c.billId))] } }, select: { id: true, leadDays: true, accountNumber: true, maker: { select: { firstName: true, lastName: true } } } });
+  const byId = new Map(bills.map((b) => [b.id, b]));
+  const out: AgendaItem[] = cycles.map((c) => {
+    const b = byId.get(c.billId);
+    const internal = addDays(c.dueDate, -(b?.leadDays ?? 2));
+    return {
+      key: `u-${c.billId}-${toIsoDate(c.dueDate)}`, kind: "utility", due: toIsoDate(c.dueDate), internalDue: toIsoDate(internal), taskDate: null, itemId: null,
+      title: c.name, form: b?.accountNumber ?? null, period: null, department: "Office", clientId: null, client: null,
+      status: !c.current ? "upcoming" : c.dueDate < today ? "overdue" : internal <= today ? "open" : "upcoming",
+      maker: b?.maker ? `${b.maker.firstName} ${b.maker.lastName ?? ""}`.trim() : null, taskId: null, step: null, unallocated: false, href: `/app/utility-bills/${c.billId}`,
+    };
+  });
+  for (const p of paid) {
+    out.push({
+      key: `up-${p.id}`, kind: "utility", due: toIsoDate(p.dueDate), internalDue: toIsoDate(addDays(p.dueDate, -p.bill.leadDays)), taskDate: null, itemId: null,
+      title: p.bill.name, form: p.bill.accountNumber, period: null, department: "Office", clientId: null, client: null, status: "done",
+      maker: null, taskId: null, step: null, unallocated: false, href: `/app/utility-bills/${p.billId}#payments`,
+    });
+  }
+  return out;
 }
 
 /** Filings not done whose internal due date has passed (however old), and unanswered notices past their date. */
@@ -195,7 +227,10 @@ export async function agendaOverdue(ctx: AppContext, f: AgendaFilters = {}): Pro
       select: noticeSelect,
     }),
   ]);
-  return [...entries.map((e) => entryItem(e, today)), ...notices.map((n) => noticeItem(n, today))].sort(sortItems);
+  const bills = !f.itemId && !f.clientId && !f.q && (!f.department || f.department === "Office")
+    ? (await billItems(ctx, addDays(today, -400), addDays(today, -1), today)).filter((i) => i.status === "overdue")
+    : [];
+  return [...entries.map((e) => entryItem(e, today)), ...notices.map((n) => noticeItem(n, today)), ...bills].sort(sortItems);
 }
 
 export type AgendaGroup = {

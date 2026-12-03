@@ -102,6 +102,7 @@ export async function RequestsTab({ ctx }: { ctx: AppContext }) {
             <Item key={r.id}>
               <p className="font-medium">{nameOf(r.employee)} · {inr(Number(r.amount))} · {inr(Number(r.monthlyDeduction))} a month</p>
               <p className="text-xs text-muted">{formatDate(r.createdAt)} · {r.reason}</p>
+              {r.policyProblems.length ? <p className="mt-2 rounded-md bg-warn-bg px-2 py-1 text-xs text-warn">Advance policy: {r.policyProblems.join(" ")}</p> : <p className="mt-2 text-xs text-ok">Meets the advance policy.</p>}
               <div className="mt-2"><AdvanceDecisionForm action={decideAdvanceRequestAction.bind(null, r.id)} amount={Number(r.amount)} emi={Number(r.monthlyDeduction)} startMonth={nextMonth} minMonth={today.slice(0, 7)} /></div>
             </Item>
           ))}

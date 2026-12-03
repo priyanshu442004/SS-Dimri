@@ -28,6 +28,8 @@ export async function getPolicy(organizationId: string) {
     autoAbsentAt: row.autoAbsentAt,
     onsiteRequiredMinutes: row.onsiteRequiredMinutes,
     multiClientSiteMinutes: row.multiClientSiteMinutes,
+    driverReportingTime: row.driverReportingTime,
+    driverDutyMinutes: row.driverDutyMinutes,
   };
   const numbers: PolicyNumbers = {
     lateArrivalsPerHalfDay: row.lateArrivalsPerHalfDay,
@@ -39,6 +41,8 @@ export async function getPolicy(organizationId: string) {
     overtimeMinutesPerDay: row.overtimeMinutesPerDay,
     officeDayMinutes: hhmmToMinutes(row.officeEnd) - hhmmToMinutes(row.officeStart),
     requestMarksPerMonth: row.requestMarksPerMonth,
+    driverOvertimeRate: Number(row.driverOvertimeRate),
+    driverOvertimeStepMinutes: row.driverOvertimeStepMinutes,
   };
   return { row, times, numbers };
 }

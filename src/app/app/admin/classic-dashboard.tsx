@@ -1,7 +1,6 @@
 import Link from "next/link";
 import type { AppContext } from "@/lib/session";
-import { formatDateTime, formatTime, minutesToHhmm, todayDateOnly } from "@/lib/dates";
-import { prisma } from "@/lib/db";
+import { formatDateTime, minutesToHhmm } from "@/lib/dates";
 import { leadOverview, orgOverview } from "@/lib/services/dashboard";
 import { firmAnalytics } from "@/lib/services/analytics";
 import { FirmCharts } from "../chart-sections";
@@ -11,17 +10,18 @@ import { Deadlines, Greeting, ReviewQueue, StatutoryDue, TeamToday } from "../da
 import { teamToday } from "@/lib/services/team-today";
 import { AiAssistant } from "./ai-assistant";
 import { DueCalendarSection } from "../due-calendar-section";
+import { OfficeFooter, WorkSteps } from "../work-steps";
 import { can } from "@/lib/permissions";
+import { MyStrip } from "../my-strip";
 
 const inr = (n: number) => `₹ ${n.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
 
 /** The firm dashboard: the main dashboard for owners and administrators (the AI Reporting login gets the Business 360° dashboard). */
-export async function ClassicDashboard({ ctx, month }: { ctx: AppContext; month?: string | string[] }) {
-  const [o, lead, charts, myAttendance, today] = await Promise.all([
+export async function ClassicDashboard({ ctx, month, steps }: { ctx: AppContext; month?: string | string[]; steps?: string | string[] }) {
+  const [o, lead, charts, today] = await Promise.all([
     orgOverview(ctx),
     leadOverview(ctx, "org"),
     firmAnalytics(ctx),
-    ctx.employee ? prisma.attendanceRecord.findFirst({ where: { employeeId: ctx.employee.id, attendanceDate: todayDateOnly(ctx.organization.timezone) } }) : null,
     teamToday(ctx),
   ]);
   const c = o.clients as Record<string, number>;
@@ -29,8 +29,9 @@ export async function ClassicDashboard({ ctx, month }: { ctx: AppContext; month?
   return (
     <>
       {<Greeting ctx={ctx} subtitle={`${ctx.role === "OWNER" ? "Firm owner" : "Administrator"} dashboard · ${ctx.organization.tradeName}`} />}
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-3"><div className="min-w-60 flex-1 sm:max-w-sm"><Stat label="My attendance" value={myAttendance?.timeIn ? (myAttendance.timeOut ? "Done for today" : `In ${formatTime(myAttendance.timeIn, ctx.organization.timezone)}`) : "Not marked"} hint={myAttendance?.timeIn ? undefined : "Open to mark in"} href="/app/attendance" icon={<CalendarCheck2 />} tone={myAttendance?.timeIn ? "ok" : "warn"} /></div><AiAssistant chat={can(ctx, "assistant.use")} /></div>
+      <MyStrip ctx={ctx}><AiAssistant chat={can(ctx, "assistant.use")} /></MyStrip>
       <DueCalendarSection ctx={ctx} month={month} />
+      <WorkSteps ctx={ctx} flow={typeof steps === "string" ? steps : undefined} hrefFor={(k) => `/app/admin?steps=${k}`} />
       {section("Needs attention")}
       <div className="mb-8 grid grid-cols-2 gap-3 md:grid-cols-4">
         <Stat label="Clients pending approval" value={c.PENDING_APPROVAL ?? 0} href="/app/clients?status=PENDING_APPROVAL" icon={<Building2 />} tone={c.PENDING_APPROVAL ? "warn" : "neutral"} />
@@ -73,6 +74,7 @@ export async function ClassicDashboard({ ctx, month }: { ctx: AppContext; month?
           <p className="mt-4 text-xs"><Link href="/app/settings?tab=audit" className="font-medium text-muted underline-offset-2 hover:text-ink hover:underline">Full audit log →</Link></p>
         </Card>
       </div>
+      <OfficeFooter ctx={ctx} />
     </>
   );
 }

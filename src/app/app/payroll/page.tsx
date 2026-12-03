@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { advancePolicyProblems } from "@/lib/domain/advance";
 import { DeleteFileButton } from "@/components/delete-file-button";
 import { canDeleteFiles } from "@/lib/services/file-removal";
 import { IndianRupee, TrendingUp, Wallet } from "lucide-react";
@@ -7,7 +8,7 @@ import { requireCapability } from "@/lib/session";
 import { dateOnly, formatDate, formatDateTime, isoDateInTz, minutesToHhmm, toIsoDate } from "@/lib/dates";
 import { payrollForMonth, salaryHistory, salaryOverview, salaryScope, validMonth, type PayrollRow } from "@/lib/services/payroll";
 import { advanceRequestsWaiting, myAdvanceRequests } from "@/lib/services/claims";
-import { advancesOf, conveyanceClientOptions, conveyanceForMonth, conveyanceSheet, isOwnVehicle, monthLabel, myConveyance } from "@/lib/services/claims";
+import { advancesOf, advanceStanding, conveyanceClientOptions, conveyanceForMonth, conveyanceSheet, isOwnVehicle, monthLabel, myConveyance } from "@/lib/services/claims";
 import { prisma } from "@/lib/db";
 import { ActionButton } from "@/components/action-button";
 import { Badge, Card, DetailList, DownloadButton, EmptyState, Notice, PageHeader, Stat, StatusBadge, TabNav, Table, Td, Th } from "@/components/ui";
@@ -120,7 +121,9 @@ export default async function PayrollPage({ searchParams }: PageProps<"/app/payr
           [perDayLabel ? "Per-day rate (salary ÷ days in month)" : "Per-day rate", inr(r.pay.perDay)],
           ["Days counted so far / payable", `${s.countedDays} / ${s.payableDays}`],
           ["Pay for payable days", inr(r.pay.basePay)],
-          [`Approved overtime (${minutesToHhmm(s.overtimeMinutes)})`, r.pay.overtimePay ? `+ ${inr(r.pay.overtimePay)}` : "—"],
+          ...(r.pay.driverOvertimeMinutes
+            ? [[`Driver overtime (${minutesToHhmm(r.pay.driverOvertimeMinutes)} beyond the duty, paid per hour)`, `+ ${inr(r.pay.driverOvertimePay)}`] as [string, string]]
+            : [[`Approved overtime (${minutesToHhmm(s.overtimeMinutes)})`, r.pay.overtimePay ? `+ ${inr(r.pay.overtimePay)}` : "—"] as [string, string]]),
           [`No-leave bonus${r.pay.bonusDays ? ` (${days(r.pay.bonusDays)})` : ""}`, r.pay.bonus ? `+ ${inr(r.pay.bonus)}` : s.leaveTaken >= 2 ? "Not this month (2 or more days of leave)" : "Added when the month is complete (2 days with no leave, 1 day with one)"],
           [`Worked on Sunday / holiday (approved)${s.extraDays ? ` · ${days(s.extraDays)}` : ""}`, r.pay.extraPay ? `+ ${inr(r.pay.extraPay)}` : "—"],
           [`Salary for ${r.pay.payableDaysTotal} payable days (on the slip: payable + overtime + bonus + extra days)`, inr(r.pay.salaryForDays)],
@@ -190,7 +193,16 @@ export default async function PayrollPage({ searchParams }: PageProps<"/app/payr
   /** Own advances with deductions and balance, and the request form (tracker S.No. 126). */
   async function MyAdvances() {
     if (!ctx.employee) return null;
-    const [rows, requests] = await Promise.all([advancesOf(ctx.organization.id, ctx.employee.id, month), myAdvanceRequests(ctx)]);
+    const [rows, requests, standing] = await Promise.all([advancesOf(ctx.organization.id, ctx.employee.id, month), myAdvanceRequests(ctx), advanceStanding(ctx.organization.id, ctx.employee.id, ctx.organization.timezone)]);
+    const pol = standing.policy;
+    const policyLines = [
+      pol.minServiceMonths > 0 && `at least ${pol.minServiceMonths} months of service`,
+      standing.limit !== null && `up to ${inr(standing.limit)}`,
+      pol.maxInstalments > 0 && `repaid in at most ${pol.maxInstalments} monthly instalments`,
+      pol.maxEmiPercent > 0 && `monthly deduction at most ${pol.maxEmiPercent}% of salary`,
+      pol.oneOpenOnly && "one advance at a time",
+    ].filter(Boolean) as string[];
+    const blockers = advancePolicyProblems(pol, { amount: 1, monthlyDeduction: 1, monthlySalary: standing.monthlySalary, serviceMonths: standing.serviceMonths, openBalance: standing.openBalance });
     const waiting = requests.find((r) => r.status === "PENDING");
     const balance = rows.filter((a) => !a.settled).reduce((t, a) => t + a.balanceAfter, 0);
     return (
@@ -209,7 +221,10 @@ export default async function PayrollPage({ searchParams }: PageProps<"/app/payr
         <div className="grid gap-6 border-t border-line p-4 lg:grid-cols-2">
           <div>
             <h3 className="mb-2 text-sm font-semibold">Request an advance</h3>
-            {waiting ? <Notice tone="info">Your request for {inr(Number(waiting.amount))} ({inr(Number(waiting.monthlyDeduction))} a month) is waiting for an administrator.</Notice> : <AdvanceRequestForm action={requestAdvanceAction} />}
+            {policyLines.length > 0 && <p className="mb-2 text-xs text-muted">Advance policy: {policyLines.join(" · ")}. The ERP checks this before your request goes to an administrator.</p>}
+            {waiting ? <Notice tone="info">Your request for {inr(Number(waiting.amount))} ({inr(Number(waiting.monthlyDeduction))} a month) is waiting for an administrator.</Notice>
+              : blockers.length ? <Notice tone="warn">{blockers.join(" ")}</Notice>
+              : <AdvanceRequestForm action={requestAdvanceAction} />}
           </div>
           <div>
             <h3 className="mb-2 text-sm font-semibold">My requests</h3>
@@ -267,7 +282,7 @@ export default async function PayrollPage({ searchParams }: PageProps<"/app/payr
                   <Td>{s.lateHalfDays} / {s.earlyHalfDays}</Td>
                   <Td className={s.unpaidDays ? "font-medium text-danger" : ""}>{s.unpaidDays}</Td>
                   <Td>{s.payableDays}</Td>
-                  <Td className="text-xs">{s.overtimeMinutes ? <>{minutesToHhmm(s.overtimeMinutes)}<div>{inr(r.pay.overtimePay)}</div></> : "—"}</Td>
+                  <Td className="text-xs">{r.pay.driverOvertimeMinutes ? <>{minutesToHhmm(r.pay.driverOvertimeMinutes)}<div>{inr(r.pay.driverOvertimePay)}</div><div className="text-muted">driver, per hour</div></> : s.overtimeMinutes ? <>{minutesToHhmm(s.overtimeMinutes)}<div>{inr(r.pay.overtimePay)}</div></> : "—"}</Td>
                   <Td className="text-xs">{r.pay.bonus ? inr(r.pay.bonus) : "—"}{r.pay.extraPay ? <div>+{inr(r.pay.extraPay)} ({r.pay.extraDays} d)</div> : null}</Td>
                   <Td className="text-xs">{r.pay.conveyance ? inr(r.pay.conveyance) : "—"}</Td>
                   <Td className="text-xs">{r.pay.advanceDeduction ? <span className="text-danger">−{inr(r.pay.advanceDeduction)}</span> : "—"}{r.advanceBalance ? <div className="text-muted">bal. {inr(r.advanceBalance)}</div> : null}</Td>
@@ -430,7 +445,8 @@ export default async function PayrollPage({ searchParams }: PageProps<"/app/payr
                   <li key={r.id} className="rounded-md border border-line p-3 text-sm">
                     <p className="font-medium">{r.employee.firstName} {r.employee.lastName ?? ""} · {inr(Number(r.amount))} · {inr(Number(r.monthlyDeduction))} a month</p>
                     <p className="text-xs text-muted">{formatDate(r.createdAt)} · {r.reason}</p>
-                    <div className="mt-2"><AdvanceDecisionForm action={decideAdvanceRequestAction.bind(null, r.id)} amount={Number(r.amount)} emi={Number(r.monthlyDeduction)} startMonth={nextMonth} minMonth={today.slice(0, 7)} /></div>
+                    {r.policyProblems.length ? <p className="mt-2 rounded-md bg-warn-bg px-2 py-1 text-xs text-warn">Advance policy: {r.policyProblems.join(" ")}</p> : <p className="mt-2 text-xs text-ok">Meets the advance policy.</p>}
+              <div className="mt-2"><AdvanceDecisionForm action={decideAdvanceRequestAction.bind(null, r.id)} amount={Number(r.amount)} emi={Number(r.monthlyDeduction)} startMonth={nextMonth} minMonth={today.slice(0, 7)} /></div>
                   </li>
                 ))}
               </ul>

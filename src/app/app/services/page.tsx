@@ -74,13 +74,16 @@ async function toggleActive(id: string, value: boolean): Promise<ActionState> {
 export default async function ServicesAdminPage() {
   const ctx = await requireCapability("services.manage");
   const [departments, services] = await Promise.all([
-    prisma.department.findMany({ where: { organizationId: ctx.organization.id }, orderBy: [{ code: "asc" }, { name: "asc" }], include: { _count: { select: { services: true } } } }),
+    prisma.department.findMany({ where: { organizationId: ctx.organization.id }, orderBy: [{ code: "asc" }, { name: "asc" }], include: { _count: { select: { services: true, employees: true } } } }),
     prisma.service.findMany({
       where: { organizationId: ctx.organization.id },
       orderBy: [{ serviceCode: "asc" }, { name: "asc" }],
       include: { department: { select: { name: true } }, _count: { select: { clientServices: true } } },
     }),
   ]);
+  // Staff departments (3 Dec 2026) are the list on the employee record; the rest are the work areas of the services.
+  const staffDepartments = departments.filter((d) => d.forStaff);
+  const workAreas = departments.filter((d) => !d.forStaff);
   return (
     <>
       <PageHeader icon={<Briefcase />}
@@ -115,10 +118,24 @@ export default async function ServicesAdminPage() {
         </Table>
       </Card>
       <div className="grid gap-6 lg:grid-cols-2">
-        <Card title="Add service"><ServiceForm action={createService} departments={departments.map((d) => ({ value: d.id, label: d.name }))} /></Card>
-        <Card title={`Departments (${departments.length})`}>
+        <div className="space-y-6">
+          <Card title={`Staff departments (${staffDepartments.length})`}>
+            <p className="mb-2 text-xs text-muted">The department on each employee record, in reports and filters. Backend Team, Multi-Client Visit Team, Outsourcing – Full Time and Driver also set the person&apos;s team (working hours).</p>
+            <ul className="divide-y divide-line text-sm">
+              {staffDepartments.map((d) => (
+                <li key={d.id} className="flex items-center justify-between gap-2 py-2">
+                  <span><span className="font-mono text-xs text-muted">{d.code}</span> <span className="font-medium">{d.name}</span></span>
+                  <Link href={`/app/employees?department=${d.id}`} className="text-xs text-brand-700 hover:underline">{d._count.employees} {d._count.employees === 1 ? "person" : "people"}</Link>
+                </li>
+              ))}
+            </ul>
+          </Card>
+          <Card title="Add service"><ServiceForm action={createService} departments={workAreas.map((d) => ({ value: d.id, label: d.name }))} /></Card>
+        </div>
+        <Card title={`Work areas of the services (${workAreas.length})`}>
+          <p className="mb-2 text-xs text-muted">GST, TDS, Income Tax … — which area a service and its compliances belong to.</p>
           <ul className="mb-4 divide-y divide-line text-sm">
-            {departments.map((d) => (
+            {workAreas.map((d) => (
               <li key={d.id} className="flex items-start justify-between gap-2 py-2">
                 <span><span className="font-mono text-xs text-muted">{d.code}</span> <span className="font-medium">{d.name}</span>{d.scope && <span className="block text-xs text-muted">{d.scope}</span>}</span>
                 <span className="flex shrink-0 items-center gap-2">

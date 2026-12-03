@@ -250,8 +250,8 @@ export function MyDay({ ctx, data, withDue }: { ctx: AppContext; data: Mine; wit
           {data.rulesPending && <Link href="/app/rules" className="block rounded-xl border border-info/30 bg-info-bg px-4 py-3 text-sm text-info hover:underline">Please read and accept the <strong>Leave, Timing and Office Decorum rules</strong>.</Link>}
         </div>
       )}
-      <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Stat label="Attendance today" value={absentByErp ? "Absent" : marked ? (data.attendance!.timeOut ? "Done" : `In ${formatTime(data.attendance!.timeIn, tz)}`) : "Not marked"} hint={absentByErp ? "Marked by the ERP" : marked ? undefined : "Mark in with your location"} href="/app/attendance" icon={<CalendarCheck2 />} tone={absentByErp ? "danger" : marked ? "ok" : "warn"} />
+      <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-3">
+        {/* Attendance today is in the "My attendance" tile at the top of every dashboard (MyStrip). */}
         {plan ? (
           <Stat label={`Morning plan (by ${data.morningPlanBy})`} value={plan.plan?.planSubmittedAt ? (plan.plan.approvedAt ? "Approved" : "Sent") : "Not sent"} hint={plan.plan?.planSubmittedAt ? (plan.planLate ? "Sent late" : `at ${formatTime(plan.plan.planSubmittedAt, tz)}`) : "Enter today's tasks"} href="/app/timesheet?tab=plan" icon={<NotebookPen />} tone={plan.plan?.planSubmittedAt ? (plan.planLate ? "warn" : "ok") : new Date() > plan.planDueBy ? "danger" : "warn"} />
         ) : (

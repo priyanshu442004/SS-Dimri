@@ -1,3 +1,4 @@
+import { employeeScope } from "@/lib/hierarchy";
 import Link from "next/link";
 import { prisma } from "@/lib/db";
 import { can } from "@/lib/permissions";
@@ -37,7 +38,7 @@ export default async function SearchPage({ searchParams }: PageProps<"/app/searc
     }),
     can(ctx, "employees.view")
       ? prisma.employee.findMany({
-          where: { organizationId: ctx.organization.id, OR: [{ firstName: text }, { lastName: text }, { permanentEmployeeCode: text }, { temporaryEmployeeCode: text }] },
+          where: { AND: [employeeScope(ctx), { OR: [{ firstName: text }, { lastName: text }, { permanentEmployeeCode: text }, { temporaryEmployeeCode: text }] }] },
           take: 10,
           orderBy: { firstName: "asc" },
           select: { id: true, firstName: true, lastName: true, permanentEmployeeCode: true, designation: { select: { name: true } } },

@@ -6,6 +6,7 @@ import { hhmmToMinutes, todayDateOnly } from "@/lib/dates";
 import { daySchedule, hhmm, TEAM_WORDS, teamOf, TEAMS, WORK_LOCATION_WORDS, WORK_LOCATIONS, type Schedule, type ScheduleOwner } from "@/lib/domain/attendance-policy";
 import { lunchAllowanceMinutes } from "@/lib/domain/attendance-extras";
 import type { AppContext } from "@/lib/session";
+import { can } from "@/lib/permissions";
 import { audit } from "./audit";
 import { notifyEmployees } from "./notifications";
 import { actsAsLeadFor, getPolicy, leadScopeIds, scheduleOf, type Policy } from "./office-rules";
@@ -36,6 +37,16 @@ export async function setSchedule(ctx: AppContext, v: z.infer<typeof scheduleSch
   const policy = await getPolicy(ctx.organization.id);
   const places = WORK_LOCATIONS.filter((l) => v["places[]"].includes(l));
   const outsourcing = v.team === "ONSITE";
+  const isDriver = v.team === "DRIVER";
+  // Driver policy (3 Dec 2026): only Admin / Management set or change a driver's timing.
+  const current = await prisma.employee.findFirst({ where: { id: v.employeeId, organizationId: ctx.organization.id }, select: { attendanceProfile: true } });
+  if ((isDriver || current?.attendanceProfile === "DRIVER") && !can(ctx, "attendance.reporting_time")) {
+    throw new BusinessRuleError("Only an administrator can set or change a driver's timing.");
+  }
+  if (isDriver && v.siteReportingTime) {
+    const start = hhmmToMinutes(v.siteReportingTime);
+    if (start < 4 * 60 || start > 14 * 60) throw new BusinessRuleError("Choose a reporting time between 04:00 and 14:00.");
+  }
   if (outsourcing) {
     if (!v.siteName?.trim()) throw new BusinessRuleError("Enter the client they work at.");
     if (!v.siteReportingTime) throw new BusinessRuleError("Enter the client's opening time.");
@@ -43,7 +54,7 @@ export async function setSchedule(ctx: AppContext, v: z.infer<typeof scheduleSch
     if (start < 6 * 60 || start > 14 * 60) throw new BusinessRuleError("Choose an opening time between 06:00 and 14:00.");
     if (start + policy.times.onsiteRequiredMinutes > 23 * 60 + 59) throw new BusinessRuleError("The day would end after midnight. Choose an earlier time.");
   }
-  const owner = { attendanceProfile: v.team, siteReportingTime: outsourcing ? v.siteReportingTime! : null };
+  const owner = { attendanceProfile: v.team, siteReportingTime: outsourcing ? v.siteReportingTime! : isDriver ? v.siteReportingTime ?? null : null };
   await prisma.$transaction(async (tx) => {
     await tx.employee.update({
       where: { id: emp.id },

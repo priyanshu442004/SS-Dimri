@@ -164,9 +164,9 @@ export function RequestDecisionForm({ action, late, approveLabel, rejectLabel }:
 const toHhmm = (min: number) => `${String(Math.floor((((min % 1440) + 1440) % 1440) / 60)).padStart(2, "0")}:${String(((min % 60) + 60) % 60).padStart(2, "0")}`;
 
 type Place = "OFFICE" | "CLIENT_OFFICE" | "CLIENT_VISIT";
-type Team = "STANDARD" | "ONSITE" | "MULTI_CLIENT";
+type Team = "STANDARD" | "ONSITE" | "MULTI_CLIENT" | "DRIVER";
 /** Where each team marks in unless the Team Lead ticks otherwise. */
-const TEAM_PLACES: Record<Team, Place[]> = { STANDARD: ["OFFICE"], ONSITE: ["CLIENT_OFFICE"], MULTI_CLIENT: ["OFFICE", "CLIENT_OFFICE", "CLIENT_VISIT"] };
+const TEAM_PLACES: Record<Team, Place[]> = { STANDARD: ["OFFICE"], ONSITE: ["CLIENT_OFFICE"], MULTI_CLIENT: ["OFFICE", "CLIENT_OFFICE", "CLIENT_VISIT"], DRIVER: ["OFFICE"] };
 
 /**
  * Team timings (2 Dec 2026): first the team, which decides the hours; for the outsourcing team also the
@@ -174,7 +174,7 @@ const TEAM_PLACES: Record<Team, Place[]> = { STANDARD: ["OFFICE"], ONSITE: ["CLI
  */
 type ScheduleDefaults = { employeeId?: string; team?: Team; places?: Place[]; time?: string; site?: string };
 
-export function ScheduleForm({ action, employees, defaults, current = {}, teams, outsourcingMinutes, clientsByEmployee = {}, labels }: {
+export function ScheduleForm({ action, employees, defaults, current = {}, teams, outsourcingMinutes, driver, clientsByEmployee = {}, labels }: {
   action: Act; employees: Option[];
   defaults?: ScheduleDefaults;
   /** Each team member's present settings: picking someone shows what is set for them now. */
@@ -183,6 +183,8 @@ export function ScheduleForm({ action, employees, defaults, current = {}, teams,
   teams: { value: Team; label: string; hint: string }[];
   /** Length of the outsourcing team's day (minutes). */
   outsourcingMinutes: number;
+  /** Drivers: regular duty (minutes) and the firm's usual driver reporting time. Absent = this person may not set drivers. */
+  driver?: { minutes: number; usual: string };
   /** Each team member's allocated clients for the client list (tracker S.No. 124: only allocated clients). */
   clientsByEmployee?: Record<string, PlaceClient[]>;
   labels: Record<Place, string>;
@@ -194,9 +196,9 @@ export function ScheduleForm({ action, employees, defaults, current = {}, teams,
   const [places, setPlaces] = useState<Place[]>(defaults?.places?.length ? defaults.places : TEAM_PLACES[defaults?.team ?? "STANDARD"]);
   const [time, setTime] = useState(defaults?.time ?? "10:00");
   const [hh, mm] = time.split(":").map(Number);
-  const ends = Number.isFinite(hh) ? toHhmm(hh * 60 + (mm || 0) + outsourcingMinutes) : null;
+  const ends = Number.isFinite(hh) ? toHhmm(hh * 60 + (mm || 0) + (team === "DRIVER" && driver ? driver.minutes : outsourcingMinutes)) : null;
   const toggle = (p: Place) => setPlaces((xs) => (xs.includes(p) ? xs.filter((x) => x !== p) : [...xs, p]));
-  const pickTeam = (t: Team) => { setTeam(t); setPlaces(TEAM_PLACES[t]); };
+  const pickTeam = (t: Team) => { setTeam(t); setPlaces(TEAM_PLACES[t]); if (t === "DRIVER" && driver) setTime(current[employeeId]?.team === "DRIVER" && current[employeeId]?.time ? current[employeeId]!.time! : driver.usual); };
   return (
     <ActionForm action={action}>
       <SelectField label="Team member" name="employeeId" required options={employees} value={employeeId} onChange={(e) => {
@@ -227,6 +229,12 @@ export function ScheduleForm({ action, employees, defaults, current = {}, teams,
           <TextField label="Client's opening time" name="siteReportingTime" type="time" required value={time} onChange={(e) => setTime(e.target.value)} hint={ends ? `Day: ${time}–${ends}` : undefined} />
         </div>
       )}
+      {team === "DRIVER" && driver && (
+        <div className="rounded-lg border border-line p-3">
+          <TextField label="Usual reporting time" name="siteReportingTime" type="time" required value={time} onChange={(e) => setTime(e.target.value)}
+            hint={ends ? `Duty ${time}–${ends} (${Math.round((driver.minutes / 60) * 100) / 100} h). Every hour after that is overtime, paid automatically. To change one day only (late-night duty), use “Reporting time for a day” below.` : undefined} />
+        </div>
+      )}
       <fieldset>
         <legend className="mb-1.5 text-sm font-medium">Marks in at</legend>
         <div className="flex flex-wrap gap-2">
@@ -252,6 +260,21 @@ export function LunchShiftForm({ action, employees, defaultTime }: { action: Act
         <TextField label="Lunch from" name="lunchAt" type="time" required defaultValue={defaultTime} />
       </div>
       <SubmitButton>Move today&apos;s lunch</SubmitButton>
+    </ActionForm>
+  );
+}
+
+/** Driver policy (3 Dec 2026): Admin / Management move one person's reporting time for one day, with the reason. */
+export function ReportingOverrideForm({ action, employees, defaultDate }: { action: Act; employees: Option[]; defaultDate: string }) {
+  return (
+    <ActionForm action={action} resetOnSuccess>
+      <SelectField label="Person" name="employeeId" required options={employees} />
+      <div className="grid gap-3 sm:grid-cols-2">
+        <TextField label="Date" name="workDate" type="date" required defaultValue={defaultDate} />
+        <TextField label="New reporting time" name="reportingTime" type="time" required defaultValue="11:00" />
+      </div>
+      <TextArea label="Reason" name="reason" rows={2} required placeholder="e.g. Late-night duty on 3 Dec — dropped Sir home at 11:30 pm" />
+      <SubmitButton>Change reporting time</SubmitButton>
     </ActionForm>
   );
 }

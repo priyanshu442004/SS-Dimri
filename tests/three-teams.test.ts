@@ -92,11 +92,12 @@ describe("Multi-client visit team: office 9 h; 8 h 30 min on a client day", () =
 });
 
 describe("team names and choices: only the three teams", () => {
-  it("three choices with their hours", () => {
+  it("the three teams with their hours, and drivers (3 Dec 2026)", () => {
     expect(teamOptions(TIMES).map((o) => o.label)).toEqual([
       "Backend team — office 09:30–18:30 (9 h)",
       "Outsourcing team — 9 h from the client's opening time",
       "Multi-client visit team — office 09:30–18:30; 8 h 30 min on a day at a client",
+      "Driver — 10 h duty from 09:30; overtime after that",
     ]);
     expect(teamHoursText("MULTI_CLIENT", { ...TIMES, multiClientSiteMinutes: 480 })).toContain("8 h on a day at a client");
   });

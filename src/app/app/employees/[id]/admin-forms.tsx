@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { ActionForm, SelectField, SubmitButton, TextArea, TextField, type FormState } from "@/components/form";
 import { PeoplePicker } from "@/components/pickers";
 
@@ -36,15 +37,23 @@ export function AccessForm({
   departments,
   colleagues,
   teams,
+  canDriver,
 }: {
   action: Act;
   defaults: { role: string; status: string; designationId: string; departmentId: string; employmentStatus: string; attendanceProfile: string; managerIds: string[] };
-  /** The three teams with their hours (2 Dec 2026). */
+  /** The teams with their hours (2 Dec 2026; Driver 3 Dec 2026). */
   teams: Option[];
   designations: Option[];
-  departments: Option[];
+  /** Staff departments; `team` = the team that department decides (3 Dec 2026). */
+  departments: (Option & { team?: string })[];
   colleagues: Option[];
+  /** May set someone as a driver (administrators). */
+  canDriver?: boolean;
 }) {
+  const [departmentId, setDepartmentId] = useState(defaults.departmentId);
+  const [team, setTeam] = useState(defaults.attendanceProfile);
+  const decided = departments.find((d) => d.value === departmentId)?.team;
+  const blocked = decided === "DRIVER" && !canDriver && defaults.attendanceProfile !== "DRIVER";
   return (
     <ActionForm action={action}>
       <SelectField label="System role" name="role" placeholder={null} defaultValue={defaults.role} options={[
@@ -54,13 +63,16 @@ export function AccessForm({
         { value: "ACTIVE", label: "Active" }, { value: "DISABLED", label: "Disabled (cannot sign in)" },
       ]} />
       <SelectField label="Designation" name="designationId" defaultValue={defaults.designationId} options={designations} />
-      <SelectField label="Department" name="departmentId" defaultValue={defaults.departmentId} options={departments} />
+      <SelectField label="Department" name="departmentId" value={departmentId} options={departments.map(({ value, label }) => ({ value, label }))}
+        onChange={(e) => { const id = e.target.value; setDepartmentId(id); const t = departments.find((d) => d.value === id)?.team; if (t) setTeam(t); }}
+        hint={blocked ? "Only an administrator can make someone a driver." : decided ? "This department sets the team below." : undefined} />
       <SelectField label="Employment status" name="employmentStatus" placeholder={null} defaultValue={defaults.employmentStatus} options={[
         { value: "PROBATION", label: "Probation" }, { value: "ACTIVE", label: "Active" },
       ]} />
-      <SelectField label="Team" name="attendanceProfile" placeholder={null} defaultValue={defaults.attendanceProfile}
-        hint="Decides the working hours. The client's timing is set in Attendance → Team timings."
+      <SelectField label="Team" name="attendanceProfile" placeholder={null} value={team} onChange={(e) => setTeam(e.target.value)} disabled={!!decided}
+        hint={decided ? "Set by the department. Decides the working hours." : "Decides the working hours. The client's timing is set in Attendance → Team timings."}
         options={teams} />
+      {decided && <input type="hidden" name="attendanceProfile" value={team} />}
       <PeoplePicker label="Whom to report (select one or more)" name="managerIds[]" options={colleagues} defaultValue={defaults.managerIds} />
       <SubmitButton>Save</SubmitButton>
     </ActionForm>

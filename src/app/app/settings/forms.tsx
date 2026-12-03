@@ -114,6 +114,26 @@ export function PolicyForm({ action, d }: { action: Act; d: D }) {
         {n("Fine for a Team Lead not escalating (₹)", "leadPenaltyRupees")}
       </fieldset>
       <fieldset className="grid gap-3 sm:grid-cols-3">
+        <legend className="mb-2 text-sm font-semibold">Drivers: duty and overtime</legend>
+        {t("Drivers' usual reporting time", "driverReportingTime", "A driver's own time can be set in Attendance → Team timings; one day's time in “Reporting time for a day”")}
+        <TextField label="Regular duty (hours)" name="driverDutyHours" type="number" step="0.5" min={4} max={16} defaultValue={d.driverDutyMinutes ? String(Number(d.driverDutyMinutes) / 60) : "10"} hint="Overtime starts after this many hours from check-in" />
+        {n("Overtime rate (₹ per hour)", "driverOvertimeRate", "Paid automatically from check-in / check-out; no request needed", "1")}
+        <SelectField label="Count overtime in" name="driverOvertimeStepMinutes" placeholder={null} defaultValue={d.driverOvertimeStepMinutes || "30"} options={[
+          { value: "60", label: "Completed hours only" }, { value: "30", label: "Completed half hours" }, { value: "15", label: "Completed quarter hours" }, { value: "1", label: "Exact minutes" },
+        ]} hint="Part of an hour: e.g. 1 h 40 min counts 1.5 h with half hours" />
+      </fieldset>
+      <fieldset className="grid gap-3 sm:grid-cols-3">
+        <legend className="mb-2 text-sm font-semibold">Advance policy (checked before a request goes for approval)</legend>
+        {n("Minimum service (months)", "advanceMinServiceMonths", "0 = anyone may ask")}
+        {n("Maximum, as times the monthly salary", "advanceMaxTimesSalary", "1 = up to one month's salary; blank = no limit", "0.5")}
+        {n("Maximum amount (₹)", "advanceMaxAmount", "Blank = no fixed limit")}
+        {n("Most monthly instalments", "advanceMaxInstalments", "Amount ÷ monthly deduction may not need more months than this; 0 = no limit")}
+        {n("Monthly deduction at most (% of salary)", "advanceMaxEmiPercent", "0 = no limit")}
+        <SelectField label="Only one open advance at a time" name="advanceOneOpenOnly" placeholder={null} defaultValue={d.advanceOneOpenOnly === "on" ? "yes" : "no"} options={[
+          { value: "yes", label: "Yes — finish the open advance first" }, { value: "no", label: "No" },
+        ]} />
+      </fieldset>
+      <fieldset className="grid gap-3 sm:grid-cols-3">
         <legend className="mb-2 text-sm font-semibold">Conveyance and salary</legend>
         {n("Conveyance rate per km (₹, own vehicle)", "conveyanceRatePerKm", "SSDA conveyance sheet: ₹4.50 a km", "0.05")}
         {n("Salary paid on (day of next month)", "salaryPayDay", "Shown on the salary slip, e.g. 10 = paid on the 10th")}

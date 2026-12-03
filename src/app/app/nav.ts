@@ -16,6 +16,9 @@ const ITEMS: (NavItem & { cap?: Capability })[] = [
   { href: "/app/observations", label: "Client observations", icon: "message", section: "Clients", cap: "observations.use" },
   { href: "/app/reports/clients", label: "Client reports", icon: "chart", section: "Clients", cap: "reports.client" },
   { href: "/app/dues", label: "Fees & dues", icon: "wallet", section: "Clients", cap: "dues.manage" },
+  // Trackers menu (tracker S.No. 133): returns & compliances step by step, and the utility bill tracker.
+  { href: "/app/trackers", label: "Trackers", icon: "list", section: "Trackers", cap: "tasks.use" },
+  { href: "/app/utility-bills", label: "Utility bills", icon: "receipt", section: "Trackers", cap: "utilities.manage" },
   { href: "/app/allocations", label: "Team allocation", icon: "users", section: "Work", cap: "allocations.use" },
   // Tracker S.No. 105, 106, 128: bulk allocation, transfer of clients and temporary handover, one click away.
   { href: "/app/allocations/bulk", label: "Bulk allocate / transfer", icon: "users", section: "Work", cap: "allocations.manage" },
@@ -35,9 +38,10 @@ const ITEMS: (NavItem & { cap?: Capability })[] = [
   { href: "/app/settings", label: "Settings", icon: "settings", section: "Setup", cap: "org.manage" },
 ];
 
-export function navFor(member: Member, awaitingApproval: boolean, hasEmployee: boolean): NavItem[] {
+export function navFor(member: Member, awaitingApproval: boolean, hasEmployee: boolean, extra: { bills?: boolean } = {}): NavItem[] {
   if (awaitingApproval) return [{ href: "/app/onboarding", label: "My onboarding", icon: "id", section: "Getting started" }];
-  const items = ITEMS.filter((i) => !i.cap || can(member, i.cap));
+  // Utility bills: also for anyone who is Maker, Checker or Owner of a bill.
+  const items = ITEMS.filter((i) => !i.cap || can(member, i.cap) || (i.href === "/app/utility-bills" && extra.bills));
   const after = items.findIndex((i) => i.href === "/app/notifications") + 1;
   items.splice(after, 0, { href: "/app/profile", label: "My profile", icon: "id", section: "Overview" });
   if (hasEmployee) items.splice(after + 1, 0, { href: "/app/onboarding", label: "My employee record", icon: "file", section: "Overview" });

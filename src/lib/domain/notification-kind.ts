@@ -19,6 +19,7 @@ const OBSERVATION_TYPES = new Set([
   "task.overdue",
   "compliance.escalated",
   "employee.memo",
+  "utility.overdue",
 ]);
 
 export type NotificationTab = "notifications" | "observations";

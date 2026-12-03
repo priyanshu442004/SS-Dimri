@@ -1,4 +1,5 @@
 import { TYPES_OF_WORK } from "./tracker";
+import { STAFF_DEPARTMENTS } from "./staff-departments";
 import type { Prisma } from "@/generated/prisma/client";
 import master from "../../../prisma/data/ssda-master-data.json";
 
@@ -43,7 +44,12 @@ export async function createOrganizationDefaults(tx: Prisma.TransactionClient, o
     })),
     skipDuplicates: true,
   });
-  const departments = await tx.department.findMany({ where: { organizationId }, select: { id: true, name: true } });
+  // Staff departments (3 Dec 2026): the list on the employee record.
+  await tx.department.createMany({
+    data: STAFF_DEPARTMENTS.map((d) => ({ organizationId, code: d.code, name: d.name, forStaff: true })),
+    skipDuplicates: true,
+  });
+  const departments = await tx.department.findMany({ where: { organizationId, forStaff: false }, select: { id: true, name: true } });
   const deptByName = new Map(departments.map((d) => [d.name.toLowerCase(), d.id]));
   await tx.service.createMany({
     data: master.services.map((s) => ({

@@ -1,4 +1,5 @@
 import "server-only";
+import { overridesOn } from "./reporting-overrides";
 import { prisma } from "@/lib/db";
 import { hhmmToMinutes, minutesOfDayInTz, todayDateOnly, zonedDateTime, toIsoDate } from "@/lib/dates";
 import type { AppContext } from "@/lib/session";
@@ -34,6 +35,7 @@ export async function teamToday(ctx: AppContext) {
     prisma.attendanceRequest.findMany({ where: { employeeId: { in: ids }, requestDate: day, kind: "WEEKLY_OFF", status: "APPROVED" }, select: { employeeId: true } }),
   ]);
   const weeklyOff = new Set(weeklyOffs.map((w) => w.employeeId));
+  const revised = await overridesOn(ctx.organization.id, day, ids);
   const recBy = new Map(records.map((r) => [r.employeeId, r]));
   const onLeave = new Set(leaves.map((l) => l.employeeId));
   const planned = new Set(plans.map((p) => p.employeeId));
@@ -42,12 +44,12 @@ export async function teamToday(ctx: AppContext) {
   let notIn = 0, late = 0, absent = 0, present = 0, staying = 0, noPlan = 0;
   for (const e of employees) {
     const r = recBy.get(e.id);
-    const s = scheduleOf(policy, e, r);
+    const s = scheduleOf(policy, { ...e, reportingOverride: revised.get(e.id) ?? null }, r);
     if (r?.timeIn) {
       present++;
       const t = timesOfDay({ timeIn: r.timeIn, timeOut: null }, iso, s, policy.numbers.veryLateAfterMinutes, tz);
       if (t.lateBand === "LATE" || t.lateBand === "VERY_LATE") late++;
-      if (!r.timeOut && nowMin > s.overtimeAfter && !ot.has(e.id)) staying++;
+      if (!r.timeOut && nowMin > s.overtimeAfter && !ot.has(e.id) && e.attendanceProfile !== "DRIVER") staying++;
       if (subjects.get(e.id)?.plans && !planned.has(e.id)) noPlan++;
     } else if (r?.status === "ABSENT") absent++;
     else if (!off && !weeklyOff.has(e.id) && !onLeave.has(e.id) && r?.status !== "LEAVE") notIn++;

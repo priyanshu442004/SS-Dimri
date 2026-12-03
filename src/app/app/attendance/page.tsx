@@ -1,4 +1,5 @@
 import { NO_EMPLOYEE } from "@/lib/ids";
+import { withOverride, recentOverrides } from "@/lib/services/reporting-overrides";
 import { DeleteFileButton } from "@/components/delete-file-button";
 import { canDeleteFiles } from "@/lib/services/file-removal";
 import { lineIds, seesFirm } from "@/lib/hierarchy";
@@ -23,13 +24,13 @@ import { Badge, Card, EmptyState, humanize, Notice, PageHeader, Stat, StatusBadg
 import { ActionButton } from "@/components/action-button";
 import Link from "next/link";
 import { decideLeaveCancelAction, requestLeaveCancelAction, withdrawLeaveAction } from "./actions";
-import { cancelRequestAction, decideLeaveAction, decideMarkRequestAction, decideRequestAction, endVisitAction, escalateMarkRequestAction, lunchAction, markAction, raiseRequestAction, requestLeaveAction, setScheduleAction, shiftLunchAction, startVisitAction } from "./actions";
+import { cancelRequestAction, decideLeaveAction, decideMarkRequestAction, decideRequestAction, endVisitAction, escalateMarkRequestAction, lunchAction, markAction, raiseRequestAction, removeReportingOverrideAction, requestLeaveAction, setReportingOverrideAction, setScheduleAction, shiftLunchAction, startVisitAction } from "./actions";
 import { lunchAllowanceMinutes, lunchMinutes, lunchOverMinutes, markOutReminderDue } from "@/lib/domain/attendance-extras";
 import { pendingPhotoChecks } from "@/lib/services/attendance-proxy";
 import { myVisitsToday, pendencyIfVisible, visitClientOptions } from "@/lib/services/client-visits";
 import { LunchButton, VisitEndForm, VisitStartForm } from "./extra-forms";
 import { OthersTab, PhotosTab, ReviewBadge, Thumb, VisitsTab, WorkersTab } from "./extra-tabs";
-import { LeaveCancelDecisionForm, LeaveCancelRequestForm, LeaveDecisionForm, LeaveRequestForm, LunchShiftForm, RequestDecisionForm, RequestForm, ScheduleForm } from "./forms";
+import { LeaveCancelDecisionForm, LeaveCancelRequestForm, LeaveDecisionForm, LeaveRequestForm, LunchShiftForm, ReportingOverrideForm, RequestDecisionForm, RequestForm, ScheduleForm } from "./forms";
 import { leaveCancelsToDecide } from "@/lib/services/leave-cancel";
 import { MarkCard } from "./mark-card";
 import { DayFlow, DayStep, LockedButton } from "./day-flow";
@@ -144,7 +145,8 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
     const [todayRec, records, emp, visits, missed, leaveToday, myForms, pay, plans, holidays] = await Promise.all([
       prisma.attendanceRecord.findFirst({ where: { employeeId: me, attendanceDate: day }, orderBy: { createdAt: "desc" }, include: { timeInProxyBy: { select: { name: true } } } }),
       prisma.attendanceRecord.findMany({ where: { employeeId: me, attendanceDate: { gte: start, lte: end } }, orderBy: { attendanceDate: "asc" } }),
-      prisma.employee.findUniqueOrThrow({ where: { id: me }, select: { attendanceProfile: true, siteReportingTime: true, siteDayMinutes: true, siteName: true, rulesAcknowledgedAt: true, allowedWorkLocations: true } }),
+      prisma.employee.findUniqueOrThrow({ where: { id: me }, select: { id: true, attendanceProfile: true, siteReportingTime: true, siteDayMinutes: true, siteName: true, rulesAcknowledgedAt: true, allowedWorkLocations: true } })
+        .then((e) => withOverride(ctx.organization.id, e, day)),
       myVisitsToday(ctx),
       // Earlier days (last month) with a time in and no time out: their hours cannot be counted.
       prisma.attendanceRecord.findMany({
@@ -216,7 +218,11 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
               {TEAM_WORDS[myTeam]}{myTeam === "ONSITE" && emp.siteName ? ` · ${emp.siteName}` : ""}: <strong className="text-ink">{hhmm(schedule.start)}–{hhmm(schedule.end)}</strong>
               {clientDay && <> ({hhmm(clientDay.start)}–{hhmm(clientDay.end)} on a day at a client)</>}
               {" "}· grace till {hhmm(schedule.graceUntil)} · not in by {hhmm(schedule.absentAt)} = absent
+              {myTeam === "DRIVER" && <> · overtime after {Math.round(((schedule.end - schedule.start) / 60) * 100) / 100} h at ₹{policy.numbers.driverOvertimeRate ?? 100}/h, counted from your check-in and check-out</>}
             </p>
+            {emp.reportingOverride && (
+              <Notice tone="info">Your reporting time today was changed to <strong>{emp.reportingOverride}</strong> by the administrator. You are not late if you mark in by {hhmm(schedule.graceUntil)}.</Notice>
+            )}
             {todayRec?.autoAbsentAt || (todayRec?.status === "ABSENT" && !todayRec.timeIn) ? (
               <Notice tone="danger">
                 You were marked <strong>Absent</strong> by the ERP at {formatTime(todayRec.autoAbsentAt ?? todayRec.updatedAt, tz)}.{" "}
@@ -435,7 +441,7 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
     const [mine, toDecide, emp, markQueue, placeClients, todayRec, usedMarks] = await Promise.all([
       myRequests(ctx),
       lead ? requestsToDecide(ctx) : Promise.resolve([]),
-      ctx.employee ? prisma.employee.findUnique({ where: { id: ctx.employee.id }, select: { attendanceProfile: true, siteReportingTime: true, siteDayMinutes: true, allowedWorkLocations: true } }) : Promise.resolve(null),
+      ctx.employee ? prisma.employee.findUnique({ where: { id: ctx.employee.id }, select: { id: true, attendanceProfile: true, siteReportingTime: true, siteDayMinutes: true, allowedWorkLocations: true } }).then((e) => (e ? withOverride(ctx.organization.id, e, dateOnly(today)) : null)) : Promise.resolve(null),
       markRequestsToDecide(ctx),
       ctx.employee ? placeClientOptions() : Promise.resolve([]),
       ctx.employee ? prisma.attendanceRecord.findFirst({ where: { employeeId: ctx.employee.id, attendanceDate: day } }) : Promise.resolve(null),
@@ -551,7 +557,7 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
     const f = { ...parseTeamFilters(sp, today), ...(scope === "myteam" ? { onlyEmployeeIds: myTeam } : !firmAttendance ? { onlyEmployeeIds: await lineIds(ctx) } : {}) };
     const [{ rows, counts, employeeCount }, departments, visitGroups] = await Promise.all([
       teamAttendanceRows(ctx, policy, f),
-      prisma.department.findMany({ where: { organizationId: ctx.organization.id, isActive: true }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
+      prisma.department.findMany({ where: { organizationId: ctx.organization.id, isActive: true, forStaff: true }, orderBy: [{ code: "asc" }, { name: "asc" }], select: { id: true, name: true } }),
       // Client stops, shown per person and day (a single day keeps this cheap; ranges show them too).
       prisma.clientVisit.findMany({
         where: { organizationId: ctx.organization.id, visitDate: { gte: dateOnly(f.from), lte: dateOnly(f.to) } },
@@ -677,6 +683,7 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
                         {formatTime(r?.timeOut, tz)}
                         {x.earlyHalfDay ? <div><Badge tone="danger">½ day (early)</Badge></div> : x.leftEarly && <div><Badge tone={x.earlyApproved ? "neutral" : "warn"}>{x.earlyApproved ? "Early, permitted" : "Early, no permission"}</Badge></div>}
                         {x.stayedMinutes > 0 && <div><Badge tone={x.otApproved ? "ok" : "warn"}>{x.otApproved ? "OT" : "Late stay"} {minutesToHhmm(x.stayedMinutes)}</Badge></div>}
+                        {x.driverOtMinutes > 0 && <div><Badge tone="ok">Driver OT {minutesToHhmm(x.driverOtMinutes)} · ₹{x.driverOtAmount.toLocaleString("en-IN")}</Badge></div>}
                         {x.stayingNow && !x.otApproved && <div><Badge tone="danger">Still in · {x.otRequested ? "OT not approved yet" : "no OT request"}</Badge></div>}
                         {missingTimeOut && <div><Badge tone="danger">No time out</Badge></div>}
                       </Td>
@@ -734,6 +741,14 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
     const editing = rows.find((r) => r.id === editId);
     const options = rows.map((r) => ({ value: r.id, label: nameOf(r) + (r.designation ? ` — ${r.designation.name}` : "") }));
     const inToday = rows.filter((r) => r.today?.timeIn && !r.today.timeOut && !r.today.lunchOutAt).map((r) => ({ value: r.id, label: nameOf(r) }));
+    // Driver policy (3 Dec 2026): only Admin / Management set drivers' timings and move a day's reporting time.
+    const timeRight = can(ctx, "attendance.reporting_time");
+    const overrides = timeRight ? await recentOverrides(ctx) : [];
+    const overridePeople = timeRight
+      ? (await prisma.employee.findMany({ where: { organizationId: ctx.organization.id, approvalStatus: "APPROVED", employmentStatus: { not: "EXITED" } }, orderBy: [{ attendanceProfile: "desc" }, { firstName: "asc" }], select: { id: true, firstName: true, lastName: true, attendanceProfile: true } }))
+          .sort((a, b) => Number(b.attendanceProfile === "DRIVER") - Number(a.attendanceProfile === "DRIVER") || a.firstName.localeCompare(b.firstName))
+          .map((e) => ({ value: e.id, label: nameOf(e) + (e.attendanceProfile === "DRIVER" ? " — Driver" : "") }))
+      : [];
     return (
       <div className="grid gap-6 lg:grid-cols-[3fr_2fr]">
         <Card title="Team timings" padded={false}>
@@ -762,15 +777,46 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
             </Table>
           )}
         </Card>
-        <div className="space-y-6">
+        {timeRight && (
+          <Card title={`Reporting time changes (${overrides.length})`} padded={false} className="lg:col-start-1">
+            {overrides.length === 0 ? <p className="p-4 text-sm text-muted">No day&apos;s reporting time has been changed in the last month.</p> : (
+              <Table minWidth={620}>
+                <thead><tr><Th>Date</Th><Th>Person</Th><Th>Reporting time</Th><Th>Reason</Th><Th>Changed by</Th><Th /></tr></thead>
+                <tbody>
+                  {overrides.map((o) => (
+                    <tr key={o.id}>
+                      <Td className="whitespace-nowrap">{formatDate(o.workDate)}</Td>
+                      <Td className="font-medium">{nameOf(o.employee)}{o.employee.attendanceProfile === "DRIVER" && <span className="ml-1 text-xs font-normal text-muted">Driver</span>}</Td>
+                      <Td className="font-medium">{o.reportingTime}</Td>
+                      <Td className="text-xs">{o.reason}</Td>
+                      <Td className="text-xs">{o.setBy?.name ?? "—"}<div className="text-muted">{formatDateTime(o.updatedAt, tz)}</div></Td>
+                      <Td><ActionButton action={removeReportingOverrideAction.bind(null, o.id)} confirm="Remove this change? The usual reporting time applies that day." variant="ghost">Remove</ActionButton></Td>
+                    </tr>
+                  ))}
+                </tbody>
+              </Table>
+            )}
+          </Card>
+        )}
+        <div className="space-y-6 lg:col-start-2 lg:row-start-1 lg:row-span-2">
           <Card title="Set team and timing">
             <p id="timing" className="mb-3 scroll-mt-24 text-xs text-muted">The team decides the working hours; grace, half-day and overtime times move with the day.</p>
             <ScheduleForm key={editId} action={setScheduleAction} employees={options} outsourcingMinutes={policyRow.onsiteRequiredMinutes} clientsByEmployee={clientsByEmployee}
               labels={labels}
-              teams={TEAMS.map((t) => ({ value: t, label: TEAM_WORDS[t], hint: teamHoursText(t, policy.times) }))}
+              teams={TEAMS.filter((t) => t !== "DRIVER" || timeRight).map((t) => ({ value: t, label: TEAM_WORDS[t], hint: teamHoursText(t, policy.times) }))}
+              driver={timeRight ? { minutes: policyRow.driverDutyMinutes, usual: policyRow.driverReportingTime } : undefined}
               current={Object.fromEntries(rows.map((r) => [r.id, settingsOf(r)]))}
               defaults={editing ? { employeeId: editing.id, ...settingsOf(editing) } : undefined} />
           </Card>
+          {timeRight && (
+            <Card title="Reporting time for a day">
+              <p id="reporting-time" className="mb-3 scroll-mt-24 text-xs text-muted">
+                Someone (usually a driver) reports late because of late-night duty or work given the day before? Set that day&apos;s reporting time here.
+                Their attendance shows the new time and they are not marked late against it. Only administrators can do this; every change keeps who, when and why.
+              </p>
+              <ReportingOverrideForm action={setReportingOverrideAction} employees={overridePeople} defaultDate={today} />
+            </Card>
+          )}
           <Card title="Move today's lunch (urgent work)">
             <p className="mb-3 text-xs text-muted">Lunch is {policyRow.lunchStart}–{policyRow.lunchEnd}. You may shift it for urgent work; it is never more than {lunchAllowance} minutes.</p>
             {inToday.length === 0 ? <p className="text-sm text-muted">Nobody in your team is in and yet to take lunch.</p> : <LunchShiftForm action={shiftLunchAction} employees={inToday} defaultTime="14:00" />}

@@ -37,6 +37,8 @@ export const MESSAGE_EVENTS: { key: string; label: string; group: string }[] = [
   { key: "request.update", label: "Update on a client request (client)", group: "Client portal" },
   { key: "task.update", label: "Update on shared work (client)", group: "Client portal" },
   { key: "task.review_requested", label: "Client asked to review work (client)", group: "Client portal" },
+  { key: "utility.reminder", label: "Utility bill to pay / overdue (Maker, Checker, Owner)", group: "Office" },
+  { key: "utility.paid", label: "Utility bill paid – to verify (Checker)", group: "Office" },
   { key: "employee.letter", label: "Letter issued", group: "HR" },
   { key: "employee.memo", label: "Memo issued", group: "HR" },
   { key: "payroll.salary_changed", label: "Salary changed", group: "HR" },

@@ -9,6 +9,7 @@ import { deliverDueReminders } from "@/lib/services/tasks";
 import { formatDateTime } from "@/lib/dates";
 import { syncCareersMailbox } from "@/lib/careers/mailbox";
 import { generateIfDue } from "@/lib/services/compliance-autotasks";
+import { hasBillAccess, myBillsToday } from "@/lib/services/utility-bills";
 import { AccessWatcher } from "@/components/access-watcher";
 import { signOutAction } from "./account-actions";
 import { navFor } from "./nav";
@@ -24,11 +25,16 @@ export default async function AppLayout({ children }: LayoutProps<"/app">) {
   after(() => syncCareersMailbox({ minIntervalSeconds: 60 }).then(() => undefined, () => undefined));
   // Compliance tasks whose date has come: also without the cron (at most once a minute, after the page is sent).
   after(() => generateIfDue(ctx.organization.id, 60).then(() => undefined, () => undefined));
-  const badges = awaiting ? {} : await navBadges(ctx);
+  const badges: Record<string, number> = awaiting ? {} : await navBadges(ctx);
+  const bills = !awaiting && ctx.role !== "CLIENT" && (await hasBillAccess(ctx).catch(() => false));
+  if (bills && ctx.employee) {
+    const mine = await myBillsToday(ctx).catch(() => ({ toPay: [], toVerify: [] }));
+    badges["/app/utility-bills"] = mine.toPay.length + mine.toVerify.length;
+  }
 
   return (
     <AppShell
-      nav={navFor(ctx, awaiting, !!ctx.employee)}
+      nav={navFor(ctx, awaiting, !!ctx.employee, { bills })}
       badges={badges}
       orgName={ctx.organization.tradeName}
       userName={ctx.employee ? `${ctx.employee.firstName} ${ctx.employee.lastName ?? ""}`.trim() : ctx.user.name}

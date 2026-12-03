@@ -159,6 +159,18 @@ const policySchema = z.object({
   noLeaveBonusDays: z.coerce.number().min(0).max(31), unrequestedAbsenceDays: z.coerce.number().min(1).max(5),
   eodPenaltyRupees: zInt(0, 100_000), leadPenaltyRupees: zInt(0, 100_000),
   attendancePhoto: z.enum(["OFF", "OPTIONAL", "REQUIRED"]).default("OPTIONAL"),
+  // Driver duty & overtime policy (3 Dec 2026).
+  driverReportingTime: hhmm.default("09:30"),
+  driverDutyHours: z.coerce.number("Enter the hours").min(4, "At least 4 hours").max(16, "At most 16 hours").default(10),
+  driverOvertimeRate: z.coerce.number().min(0).max(10_000).default(100),
+  driverOvertimeStepMinutes: z.coerce.number().pipe(z.union([z.literal(60), z.literal(30), z.literal(15), z.literal(1)])).default(30),
+  // Advance policy (tracker S.No. 142): checked before a request goes for approval. Blank / 0 = no limit.
+  advanceMinServiceMonths: zInt(0, 120).default(0),
+  advanceMaxTimesSalary: z.union([z.literal("").transform(() => null), z.coerce.number().min(0).max(24)]).optional().transform((v) => (v === undefined || v === 0 ? null : v)),
+  advanceMaxAmount: z.union([z.literal("").transform(() => null), z.coerce.number().min(0).max(100_000_000)]).optional().transform((v) => (v === undefined || v === 0 ? null : v)),
+  advanceMaxInstalments: zInt(0, 120).default(0),
+  advanceMaxEmiPercent: zInt(0, 100).default(0),
+  advanceOneOpenOnly: z.enum(["yes", "no"]).default("yes").transform((v) => v === "yes"),
 })
   // The times must follow each other through the day, or every rule built on them misbehaves.
   .refine((v) => toMin(v.officeStart) < toMin(v.reportingGraceUntil) && toMin(v.reportingGraceUntil) < toMin(v.autoAbsentAt), { message: "Office start, grace and the absent time must be in that order", path: ["autoAbsentAt"] })
@@ -170,8 +182,8 @@ export async function savePolicyAction(_p: ActionState, fd: FormData): Promise<A
   if (!parsed.success) return parsed.state;
   return safeAction(async () => {
     const ctx = await actionContext("org.manage");
-    const { onsiteRequiredHours, multiClientSiteHours, ...rest } = parsed.data;
-    const data = { ...rest, onsiteRequiredMinutes: Math.round(onsiteRequiredHours * 60), multiClientSiteMinutes: Math.round(multiClientSiteHours * 60) };
+    const { onsiteRequiredHours, multiClientSiteHours, driverDutyHours, ...rest } = parsed.data;
+    const data = { ...rest, onsiteRequiredMinutes: Math.round(onsiteRequiredHours * 60), multiClientSiteMinutes: Math.round(multiClientSiteHours * 60), driverDutyMinutes: Math.round(driverDutyHours * 60) };
     await prisma.$transaction(async (tx) => {
       await tx.attendancePolicy.upsert({
         where: { organizationId: ctx.organization.id },

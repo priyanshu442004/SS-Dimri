@@ -27,6 +27,9 @@ export type PolicyTimes = {
   onsiteRequiredMinutes: number;
   /** Multi-client visit team: length of a day marked in or out at a client (510 = 8 h 30 min, 2 Dec 2026). */
   multiClientSiteMinutes?: number;
+  /** Drivers (3 Dec 2026): usual reporting time and the regular duty (600 = 10 hours). */
+  driverReportingTime?: string;
+  driverDutyMinutes?: number;
 };
 
 /** Minutes of the day. `start`/`end` is the scheduled day; the rest derive from it. */
@@ -63,9 +66,9 @@ export function allowedWorkLocations(set: readonly string[] | null | undefined):
  *   MULTI_CLIENT  Multi-client visit team — office hours on an office day; 8 h 30 min on a day
  *                 marked in or out at a client.
  */
-export const TEAMS = ["STANDARD", "ONSITE", "MULTI_CLIENT"] as const;
+export const TEAMS = ["STANDARD", "ONSITE", "MULTI_CLIENT", "DRIVER"] as const;
 export type Team = (typeof TEAMS)[number];
-export const TEAM_WORDS: Record<Team, string> = { STANDARD: "Backend team", ONSITE: "Outsourcing team", MULTI_CLIENT: "Multi-client visit team" };
+export const TEAM_WORDS: Record<Team, string> = { STANDARD: "Backend team", ONSITE: "Outsourcing team", MULTI_CLIENT: "Multi-client visit team", DRIVER: "Driver" };
 export const teamOf = (profile: string | null | undefined): Team => (TEAMS as readonly string[]).includes(profile ?? "") ? (profile as Team) : "STANDARD";
 
 const fmtHours = (min: number) => {
@@ -79,18 +82,31 @@ export function teamHoursText(team: Team, p: PolicyTimes): string {
   const office = hhmmToMinutes(p.officeEnd) - hhmmToMinutes(p.officeStart);
   if (team === "ONSITE") return `${fmtHours(p.onsiteRequiredMinutes)} from the client's opening time`;
   if (team === "MULTI_CLIENT") return `office ${p.officeStart}–${p.officeEnd}; ${fmtHours(multiClientMinutes(p))} on a day at a client`;
+  if (team === "DRIVER") return `${fmtHours(driverDuty(p))} duty from ${p.driverReportingTime ?? p.officeStart}; overtime after that`;
   return `office ${p.officeStart}–${p.officeEnd} (${fmtHours(office)})`;
 }
 
 /** The three teams as choices in a form: "Backend team — office 09:30–18:30 (9 h)". */
 export const teamOptions = (p: PolicyTimes) => TEAMS.map((t) => ({ value: t, label: `${TEAM_WORDS[t]} — ${teamHoursText(t, p)}` }));
 
+/** A driver's regular duty in minutes (10 hours unless Settings say otherwise). */
+export const driverDuty = (p: PolicyTimes) => (p.driverDutyMinutes && p.driverDutyMinutes > 0 ? p.driverDutyMinutes : 600);
+
 const multiClientMinutes = (p: PolicyTimes) => (p.multiClientSiteMinutes && p.multiClientSiteMinutes > 0 ? p.multiClientSiteMinutes : 510);
 
 /** A client's office or a client visit (not the firm's office). */
 export const isClientPlace = (loc: string | null | undefined) => loc === "CLIENT_OFFICE" || loc === "CLIENT_VISIT";
 
-export type ScheduleOwner = { attendanceProfile: string; siteReportingTime: string | null; siteDayMinutes?: number | null };
+export type ScheduleOwner = {
+  attendanceProfile: string;
+  siteReportingTime: string | null;
+  siteDayMinutes?: number | null;
+  /**
+   * Reporting time an administrator set for this one day ("HH:MM", 3 Dec 2026 — e.g. a driver back late
+   * from the previous night's duty). The day starts then, with its usual length; nobody is late against it.
+   */
+  reportingOverride?: string | null;
+};
 
 /** Has this person a client-site schedule set by the Team Lead? */
 export const isSiteSchedule = (e: ScheduleOwner) => e.attendanceProfile === "ONSITE" && !!e.siteReportingTime;
@@ -138,6 +154,16 @@ export function daySchedule(
   const officeLength = hhmmToMinutes(p.officeEnd) - officeStart;
   const team = teamOf(e?.attendanceProfile);
   const clientOpens = isClientPlace(day.inLocation) && day.clientOpens ? hhmmToMinutes(day.clientOpens) : null;
+  const override = e?.reportingOverride ? hhmmToMinutes(e.reportingOverride) : null;
+  if (team === "DRIVER") {
+    const usual = e?.siteReportingTime ?? p.driverReportingTime ?? p.officeStart;
+    return daySpan(p, override ?? hhmmToMinutes(usual), driverDuty(p));
+  }
+  if (override !== null) {
+    // The revised reporting time wins over the client's / office time; the day keeps its usual length.
+    const usual = daySchedule(p, { ...e!, reportingOverride: null }, day);
+    return daySpan(p, override, usual.end - usual.start);
+  }
   if (team === "ONSITE") {
     // Their client timing holds on every day (also a day they mark in at the office), as before.
     const start = clientOpens ?? (e?.siteReportingTime ? hhmmToMinutes(e.siteReportingTime) : officeStart);
@@ -233,6 +259,9 @@ export type PolicyNumbers = {
   officeDayMinutes?: number;
   /** Days a month attendance may be marked on the person's request; each later one is a half day (25 Nov 2026). */
   requestMarksPerMonth?: number; // 3
+  /** Drivers (3 Dec 2026): rupees per hour of duty beyond the regular duty, and the step overtime is counted in (60 = full hours, 30 = half hours, 1 = exact minutes). */
+  driverOvertimeRate?: number; // 100
+  driverOvertimeStepMinutes?: number; // 30
 };
 
 export type DayInput = {
@@ -255,6 +284,8 @@ export type DayInput = {
   overtimeApproved: boolean;
   /** Work on this Sunday / holiday approved as an extra day (tracker S.No. 82). */
   offDayWorkApproved?: boolean;
+  /** A driver's day: overtime is every minute worked beyond the duty, counted automatically (no request), paid per hour. */
+  driver?: boolean;
 };
 
 export type DayKind = "NOT_EMPLOYED" | "FUTURE" | "OFF" | "WORKED" | "HALF_DAY" | "LEAVE" | "HALF_LEAVE" | "ABSENT";
@@ -286,6 +317,8 @@ export type DayScore = {
   requestMarked: boolean;
   /** A request-marked day beyond the monthly allowance: counted as a half day. */
   requestHalfDay: boolean;
+  /** Driver overtime of the day (minutes beyond the duty, in the counting step): paid in rupees per hour, not in days. */
+  driverOvertimeMinutes: number;
 };
 
 export type MonthScore = {
@@ -324,6 +357,8 @@ export type MonthScore = {
   /** Days marked on the person's request this month, and those beyond the allowance (½ day each). */
   requestMarked: number;
   requestHalfDays: number;
+  /** Driver overtime of the month in minutes (already in the counting step), paid at the hourly rate. */
+  driverOvertimeMinutes: number;
 };
 
 const isFullWorking = (d: DayInput) => d.record && (d.record.status === "PRESENT" || d.record.status === "HALF_DAY");
@@ -362,6 +397,7 @@ export function scoreMonth(days: (DayInput & { inMonth: boolean })[], p: PolicyN
     const times = worked && d.record ? timesOfDay(d.record, d.iso, d.schedule, p.veryLateAfterMinutes, tz) : null;
     // A half day is already half a day; a Sunday / holiday worked has no late or early-leaving rules.
     const scoreTimes = kind === "WORKED" && !d.off ? times : null;
+    const driverOt = d.driver && worked ? driverOvertime(times?.workedMinutes ?? null, d.schedule, p) : 0;
     return {
       iso: d.iso,
       kind,
@@ -374,8 +410,9 @@ export function scoreMonth(days: (DayInput & { inMonth: boolean })[], p: PolicyN
       earlyHalfDay: !!scoreTimes?.earlyHalfDay,
       veryLateHalfDay: scoreTimes?.lateBand === "VERY_LATE",
       leftEarlyUnapproved: !!scoreTimes && scoreTimes.leftEarly && !scoreTimes.earlyHalfDay && !d.earlyLeaveApproved,
-      overtimeMinutes: worked && d.overtimeApproved ? (times?.stayedMinutes ?? 0) : 0,
-      stayedUnapproved: worked && !d.overtimeApproved ? (times?.stayedMinutes ?? 0) : 0,
+      overtimeMinutes: d.driver ? driverOt : worked && d.overtimeApproved ? (times?.stayedMinutes ?? 0) : 0,
+      stayedUnapproved: d.driver ? 0 : worked && !d.overtimeApproved ? (times?.stayedMinutes ?? 0) : 0,
+      driverOvertimeMinutes: driverOt,
       noTimeOut: worked && !!d.record?.timeIn && !d.record.timeOut,
       requestMarked: worked && !!d.record?.markedOnRequest,
       requestHalfDay: false,
@@ -477,7 +514,8 @@ export function scoreMonth(days: (DayInput & { inMonth: boolean })[], p: PolicyN
     lateHalfDays,
     earlyHalfDays,
     overtimeMinutes: month.reduce((t, s) => t + s.overtimeMinutes, 0),
-    overtimeDays: month.reduce((t, s) => t + overtimeDayShare(s.overtimeMinutes, s.input.schedule, p), 0),
+    // Driver overtime is paid per hour (driverOvertimePay), not as days of salary.
+    overtimeDays: month.reduce((t, s) => t + (s.input.driver ? 0 : overtimeDayShare(s.overtimeMinutes, s.input.schedule, p)), 0),
     stayedUnapprovedMinutes: month.reduce((t, s) => t + s.stayedUnapproved, 0),
     unpaidDays,
     payableDays: Math.max(0, round2(counted - unpaidDays)),
@@ -486,7 +524,26 @@ export function scoreMonth(days: (DayInput & { inMonth: boolean })[], p: PolicyN
     extraDays,
     requestMarked: month.filter((s) => s.requestMarked).length,
     requestHalfDays,
+    driverOvertimeMinutes: month.reduce((t, s) => t + s.driverOvertimeMinutes, 0),
   };
+}
+
+/**
+ * A driver's overtime for one day (Driver duty & overtime policy, 3 Dec 2026): the actual time from
+ * check-in to check-out beyond the regular duty (10 hours), counted down to the step set in Settings
+ * (whole hours, half hours or exact minutes). Nothing without a check-out.
+ */
+export function driverOvertime(workedMinutes: number | null, s: Pick<Schedule, "start" | "end">, p: Pick<PolicyNumbers, "driverOvertimeStepMinutes">): number {
+  if (workedMinutes === null) return 0;
+  const beyond = Math.max(0, workedMinutes - (s.end - s.start));
+  const step = p.driverOvertimeStepMinutes && p.driverOvertimeStepMinutes > 0 ? p.driverOvertimeStepMinutes : 30;
+  return Math.floor(beyond / step) * step;
+}
+
+/** Rupees for driver overtime minutes at the hourly rate (₹100 an hour unless Settings say otherwise). */
+export function driverOvertimeAmount(minutes: number, p: Pick<PolicyNumbers, "driverOvertimeRate">): number {
+  const rate = p.driverOvertimeRate ?? 100;
+  return round2((minutes / 60) * rate);
 }
 
 /** One day's approved overtime in days of pay: against an office-length day, overtimeMinutesPerDay make one day. */
@@ -543,6 +600,9 @@ export type Pay = {
   payableDaysTotal: number;
   /** Salary for those days: monthly salary ÷ days in month × payableDaysTotal (= base + overtime + bonus + extra pay). */
   salaryForDays: number | null;
+  /** Driver overtime: hours beyond the duty × hourly rate (paid even without a salary record's day rate). */
+  driverOvertimeMinutes: number;
+  driverOvertimePay: number;
   net: number | null;
 };
 
@@ -557,7 +617,9 @@ export function computePay(i: PayInput, p: PolicyNumbers): Pay {
   // The allowance is a monthly amount, paid for the payable days (in full for a full month with nothing deducted).
   const allowanceMonthly = i.fixedAllowance ?? 0;
   const fixedAllowance = round2((allowanceMonthly * Math.min(i.score.payableDays, i.daysInMonth)) / Math.max(1, i.daysInMonth));
-  if (i.monthlySalary === null) return { perDay: null, basePay: null, overtimePay: null, bonusDays, bonus: null, extraDays, extraPay: null, conveyance, advanceDeduction, fines: i.fines, fixedAllowance, overtimeDays, payableDaysTotal, salaryForDays: null, net: null };
+  const driverOvertimeMinutes = i.score.driverOvertimeMinutes ?? 0;
+  const driverOvertimePay = driverOvertimeAmount(driverOvertimeMinutes, p);
+  if (i.monthlySalary === null) return { perDay: null, basePay: null, overtimePay: null, bonusDays, bonus: null, extraDays, extraPay: null, conveyance, advanceDeduction, fines: i.fines, fixedAllowance, overtimeDays, payableDaysTotal, salaryForDays: null, driverOvertimeMinutes, driverOvertimePay, net: null };
   const perDay = i.monthlySalary / i.daysInMonth;
   const basePay = perDay * i.score.payableDays;
   const overtimePay = perDay * overtimeDaysExact;
@@ -580,7 +642,9 @@ export function computePay(i: PayInput, p: PolicyNumbers): Pay {
     overtimeDays,
     payableDaysTotal,
     salaryForDays,
-    net: round2(Math.max(0, salaryForDays + fixedAllowance + conveyance - i.fines - advanceDeduction)),
+    driverOvertimeMinutes,
+    driverOvertimePay,
+    net: round2(Math.max(0, salaryForDays + fixedAllowance + driverOvertimePay + conveyance - i.fines - advanceDeduction)),
   };
 }
 

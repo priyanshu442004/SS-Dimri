@@ -12,6 +12,8 @@ import { DayReportsReceived, Deadlines, Greeting, LeadStats, MyDay, ReviewQueue,
 import { teamToday } from "@/lib/services/team-today";
 import { myOverview } from "@/lib/services/dashboard";
 import { DueCalendarSection } from "../due-calendar-section";
+import { OfficeFooter, WorkSteps } from "../work-steps";
+import { MyStrip } from "../my-strip";
 
 export default async function ManagerDashboard({ searchParams }: PageProps<"/app/manager">) {
   const ctx = await requireCapability("tasks.review");
@@ -29,7 +31,9 @@ export default async function ManagerDashboard({ searchParams }: PageProps<"/app
   return (
     <>
       <Greeting ctx={ctx} subtitle="Manager dashboard — review queue, team workload, blockers and deadlines." />
+      <MyStrip ctx={ctx} />
       <DueCalendarSection ctx={ctx} month={(await searchParams).cal} />
+      <WorkSteps ctx={ctx} flow={await stepsOf(searchParams)} hrefFor={(k) => `/app/manager?steps=${k}`} />
       {today && <TeamToday data={today} />}
       <LeadStats data={data} />
       {can(ctx, "employees.approve") && onboarding > 0 && (
@@ -44,6 +48,9 @@ export default async function ManagerDashboard({ searchParams }: PageProps<"/app
         <DayReportsReceived data={data} />
       </div>
       {ctx.employee && <><h2 className="mb-3 mt-8 font-editorial text-2xl">My day</h2><MyDay ctx={ctx} data={mine} /></>}
+      <OfficeFooter ctx={ctx} />
     </>
   );
 }
+
+const stepsOf = async (sp: Promise<Record<string, string | string[] | undefined>>) => { const v = (await sp).steps; return typeof v === "string" ? v : undefined; };

@@ -1,5 +1,7 @@
 "use server";
 
+import { can } from "@/lib/permissions";
+import { teamOfDepartment } from "@/lib/domain/staff-departments";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
@@ -96,7 +98,7 @@ const accessSchema = z.object({
   designationId: z.uuid().optional(),
   departmentId: z.uuid().optional(),
   employmentStatus: z.enum(["PROBATION", "ACTIVE"], "Use “Move to Ex-Employee” for someone who has left"),
-  attendanceProfile: z.enum(["STANDARD", "ONSITE", "MULTI_CLIENT"], "Choose the team"),
+  attendanceProfile: z.enum(["STANDARD", "ONSITE", "MULTI_CLIENT", "DRIVER"], "Choose the team"),
   "managerIds[]": z.array(z.uuid()).default([]),
 });
 
@@ -106,8 +108,17 @@ export async function updateAccessAction(employeeId: string, _p: ActionState, fd
   const v = parsed.data;
   return safeAction(async () => {
     const ctx = await actionContext("employees.manage");
-    const emp = await prisma.employee.findFirst({ where: { id: employeeId, organizationId: ctx.organization.id }, select: { id: true, employmentStatus: true } });
+    const emp = await prisma.employee.findFirst({ where: { id: employeeId, organizationId: ctx.organization.id }, select: { id: true, employmentStatus: true, attendanceProfile: true, departmentId: true } });
     if (!emp) throw new BusinessRuleError("Employee not found.");
+    // Staff departments (3 Dec 2026): four of them decide the team; only an administrator makes someone a driver.
+    const dept = v.departmentId ? await prisma.department.findFirst({ where: { id: v.departmentId, organizationId: ctx.organization.id }, select: { name: true, forStaff: true } }) : null;
+    if (v.departmentId && !dept) throw new BusinessRuleError("Department not found.");
+    if (dept && !dept.forStaff && v.departmentId !== emp.departmentId) throw new BusinessRuleError("Choose one of the staff departments.");
+    const deptTeam = dept?.forStaff ? teamOfDepartment(dept.name) : null;
+    if (deptTeam) v.attendanceProfile = deptTeam;
+    if ((v.attendanceProfile === "DRIVER") !== (emp.attendanceProfile === "DRIVER") && !can(ctx, "attendance.reporting_time")) {
+      throw new BusinessRuleError("Only an administrator can make someone a driver or change a driver's team.");
+    }
     if (emp.employmentStatus === "EXITED") throw new BusinessRuleError("This person is an Ex-Employee. Bring them back first.");
     const managers = v["managerIds[]"].filter((m) => m !== employeeId);
     const valid = await prisma.employee.count({ where: { id: { in: managers }, organizationId: ctx.organization.id } });

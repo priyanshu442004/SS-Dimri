@@ -34,3 +34,13 @@ export async function lineIds(ctx: AppContext): Promise<string[]> {
   const rows = await prisma.employee.findMany({ where: { organizationId: ctx.organization.id, ...inLine(ctx) }, select: { id: true } });
   return rows.map((r) => r.id);
 }
+
+/**
+ * Which staff records a person sees (client, 3 Dec 2026: a Senior "sees all team"): the owner /
+ * administrators — or "See the employee list" given by name — everyone; a Team Leader / Manager / Senior
+ * only themselves and their own line (everyone reporting to them, all levels).
+ */
+export function employeeScope(ctx: AppContext): Prisma.EmployeeWhereInput {
+  if (seesFirm(ctx, "employees.view")) return { organizationId: ctx.organization.id };
+  return { organizationId: ctx.organization.id, ...inLine(ctx) };
+}

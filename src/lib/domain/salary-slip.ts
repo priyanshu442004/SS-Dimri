@@ -21,6 +21,8 @@ export type SlipRow = {
   pay: {
     payableDaysTotal: number; overtimeDays: number; bonusDays: number; extraDays: number; salaryForDays: number | null;
     fixedAllowance: number; conveyance: number; advanceDeduction: number; fines: number; net: number | null;
+    /** Driver overtime beyond the duty, paid per hour (driver policy, 3 Dec 2026). */
+    driverOvertimeMinutes?: number; driverOvertimePay?: number;
   };
   fines: { eodMissed: unknown[]; leadMissed: unknown[] };
 };
@@ -90,6 +92,10 @@ export function slipLines(i: SlipInput): SlipLines {
     amount: p.salaryForDays ?? 0,
   });
   if (p.fixedAllowance || row.fixedAllowance) earnings.push({ label: "Fixed allowance", amount: p.fixedAllowance });
+  if (p.driverOvertimePay) {
+    const hours = Math.round(((p.driverOvertimeMinutes ?? 0) / 60) * 100) / 100;
+    earnings.push({ label: "Driver overtime", sub: `${num(hours)} hours beyond the regular duty`, amount: p.driverOvertimePay });
+  }
   if (p.conveyance || row.conveyanceClaims) earnings.push({ label: "Conveyance reimbursement", sub: `As per verified ${monthShort(month)} claim${row.conveyanceClaims === 1 ? "" : "s"}`, amount: p.conveyance });
   const deductions: SlipLines["deductions"] = [];
   if (p.advanceDeduction) deductions.push({ label: "Advance recovered", amount: p.advanceDeduction });

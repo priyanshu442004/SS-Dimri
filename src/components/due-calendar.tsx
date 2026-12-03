@@ -12,7 +12,7 @@ import { AlertTriangle, ChevronLeft, ChevronRight, ChevronDown } from "lucide-re
 
 type Kind = "compliance" | "notice" | "utility";
 type Status = "done" | "overdue" | "open" | "upcoming" | "no_date";
-type Item = { key: string; kind: Kind; due: string; internalDue: string | null; itemId: string | null; title: string; form: string | null; period: string | null; department: string; clientId: string | null; client: string | null; status: Status; maker: string | null; taskId: string | null; step: string | null; unallocated: boolean };
+type Item = { key: string; kind: Kind; due: string; internalDue: string | null; itemId: string | null; title: string; form: string | null; period: string | null; department: string; clientId: string | null; client: string | null; status: Status; maker: string | null; taskId: string | null; step: string | null; unallocated: boolean; href?: string | null };
 type Group = { key: string; kind: Kind; due: string; title: string; form: string | null; period: string | null; department: string; items: Item[]; counts: Record<Status, number> };
 export type DueCalendarData = { month: string; today: string; gridFrom: string; gridTo: string; days: Record<string, Group[]>; next7: Group[]; overdue: Group[]; upcoming: Group[]; overdueCount: number };
 
@@ -154,7 +154,7 @@ function Row({ g, allHref }: { g: Group; allHref: string }) {
   const title = one
     ? `${one.client ? `${one.client} – ` : ""}${g.title}${g.period ? ` (${g.period})` : ""}`
     : `${g.title}${g.period ? ` · ${g.period}` : ""}`;
-  const href = one ? (one.taskId ? `/app/tasks/${one.taskId}` : one.clientId ? `/app/clients/${one.clientId}` : allHref) : `${allHref}?view=upcoming&item=${g.items[0]?.itemId ?? ""}&from=${g.due}&to=${g.due}`;
+  const href = one ? (one.href ? one.href : one.taskId ? `/app/tasks/${one.taskId}` : one.clientId ? `/app/clients/${one.clientId}` : allHref) : `${allHref}?view=upcoming&item=${g.items[0]?.itemId ?? ""}&from=${g.due}&to=${g.due}`;
   return (
     <li className="px-2 py-2.5">
       <div className="flex items-start gap-3">
@@ -188,7 +188,7 @@ function Row({ g, allHref }: { g: Group; allHref: string }) {
         <ul className="ml-14 mt-2 space-y-1 border-l border-line pl-3 text-xs">
           {g.items.map((i) => (
             <li key={i.key} className="flex flex-wrap items-baseline justify-between gap-x-2">
-              <Link href={i.taskId ? `/app/tasks/${i.taskId}` : i.clientId ? `/app/clients/${i.clientId}` : allHref} className="truncate font-medium text-ink hover:underline">{i.client ?? "The firm"}</Link>
+              <Link href={i.href ? i.href : i.taskId ? `/app/tasks/${i.taskId}` : i.clientId ? `/app/clients/${i.clientId}` : allHref} className="truncate font-medium text-ink hover:underline">{i.client ?? "The firm"}</Link>
               <span className={STATUS[i.status].cls}>{i.step && i.status !== "done" ? i.step : STATUS[i.status].label}{i.maker ? ` · ${i.maker}` : ""}</span>
             </li>
           ))}

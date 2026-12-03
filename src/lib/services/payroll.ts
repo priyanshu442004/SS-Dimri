@@ -117,6 +117,7 @@ export async function payrollForMonth(ctx: AppContext, month: string, onlyEmploy
         earlyLeaveApproved: f.some((x) => x.kind === "EARLY_LEAVE" && x.status === "APPROVED"),
         overtimeApproved: f.some((x) => x.kind === "OVERTIME" && x.status === "APPROVED"),
         offDayWorkApproved: f.some((x) => x.kind === "OFF_DAY_WORK" && x.status === "APPROVED"),
+        driver: e.attendanceProfile === "DRIVER",
       });
     }
     const score = scoreMonth(days, policy.numbers, tz);

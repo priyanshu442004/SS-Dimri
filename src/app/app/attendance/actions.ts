@@ -1,5 +1,6 @@
 "use server";
 
+import { overrideSchema, removeReportingOverride, setReportingOverride } from "@/lib/services/reporting-overrides";
 import { decideMarkRequest, escalateMarkRequest, markRequestSchema, raiseMarkRequest } from "@/lib/services/mark-requests";
 import { revalidatePath } from "next/cache";
 import { BusinessRuleError, parseForm, safeAction, type ActionState } from "@/lib/actions";
@@ -277,5 +278,26 @@ export async function decideLeaveCancelAction(id: string, _p: ActionState, fd: F
     revalidatePath("/app/attendance");
     revalidatePath("/app/notifications");
     return { ok: true, message: r.approve ? `Leave cancelled.${r.marked ? ` ${r.marked} day${r.marked === 1 ? "" : "s"} without a mark-in recorded as present.` : ""}` : "Cancellation not accepted: the leave stands." };
+  });
+}
+
+// Driver policy (3 Dec 2026): Admin / Management move one person's reporting time for one day.
+export async function setReportingOverrideAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  const parsed = parseForm(overrideSchema, fd);
+  if (!parsed.success) return parsed.state;
+  return safeAction(async () => {
+    const ctx = await actionContext("attendance.reporting_time");
+    const r = await setReportingOverride(ctx, parsed.data);
+    revalidatePath("/app/attendance");
+    return { ok: true, message: `${r.name}'s reporting time is changed for that day (${r.schedule}). They are told and are not marked late against it.` };
+  });
+}
+
+export async function removeReportingOverrideAction(id: string): Promise<ActionState> {
+  return safeAction(async () => {
+    const ctx = await actionContext("attendance.reporting_time");
+    await removeReportingOverride(ctx, id);
+    revalidatePath("/app/attendance");
+    return { ok: true, message: "Removed: the usual reporting time applies that day." };
   });
 }

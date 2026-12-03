@@ -72,6 +72,11 @@ export const CAPABILITIES = {
   "attendance.mark_others": LEADS,
   /** Check every photo attendance marked by someone else. Seniors and managers check their own reportees without it. */
   "attendance.review_photos": ADMINS,
+  /**
+   * Change a person's reporting time for a day, and set or change a driver's timing (Driver duty & overtime
+   * policy, 3 Dec 2026: "only Admin / Management"). Administrators; grantable to a manager by name.
+   */
+  "attendance.reporting_time": ADMINS,
   /** Register daily (contract) workers, set their wage and settle their pay. */
   "attendance.workers": MANAGERS,
   "leave.request": EVERYONE,
@@ -108,6 +113,8 @@ export const CAPABILITIES = {
   "ai_products.use": EVERYONE,
   /** Fixed Assets Register: add assets, issue them to staff and take them back (tracker S.No. 89, 90). */
   "assets.manage": ADMINS,
+  /** Utility bill tracker (client, 3 Dec 2026): add / import / edit bills and see every bill. Others see the bills they are Maker, Checker or Owner of. */
+  "utilities.manage": ADMINS,
   /** Careers: upload a resume (one at a time) and see the ones you uploaded (client request 28 Nov 2026). */
   "careers.use": EVERYONE,
   /** Careers: every resume, who uploaded / referred it, the emails sent and the candidates' replies. */
@@ -193,6 +200,7 @@ export const GRANTABLE_RIGHTS: { capability: Capability; label: string; group: s
   { capability: "attendance.mark_others", label: "Mark attendance for others with a photo", group: "Attendance & payroll" },
   { capability: "attendance.review_photos", label: "Check everyone's photo attendance", group: "Attendance & payroll" },
   { capability: "attendance.workers", label: "Manage daily workers & their pay", group: "Attendance & payroll" },
+  { capability: "attendance.reporting_time", label: "Change reporting time for a day & drivers' timings", group: "Attendance & payroll" },
   { capability: "payroll.salaries", label: "Fix and change salaries of their team", group: "Attendance & payroll" },
   { capability: "payroll.manage", label: "Run payroll for everyone (and set anyone's salary)", group: "Attendance & payroll" },
   { capability: "timesheet.view_all", label: "See the team's timesheets", group: "Timesheet" },
@@ -200,6 +208,7 @@ export const GRANTABLE_RIGHTS: { capability: Capability; label: string; group: s
   { capability: "compliance.manage", label: "Manage the compliance tracker", group: "Compliance" },
   { capability: "services.manage", label: "Manage services & departments", group: "Other" },
   { capability: "assets.manage", label: "Manage the fixed assets register (issue / return)", group: "Other" },
+  { capability: "utilities.manage", label: "Manage the utility bill tracker (add, import, see all bills)", group: "Other" },
   { capability: "careers.manage", label: "See all resumes and candidates' replies (Careers)", group: "Other" },
   { capability: "reports.client", label: "Client reports", group: "Other" },
   { capability: "dues.manage", label: "Fees & dues", group: "Other" },

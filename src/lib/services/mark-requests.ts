@@ -1,4 +1,5 @@
 import "server-only";
+import { withOverride } from "./reporting-overrides";
 import { z } from "zod";
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
@@ -52,7 +53,8 @@ export async function maySeniorMark(ctx: AppContext, employeeId: string): Promis
 async function scheduleForRequest(organizationId: string, policy: Policy, employeeId: string, loc: { workLocation: string | null; workPlace: string | null }, existing: { scheduledStart: string | null; scheduledEnd: string | null } | null): Promise<Schedule> {
   // The day by the person's team, as at their own mark-in (2 Dec 2026): with the place known, it is
   // worked out afresh (a client's opening time, the multi-client visit day); else the usual day.
-  const emp = await prisma.employee.findUniqueOrThrow({ where: { id: employeeId }, select: { attendanceProfile: true, siteReportingTime: true } });
+  const today = todayDateOnly((await prisma.organization.findUniqueOrThrow({ where: { id: organizationId }, select: { timezone: true } })).timezone);
+  const emp = await withOverride(organizationId, await prisma.employee.findUniqueOrThrow({ where: { id: employeeId }, select: { id: true, attendanceProfile: true, siteReportingTime: true } }), today);
   if (!loc.workLocation) return scheduleOf(policy, emp, existing);
   const clientOpens = isClientPlace(loc.workLocation) ? await clientOpeningTime(organizationId, loc.workPlace) : null;
   return daySchedule(policy.times, emp, { inLocation: loc.workLocation, clientOpens });

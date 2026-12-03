@@ -1,4 +1,3 @@
-import { prisma } from "@/lib/db";
 import { lineIds } from "@/lib/hierarchy";
 import { NO_EMPLOYEE } from "@/lib/ids";
 import { teamAnalytics } from "@/lib/services/analytics";
@@ -8,6 +7,8 @@ import { leadOverview, myOverview } from "@/lib/services/dashboard";
 import { DayReportsReceived, Deadlines, Greeting, LeadStats, MyDay, ReviewQueue, StatutoryDue, TeamToday, Workload } from "../dashboard-sections";
 import { teamToday } from "@/lib/services/team-today";
 import { DueCalendarSection } from "../due-calendar-section";
+import { OfficeFooter, WorkSteps } from "../work-steps";
+import { MyStrip } from "../my-strip";
 
 export default async function SeniorDashboard({ searchParams }: PageProps<"/app/senior">) {
   const ctx = await requireCapability("tasks.review");
@@ -17,7 +18,9 @@ export default async function SeniorDashboard({ searchParams }: PageProps<"/app/
   return (
     <>
       <Greeting ctx={ctx} subtitle="Senior dashboard — your team's work, reviews and your own day." />
+      <MyStrip ctx={ctx} />
       <DueCalendarSection ctx={ctx} month={(await searchParams).cal} />
+      <WorkSteps ctx={ctx} flow={await stepsOf(searchParams)} hrefFor={(k) => `/app/senior?steps=${k}`} />
       {today && <TeamToday data={today} />}
       <LeadStats data={team} />
       <TeamCharts a={charts} scope="my team" />
@@ -30,6 +33,9 @@ export default async function SeniorDashboard({ searchParams }: PageProps<"/app/
       </div>
       <h2 className="mb-3 font-editorial text-2xl">My day</h2>
       <MyDay ctx={ctx} data={mine} />
+      <OfficeFooter ctx={ctx} />
     </>
   );
 }
+
+const stepsOf = async (sp: Promise<Record<string, string | string[] | undefined>>) => { const v = (await sp).steps; return typeof v === "string" ? v : undefined; };

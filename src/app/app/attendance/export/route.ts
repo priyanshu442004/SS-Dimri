@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { hhmm } from "@/lib/domain/attendance-policy";
 import { lineIds, seesFirm } from "@/lib/hierarchy";
 import { formatDate, formatTime, minutesToHhmm } from "@/lib/dates";
 import { can } from "@/lib/permissions";
@@ -44,8 +45,8 @@ export async function GET(request: Request) {
   const header = ["Date", "Employee ID", "Team member", "Designation", "Department", "Status", "Late", "Time in", "Time out", "Hours worked", "Latitude (in)", "Longitude (in)", "Notes",
     "Lunch out", "Lunch in", "Lunch (minutes)", "No time out", "Marked by (colleague)", "Photo check", "Client visits",
     "Work location", "Client / place", "Late (minutes)", "Late intimation", "Left early", "Stayed after 18:45 (minutes)", "Overtime approved", "Marked absent by the ERP",
-    "Mark-out location", "Mark-out client / place"];
-  const body = rows.map(({ key, date, employee: e, record: r, approvedLeave, state, isLate, workedMinutes, lunchMinutes, missingTimeOut, lateMinutes, lateIntimation, leftEarly, earlyHalfDay, earlyApproved, stayedMinutes, otApproved }) => [
+    "Mark-out location", "Mark-out client / place", "Reporting time (that day)", "Driver overtime (hours)", "Driver overtime (₹)"];
+  const body = rows.map(({ key, date, employee: e, record: r, approvedLeave, state, isLate, workedMinutes, lunchMinutes, missingTimeOut, lateMinutes, lateIntimation, leftEarly, earlyHalfDay, earlyApproved, stayedMinutes, otApproved, schedule, isDriver, driverOtMinutes, driverOtAmount }) => [
     date,
     e.permanentEmployeeCode ?? e.temporaryEmployeeCode,
     `${e.firstName} ${e.lastName ?? ""}`.trim(),
@@ -76,6 +77,9 @@ export async function GET(request: Request) {
     r?.autoAbsentAt ? "Yes" : "",
     r?.timeOut ? labels[r.timeOutWorkLocation ?? r.workLocation ?? "OFFICE"] : "",
     r?.timeOut && (r.timeOutWorkLocation ?? r.workLocation) !== "OFFICE" ? r.timeOutWorkPlace ?? ((r.timeOutWorkLocation ?? r.workLocation) === r.workLocation ? r.workPlace ?? "" : "") : "",
+    hhmm(schedule.start),
+    isDriver && driverOtMinutes ? Math.round((driverOtMinutes / 60) * 100) / 100 : null,
+    isDriver && driverOtMinutes ? driverOtAmount : null,
   ]);
   const period = f.from === f.to ? formatDate(new Date(`${f.from}T00:00:00Z`)) : `${formatDate(new Date(`${f.from}T00:00:00Z`))} to ${formatDate(new Date(`${f.to}T00:00:00Z`))}`;
   return xlsxResponse(`attendance-${f.from}${f.from === f.to ? "" : `-to-${f.to}`}.xlsx`, [
