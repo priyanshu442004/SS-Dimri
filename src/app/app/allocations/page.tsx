@@ -9,7 +9,7 @@ import { ALLOCATION_RESOURCE_TYPES, ALLOCATION_ROLES } from "@/lib/domain/alloca
 import { describeSchedule, FREQUENCIES, isPlannedOn, plannedDates } from "@/lib/domain/allocation-schedule";
 import { getPolicy } from "@/lib/services/attendance";
 import { refreshAllocationStatuses } from "@/lib/services/allocations";
-import { allocationScope, allocationWhere, ALLOCATION_STATUS_FILTERS, filtersQuery, parseAllocationFilters } from "@/lib/services/allocation-views";
+import { allocatableClientWhere, allocationScope, allocationWhere, ALLOCATION_STATUS_FILTERS, filtersQuery, parseAllocationFilters } from "@/lib/services/allocation-views";
 import { DeleteButton } from "@/components/delete-dialog";
 import { canDelete } from "@/lib/services/deletions";
 import { activeClientOptions, employeeOptions } from "@/lib/services/lookups";
@@ -109,7 +109,11 @@ export default async function AllocationsPage({ searchParams }: PageProps<"/app/
   const [allEmployees, allClients] = manage || viewAll ? await Promise.all([employeeOptions(ctx.organization.id), activeClientOptions(ctx.organization.id)]) : [[], []];
   // Pickers follow the same line: a lead allocates and filters their own people (any active client can be allocated).
   const employees = scope.firm ? allEmployees : allEmployees.filter((e) => inLine(e.value));
-  const clients = manage ? allClients : scope.firm ? allClients : allClients.filter((c) => allocations.some((a) => a.client.id === c.value));
+  // A lead allocates the clients of their line and the ones nobody has yet (client, 4 Dec 2026).
+  const allocatable = manage && !scope.firm
+    ? new Set((await prisma.client.findMany({ where: allocatableClientWhere(ctx), select: { id: true } })).map((c) => c.id))
+    : null;
+  const clients = scope.firm ? allClients : allocatable ? allClients.filter((c) => allocatable.has(c.value) || allocations.some((a) => a.client.id === c.value)) : allClients.filter((c) => allocations.some((a) => a.client.id === c.value));
   const clientName = filters.client ? clients.find((c) => c.value === filters.client)?.label ?? allocations[0]?.client.tradeName : null;
   const resourceTypes = [...new Set([...ALLOCATION_RESOURCE_TYPES, ...(await prisma.teamAllocation.findMany({ where: { organizationId: ctx.organization.id, resourceType: { not: null } }, distinct: ["resourceType"], select: { resourceType: true } })).map((r) => r.resourceType!)])];
 

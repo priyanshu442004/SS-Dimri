@@ -8,12 +8,14 @@ import { requireCapability } from "@/lib/session";
 import { formatDate, todayDateOnly, toIsoDate } from "@/lib/dates";
 import { COMPLIANCE_STATUS_LABELS, complianceStatus, daysRemaining, isEscalated, type ComplianceStatus } from "@/lib/domain/compliance";
 import { complianceScope } from "@/lib/services/compliance";
+import { clientScope } from "@/lib/services/clients";
 import { holidaySet, itemsOf, loadRules } from "@/lib/services/compliance-rules";
 import { ruleUsage } from "@/lib/services/compliance-admin";
 import { describeSchedule, iso, periodsBetween, planOccurrences, suggestedStartDate } from "@/lib/domain/compliance-schedule";
 import { stageProgress, workflowFor, WORKFLOWS } from "@/lib/domain/compliance-workflows";
 import { canDelete } from "@/lib/services/deletions";
-import { activeClientOptions, employeeOptions } from "@/lib/services/lookups";
+import { employeeOptions, lineEmployeeOptions, visibleClientOptions } from "@/lib/services/lookups";
+import { seesFirm } from "@/lib/hierarchy";
 import { gstinLabel } from "@/lib/domain/gst-state";
 import { ActionButton } from "@/components/action-button";
 import { DeleteButton } from "@/components/delete-dialog";
@@ -32,6 +34,8 @@ export default async function CompliancesPage({ searchParams }: PageProps<"/app/
   const ctx = await requireCapability("compliance.use");
   const sp = await searchParams;
   const manage = can(ctx, "compliance.manage");
+  // Firm-wide settings (rules, extended dates, columns): owner / administrators only (client, 4 Dec 2026).
+  const firmManage = seesFirm(ctx, "compliance.manage");
   const mayDelete = canDelete(ctx, "compliance");
 
   const [items, settings] = await Promise.all([
@@ -42,7 +46,7 @@ export default async function CompliancesPage({ searchParams }: PageProps<"/app/
   const dept = typeof sp.dept === "string" && departments.includes(sp.dept) ? sp.dept : departments[0] ?? "";
   const rows = items.filter((i) => i.department === dept);
   const selected = typeof sp.item === "string" ? rows.find((r) => r.id === sp.item) : undefined;
-  const tab = sp.tab === "calendar" ? "calendar" : sp.tab === "rules" && manage ? "rules" : "tracker";
+  const tab = sp.tab === "calendar" ? "calendar" : sp.tab === "rules" && firmManage ? "rules" : "tracker";
   const status = STATUSES.find((s) => s === sp.status);
   const appliesTo = new Map(settings.map((s) => [s.complianceItemId, s.appliesToFirm]));
   const extended = new Map(settings.filter((s) => s.extendedDateRemark).map((s) => [s.complianceItemId, s.extendedDateRemark!]));
@@ -94,7 +98,7 @@ export default async function CompliancesPage({ searchParams }: PageProps<"/app/
       <nav className="mb-4 inline-flex gap-1 rounded-lg border border-line bg-paper/70 p-1 text-sm" aria-label="View">
         <Link href={href({ tab: "tracker" })} aria-current={tab === "tracker" ? "page" : undefined} className={clsx("rounded-md px-3 py-1", tab === "tracker" ? "bg-ink text-paper" : "text-muted hover:text-ink")}>Tracker</Link>
         <Link href={href({ tab: "calendar" })} aria-current={tab === "calendar" ? "page" : undefined} className={clsx("rounded-md px-3 py-1", tab === "calendar" ? "bg-ink text-paper" : "text-muted hover:text-ink")}>Due-date list</Link>
-        {manage && <Link href={href({ tab: "rules" })} aria-current={tab === "rules" ? "page" : undefined} className={clsx("rounded-md px-3 py-1", tab === "rules" ? "bg-ink text-paper" : "text-muted hover:text-ink")}>Rules &amp; automatic tasks</Link>}
+        {firmManage && <Link href={href({ tab: "rules" })} aria-current={tab === "rules" ? "page" : undefined} className={clsx("rounded-md px-3 py-1", tab === "rules" ? "bg-ink text-paper" : "text-muted hover:text-ink")}>Rules &amp; automatic tasks</Link>}
       </nav>
 
       {tab === "calendar" ? <Calendar /> : tab === "rules" ? <Rules /> : <Tracker />}
@@ -117,13 +121,13 @@ export default async function CompliancesPage({ searchParams }: PageProps<"/app/
                 <Td className="text-xs">{r.frequency ?? "—"}</Td>
                 <Td className="text-xs">{r.dueDateRule ?? "—"}</Td>
                 <Td className="text-xs">
-                  {manage
+                  {firmManage
                     ? <ExtendedDateForm action={setExtendedDateRemarkAction.bind(null, r.id)} value={extended.get(r.id) ?? ""} label={`Extended date for ${r.name}`} />
                     : extended.get(r.id) ? <span className="font-medium text-warn">{extended.get(r.id)}</span> : "—"}
                 </Td>
                 <Td className="text-xs">{r.penalty ?? "—"}</Td>
                 <Td className="text-xs">
-                  {manage
+                  {firmManage
                     ? <AppliesToFirmSelect action={setAppliesToFirmAction.bind(null, r.id)} value={!!appliesTo.get(r.id)} label={`Does ${r.name} apply to our firm?`} />
                     : appliesTo.get(r.id) ? "Yes" : "No"}
                 </Td>
@@ -148,9 +152,10 @@ export default async function CompliancesPage({ searchParams }: PageProps<"/app/
         include: { client: { select: { id: true, tradeName: true } }, responsible: { select: { firstName: true, lastName: true } }, task: { select: { id: true, status: true, workflowCode: true, stageNo: true } } },
       }),
       prisma.complianceColumn.findMany({ where: { organizationId: ctx.organization.id }, orderBy: { sortOrder: "asc" } }),
-      manage ? activeClientOptions(ctx.organization.id) : Promise.resolve([]),
-      manage ? prisma.clientGstRegistration.findMany({ where: { client: { organizationId: ctx.organization.id, status: { in: ["ACTIVE", "ON_HOLD"] } } }, orderBy: { createdAt: "asc" }, select: { clientId: true, gstin: true, state: true, branchName: true } }) : Promise.resolve([]),
-      manage ? employeeOptions(ctx.organization.id) : Promise.resolve([]),
+      // Pickers list only the clients and people related to the person (a Senior: their line).
+      manage ? visibleClientOptions(ctx) : Promise.resolve([]),
+      manage ? prisma.clientGstRegistration.findMany({ where: { client: { AND: [clientScope(ctx), { status: { in: ["ACTIVE", "ON_HOLD"] } }] } }, orderBy: { createdAt: "asc" }, select: { clientId: true, gstin: true, state: true, branchName: true } }) : Promise.resolve([]),
+      manage ? lineEmployeeOptions(ctx) : Promise.resolve([]),
     ]);
     const gstins: Record<string, string[]> = {};
     for (const g of gstinRows) (gstins[g.clientId] ??= []).push(gstinLabel(g));
@@ -256,7 +261,7 @@ export default async function CompliancesPage({ searchParams }: PageProps<"/app/
                 defaults={{ department: dept, complianceItemId: selected?.id, complianceType: selected?.name }}
               />
             </Card>
-            <Card title="Extra tracker columns">
+            {firmManage && <Card title="Extra tracker columns">
               <p className="mb-3 text-sm text-muted">Need a column that is not listed? Add it here and it appears in this table, in the form above, and in the Excel export.</p>
               {columns.length > 0 && (
                 <ul className="mb-4 flex flex-wrap gap-2">
@@ -269,7 +274,7 @@ export default async function CompliancesPage({ searchParams }: PageProps<"/app/
                 </ul>
               )}
               <AddColumnForm action={addComplianceColumnAction} />
-            </Card>
+            </Card>}
           </>
         )}
       </div>

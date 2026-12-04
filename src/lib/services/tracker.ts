@@ -11,6 +11,7 @@ import {
 import type { AppContext } from "@/lib/session";
 import { audit } from "./audit";
 import { notifyEmployees } from "./notifications";
+import { trackerWho } from "./worklog";
 
 // Accounting Workflow Tracker: lines defined by the managers (Admin, Manager, Senior), linked
 // to the Team Daily Work Log by Tracker Ref No. A line given a Maker shows up in that person's
@@ -159,7 +160,8 @@ export async function createTrackerLine(ctx: AppContext, v: TrackerLineInput) {
 
 export async function updateTrackerLine(ctx: AppContext, id: string, v: TrackerLineInput) {
   const organizationId = ctx.organization.id;
-  const existing = await prisma.trackerLine.findFirst({ where: { id, organizationId } });
+  // A Senior edits only the lines of their own line (client, 4 Dec 2026).
+  const existing = await prisma.trackerLine.findFirst({ where: { id, organizationId, ...trackerWho(ctx) } });
   if (!existing) throw new BusinessRuleError("This tracker line was not found.");
   const links = await resolveLinks(ctx, v);
   const refNo = v.refNo?.toUpperCase() ?? existing.refNo;
@@ -178,7 +180,7 @@ export async function updateTrackerLine(ctx: AppContext, id: string, v: TrackerL
 
 /** A senior has looked at a line that came in from a daily log. */
 export async function markTrackerLineReviewed(ctx: AppContext, id: string) {
-  const res = await prisma.trackerLine.updateMany({ where: { id, organizationId: ctx.organization.id, reviewedAt: null }, data: { reviewedAt: new Date() } });
+  const res = await prisma.trackerLine.updateMany({ where: { id, organizationId: ctx.organization.id, reviewedAt: null, ...trackerWho(ctx) }, data: { reviewedAt: new Date() } });
   if (res.count === 1) await prisma.$transaction((tx) => audit(tx, ctx, "tracker.reviewed", "tracker_line", id));
 }
 

@@ -9,7 +9,7 @@ import { assessmentYears, isLateReview, isLateSubmission, OVERDUE_HOURS, session
 import { timesheetExportHref, timesheetReviewers } from "@/lib/services/timesheet-report";
 import { DeleteButton } from "@/components/delete-dialog";
 import { canDelete } from "@/lib/services/deletions";
-import { activeClientOptions, employeeOptions, ownWorkClientOptions } from "@/lib/services/lookups";
+import { employeeOptions, ownWorkClientOptions, visibleClientOptions } from "@/lib/services/lookups";
 import { taskScope } from "@/lib/services/tasks";
 import { ActionButton } from "@/components/action-button";
 import { BarList, ChartCard } from "@/components/charts";
@@ -278,7 +278,7 @@ export default async function TimesheetPage({ searchParams }: PageProps<"/app/ti
   }
 
   async function ClientSelect() {
-    const clients = await activeClientOptions(ctx.organization.id);
+    const clients = await visibleClientOptions(ctx);
     return (
       <label className="text-sm"><span className="mb-1 block font-medium">Client</span>
         <select name="client" defaultValue={clientId} className="h-10 max-w-48 rounded-md border border-line bg-surface px-2 text-sm">

@@ -3,6 +3,7 @@ import { withOverride, recentOverrides } from "@/lib/services/reporting-override
 import { DeleteFileButton } from "@/components/delete-file-button";
 import { canDeleteFiles } from "@/lib/services/file-removal";
 import { lineIds, seesFirm } from "@/lib/hierarchy";
+import { clientScope } from "@/lib/services/clients";
 import { prisma } from "@/lib/db";
 import { can } from "@/lib/permissions";
 import { requireCapability } from "@/lib/session";
@@ -112,12 +113,15 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
     );
   }
 
-  /** Every active client of the firm for "Client office / Client visit", the person's allocated ones first. */
+  /**
+   * Clients for "Client office / Client visit": the person's allocated ones first, then the others they see
+   * (a Senior: their line's; owner / administrators: every client). Any other place can still be typed.
+   */
   async function placeClientOptions() {
     // Tracker S.No. 77: the list was empty for anyone not allocated that day; each client shows its opening time.
     const [mineToday, allClients] = await Promise.all([
       ownWorkClientOptions(ctx, dateOnly(today)),
-      prisma.client.findMany({ where: { organizationId: ctx.organization.id, status: { in: ["ACTIVE", "ON_HOLD"] } }, orderBy: { tradeName: "asc" }, select: { id: true, tradeName: true, officeOpensAt: true } }),
+      prisma.client.findMany({ where: { AND: [clientScope(ctx), { status: { in: ["ACTIVE", "ON_HOLD"] } }] }, orderBy: { tradeName: "asc" }, select: { id: true, tradeName: true, officeOpensAt: true } }),
     ]);
     const allocatedIds = new Set(can(ctx, "org.manage") ? [] : mineToday.map((c) => c.value));
     return allClients
@@ -326,6 +330,41 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
             })()}
           </Card>
           <div className="space-y-4">
+            {/* Client visits sit beside the day card (client, 3 Dec 2026: the space there was empty). */}
+            {(markedInOpen || visits.length > 0) && (
+            <Card title="Client visits today" icon={<MapPin />}>
+              {visits.length > 0 && (
+                <ol className="mb-4 space-y-1.5 text-sm">
+                  {visits.map((v, i) => (
+                    <li key={v.id} className="flex flex-wrap items-center gap-x-2">
+                      <span className="text-xs text-muted">{i + 1}.</span>
+                      <strong>{v.placeName}</strong>
+                      <span className="text-xs text-muted">{formatTime(v.startedAt, tz)} – {v.endedAt ? formatTime(v.endedAt, tz) : "now"}{v.endedAt && ` · ${minutesToHhmm((v.endedAt.getTime() - v.startedAt.getTime()) / 60000)}`}</span>
+                      {!v.endedAt && <Badge tone="info">You are here</Badge>}
+                    </li>
+                  ))}
+                </ol>
+              )}
+              {currentVisit && pendency && (pendency.tasks.length > 0 || pendency.pending.length > 0) && (
+                <div className="mb-4 rounded-lg border border-info/25 bg-info-bg p-3 text-sm">
+                  <p className="mb-1 font-medium text-info">Pending for {currentVisit.placeName}</p>
+                  <ul className="list-disc space-y-0.5 pl-5">
+                    {pendency.tasks.map((t) => <li key={t.id}><Link href={`/app/tasks/${t.id}`} className="hover:underline">{t.title}</Link>{t.dueAt && <span className="text-xs text-muted"> · due {formatDate(t.dueAt)}</span>}</li>)}
+                    {pendency.pending.map((p) => <li key={p.id}>{p.requestDescription}<span className="text-xs text-muted"> · {p.pendingWith === "CLIENT" ? "from the client" : "with you"}{p.dueBy && `, due ${formatDate(p.dueBy)}`}</span></li>)}
+                  </ul>
+                </div>
+              )}
+              {markedInOpen ? (
+                <div className="space-y-3">
+                  <p className="text-xs text-muted">Visiting clients today? Check in when you reach each one{currentVisit ? ", and use Move to next client when you go on" : ""}. Your office can then see where you are, and you see what is pending for that client.</p>
+                  <VisitStartForm action={startVisitAction} clients={clients} atClient={!!currentVisit} />
+                  {currentVisit && <VisitEndForm action={endVisitAction} />}
+                </div>
+              ) : (
+                <p className="text-xs text-muted">Visits end automatically when you mark out.</p>
+              )}
+            </Card>
+          )}
             {s && (
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                 <Stat label="Days present" value={s.worked + s.halfDays * 0.5} icon={<UserCheck />} tone="ok" />
@@ -356,40 +395,6 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
           <Notice tone="warn">
             No time out on {missed.map((m) => formatDate(m.attendanceDate)).join(", ")}. Attendance cannot be changed by hand, so hours and overtime for {missed.length === 1 ? "that day" : "those days"} cannot be counted. Always mark out before you leave.
           </Notice>
-        )}
-        {(markedInOpen || visits.length > 0) && (
-          <Card title="Client visits today" icon={<MapPin />}>
-            {visits.length > 0 && (
-              <ol className="mb-4 space-y-1.5 text-sm">
-                {visits.map((v, i) => (
-                  <li key={v.id} className="flex flex-wrap items-center gap-x-2">
-                    <span className="text-xs text-muted">{i + 1}.</span>
-                    <strong>{v.placeName}</strong>
-                    <span className="text-xs text-muted">{formatTime(v.startedAt, tz)} – {v.endedAt ? formatTime(v.endedAt, tz) : "now"}{v.endedAt && ` · ${minutesToHhmm((v.endedAt.getTime() - v.startedAt.getTime()) / 60000)}`}</span>
-                    {!v.endedAt && <Badge tone="info">You are here</Badge>}
-                  </li>
-                ))}
-              </ol>
-            )}
-            {currentVisit && pendency && (pendency.tasks.length > 0 || pendency.pending.length > 0) && (
-              <div className="mb-4 rounded-lg border border-info/25 bg-info-bg p-3 text-sm">
-                <p className="mb-1 font-medium text-info">Pending for {currentVisit.placeName}</p>
-                <ul className="list-disc space-y-0.5 pl-5">
-                  {pendency.tasks.map((t) => <li key={t.id}><Link href={`/app/tasks/${t.id}`} className="hover:underline">{t.title}</Link>{t.dueAt && <span className="text-xs text-muted"> · due {formatDate(t.dueAt)}</span>}</li>)}
-                  {pendency.pending.map((p) => <li key={p.id}>{p.requestDescription}<span className="text-xs text-muted"> · {p.pendingWith === "CLIENT" ? "from the client" : "with you"}{p.dueBy && `, due ${formatDate(p.dueBy)}`}</span></li>)}
-                </ul>
-              </div>
-            )}
-            {markedInOpen ? (
-              <div className="space-y-3">
-                <p className="text-xs text-muted">Visiting clients today? Check in when you reach each one{currentVisit ? ", and use Move to next client when you go on" : ""}. Your office can then see where you are, and you see what is pending for that client.</p>
-                <VisitStartForm action={startVisitAction} clients={clients} atClient={!!currentVisit} />
-                {currentVisit && <VisitEndForm action={endVisitAction} />}
-              </div>
-            ) : (
-              <p className="text-xs text-muted">Visits end automatically when you mark out.</p>
-            )}
-          </Card>
         )}
         <Card title={`My attendance — ${new Date(`${month}-01T00:00:00Z`).toLocaleDateString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" })}`} padded={false}
           actions={<form className="flex items-center gap-2"><input type="month" name="month" defaultValue={month} max={today.slice(0, 7)} aria-label="Month" className="h-8 rounded-md border border-line bg-surface px-2 text-xs" /><button className="h-8 rounded-md border border-line px-2 text-xs hover:bg-subtle">Show</button></form>}>

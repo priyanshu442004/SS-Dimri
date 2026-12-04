@@ -7,7 +7,11 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 
 export type Cell = string | number | boolean | Date | null | undefined;
-export type Sheet = { name: string; rows: Cell[][]; widths?: number[]; title?: string };
+/**
+ * `subtitle`: a grey line under the title. `banded`: a report look — bordered cells, alternate rows shaded,
+ * a taller wrapped header and long text wrapped (used for exports people print or share, e.g. Careers).
+ */
+export type Sheet = { name: string; rows: Cell[][]; widths?: number[]; title?: string; subtitle?: string; banded?: boolean };
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 // Characters XML 1.0 forbids (e.g. copied from another system) would corrupt the file.
@@ -29,27 +33,32 @@ const EPOCH = Date.UTC(1899, 11, 30);
 const toSerial = (d: Date) => (d.getTime() - EPOCH) / 86_400_000;
 
 function sheetXml(sheet: Sheet) {
-  const titleRows = sheet.title ? 1 : 0;
+  const titleRows = (sheet.title ? 1 : 0) + (sheet.subtitle ? 1 : 0);
+  const band = !!sheet.banded;
+  // Banded styles (see styles.xml): 4/5 text, 6/7 date, 8/9 number — odd/even rows; 10 header; 11 subtitle.
+  const body = (kind: "text" | "date" | "num", r: number) => (band ? { text: 4, date: 6, num: 8 }[kind] + (r % 2 === 0 ? 1 : 0) : kind === "date" ? 2 : 0);
   const widths = sheet.widths ?? (sheet.rows[0] ?? []).map((_, c) => {
     const longest = Math.max(...sheet.rows.slice(0, 200).map((r) => String(r[c] instanceof Date ? "00 000 0000" : r[c] ?? "").length), 8);
     return Math.min(longest + 2, 48);
   });
   const rows: string[] = [];
-  if (sheet.title) rows.push(`<row r="1"><c r="A1" s="3" t="inlineStr"><is><t xml:space="preserve">${esc(clean(sheet.title))}</t></is></c></row>`);
+  if (sheet.title) rows.push(`<row r="1"${band ? ' ht="24" customHeight="1"' : ""}><c r="A1" s="3" t="inlineStr"><is><t xml:space="preserve">${esc(clean(sheet.title))}</t></is></c></row>`);
+  if (sheet.subtitle) rows.push(`<row r="${sheet.title ? 2 : 1}"><c r="A${sheet.title ? 2 : 1}" s="11" t="inlineStr"><is><t xml:space="preserve">${esc(clean(sheet.subtitle))}</t></is></c></row>`);
   sheet.rows.forEach((row, r) => {
     const rowNo = r + 1 + titleRows;
     const cells = row
       .map((v, c) => {
         const ref = `${colName(c)}${rowNo}`;
-        if (v === null || v === undefined || v === "") return r === 0 ? `<c r="${ref}" s="1"/>` : "";
-        if (v instanceof Date) return `<c r="${ref}" s="2"><v>${toSerial(v)}</v></c>`;
-        if (typeof v === "number") return `<c r="${ref}"><v>${v}</v></c>`;
-        if (typeof v === "boolean") return `<c r="${ref}" t="inlineStr"><is><t>${v ? "Yes" : "No"}</t></is></c>`;
-        const style = r === 0 ? ' s="1"' : "";
+        const head = band ? 10 : 1;
+        if (v === null || v === undefined || v === "") return r === 0 ? `<c r="${ref}" s="${head}"/>` : band ? `<c r="${ref}" s="${body("text", r)}"/>` : "";
+        if (v instanceof Date) return `<c r="${ref}" s="${r === 0 ? head : body("date", r)}"><v>${toSerial(v)}</v></c>`;
+        if (typeof v === "number") return `<c r="${ref}"${r === 0 ? ` s="${head}"` : band ? ` s="${body("num", r)}"` : ""}><v>${v}</v></c>`;
+        if (typeof v === "boolean") return `<c r="${ref}"${band && r > 0 ? ` s="${body("text", r)}"` : ""} t="inlineStr"><is><t>${v ? "Yes" : "No"}</t></is></c>`;
+        const style = r === 0 ? ` s="${head}"` : band ? ` s="${body("text", r)}"` : "";
         return `<c r="${ref}"${style} t="inlineStr"><is><t xml:space="preserve">${esc(clean(v))}</t></is></c>`;
       })
       .join("");
-    rows.push(`<row r="${rowNo}">${cells}</row>`);
+    rows.push(`<row r="${rowNo}"${band && r === 0 ? ' ht="30" customHeight="1"' : ""}>${cells}</row>`);
   });
   const lastCol = colName(Math.max(0, (sheet.rows[0]?.length ?? 1) - 1));
   const headerRow = 1 + titleRows;
@@ -81,7 +90,20 @@ export function buildXlsx(sheets: Sheet[]): Uint8Array {
       `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join("")}<Relationship Id="rId${sheets.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`,
     ),
     "xl/styles.xml": strToU8(
-      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="dd\\-mmm\\-yyyy"/></numFmts><fonts count="3"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><b/><sz val="13"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1F3D62"/></patternFill></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="4"><xf/><xf fontId="1" fillId="2" applyFont="1" applyFill="1"/><xf numFmtId="164" applyNumberFormat="1"/><xf fontId="2" applyFont="1"/></cellXfs></styleSheet>`,
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
+        `<numFmts count="2"><numFmt numFmtId="164" formatCode="dd\\-mmm\\-yyyy"/><numFmt numFmtId="165" formatCode="#,##0"/></numFmts>` +
+        `<fonts count="4"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><b/><sz val="14"/><color rgb="FF1F3D62"/><name val="Calibri"/></font><font><i/><sz val="10"/><color rgb="FF6B7280"/><name val="Calibri"/></font></fonts>` +
+        `<fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1F3D62"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF1F5F9"/></patternFill></fill></fills>` +
+        `<borders count="2"><border/><border><left style="thin"><color rgb="FFD9DEE5"/></left><right style="thin"><color rgb="FFD9DEE5"/></right><top style="thin"><color rgb="FFD9DEE5"/></top><bottom style="thin"><color rgb="FFD9DEE5"/></bottom></border></borders>` +
+        `<cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="12">` +
+        // 0 plain · 1 header · 2 date · 3 title (the four original styles, used by every export)
+        `<xf/><xf fontId="1" fillId="2" applyFont="1" applyFill="1"/><xf numFmtId="164" applyNumberFormat="1"/><xf fontId="2" applyFont="1"/>` +
+        // 4/5 text · 6/7 date · 8/9 number (banded: odd plain, even shaded) · 10 banded header · 11 subtitle
+        `<xf borderId="1" applyBorder="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf><xf fillId="3" borderId="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>` +
+        `<xf numFmtId="164" borderId="1" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="top"/></xf><xf numFmtId="164" fillId="3" borderId="1" applyNumberFormat="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="top"/></xf>` +
+        `<xf numFmtId="165" borderId="1" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment vertical="top"/></xf><xf numFmtId="165" fillId="3" borderId="1" applyNumberFormat="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="top"/></xf>` +
+        `<xf fontId="1" fillId="2" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf><xf fontId="3" applyFont="1"/>` +
+        `</cellXfs></styleSheet>`,
     ),
   };
   sheets.forEach((s, i) => {

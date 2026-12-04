@@ -7,15 +7,21 @@ import { dateOnly } from "@/lib/dates";
 import { NO_EMPLOYEE } from "@/lib/ids";
 import { can } from "@/lib/permissions";
 import type { AppContext } from "@/lib/session";
+import { inLine, seesFirm } from "@/lib/hierarchy";
+import { clientScope } from "./clients";
 import { audit } from "./audit";
 import { notifyEmployees } from "./notifications";
 import { canMoveObservation } from "@/lib/domain/observation-workflow";
 
 
-/** Leads see every observation in the organization; others see those assigned to them. */
+/**
+ * Owner / administrators (or the right given by name) see every observation; a Senior / Team Lead those of
+ * the clients they see or assigned to someone in their line (client, 4 Dec 2026); others those assigned to them.
+ */
 export function observationScope(ctx: AppContext): Prisma.ClientObservationWhereInput {
+  if (seesFirm(ctx, "observations.manage")) return { organizationId: ctx.organization.id };
   return can(ctx, "observations.manage")
-    ? { organizationId: ctx.organization.id }
+    ? { organizationId: ctx.organization.id, OR: [{ responsible: inLine(ctx) }, { client: clientScope(ctx) }] }
     : { organizationId: ctx.organization.id, responsibleEmployeeId: ctx.employee?.id ?? NO_EMPLOYEE };
 }
 
@@ -32,7 +38,7 @@ export async function createObservation(ctx: AppContext, v: z.infer<typeof obser
   if (!can(ctx, "observations.manage")) throw new BusinessRuleError("You cannot log observations.");
   const org = ctx.organization.id;
   const [client, task, service, employee] = await Promise.all([
-    prisma.client.findFirst({ where: { id: v.clientId, organizationId: org }, select: { id: true, tradeName: true } }),
+    prisma.client.findFirst({ where: { AND: [clientScope(ctx), { id: v.clientId }] }, select: { id: true, tradeName: true } }),
     v.taskId ? prisma.task.findFirst({ where: { id: v.taskId, organizationId: org, clientId: v.clientId }, select: { id: true } }) : null,
     v.clientServiceId ? prisma.clientService.findFirst({ where: { id: v.clientServiceId, clientId: v.clientId }, select: { id: true } }) : null,
     v.responsibleEmployeeId ? prisma.employee.findFirst({ where: { id: v.responsibleEmployeeId, organizationId: org }, select: { id: true } }) : null,

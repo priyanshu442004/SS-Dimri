@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { clientScope } from "@/lib/services/clients";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { requireCapability } from "@/lib/session";
@@ -20,7 +21,7 @@ export default async function ClientReportPage({ params, searchParams }: PagePro
   const to = typeof sp.to === "string" && /^\d{4}-\d{2}-\d{2}$/.test(sp.to) ? sp.to : today;
   const tab = sp.tab === "dues" ? "dues" : sp.tab === "history" ? "history" : "report";
 
-  const exists = await prisma.client.findFirst({ where: { id, organizationId: ctx.organization.id }, select: { id: true } });
+  const exists = await prisma.client.findFirst({ where: { AND: [clientScope(ctx), { id }] }, select: { id: true } });
   if (!exists) notFound();
   const r = await buildClientReport(ctx.organization.id, id, from, to);
   const base = `/app/reports/clients/${id}?from=${from}&to=${to}`;

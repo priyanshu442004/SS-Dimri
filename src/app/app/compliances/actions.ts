@@ -6,6 +6,8 @@ import { z } from "zod";
 import { parseForm, safeAction, zOptionalText, type ActionState } from "@/lib/actions";
 import { dateOnly, formatDate } from "@/lib/dates";
 import { actionContext } from "@/lib/session";
+import { BusinessRuleError } from "@/lib/actions";
+import { seesFirm } from "@/lib/hierarchy";
 import {
   addComplianceColumn,
   completeComplianceEntry,
@@ -23,6 +25,16 @@ import {
 import { generateComplianceTasks } from "@/lib/services/compliance-autotasks";
 
 const refresh = () => revalidatePath("/app/compliances");
+
+/**
+ * Firm-wide compliance settings (columns, rules, extensions, automatic tasks): the owner / administrators, or
+ * the right given by name. A Senior manages only the rows of their own line (client, 4 Dec 2026).
+ */
+async function firmContext() {
+  const ctx = await actionContext("compliance.manage");
+  if (!seesFirm(ctx, "compliance.manage")) throw new BusinessRuleError("Only an administrator can change firm-wide compliance settings.");
+  return ctx;
+}
 
 export async function createComplianceEntryAction(_p: ActionState, fd: FormData): Promise<ActionState> {
   const parsed = parseForm(complianceEntrySchema, fd);
@@ -59,7 +71,7 @@ export async function addComplianceColumnAction(_p: ActionState, fd: FormData): 
   const parsed = parseForm(complianceColumnSchema, fd);
   if (!parsed.success) return parsed.state;
   return safeAction(async () => {
-    const ctx = await actionContext("compliance.manage");
+    const ctx = await firmContext();
     await addComplianceColumn(ctx, parsed.data.label);
     refresh();
     return { ok: true, message: "Column added." };
@@ -68,7 +80,7 @@ export async function addComplianceColumnAction(_p: ActionState, fd: FormData): 
 
 export async function removeComplianceColumnAction(id: string): Promise<ActionState> {
   return safeAction(async () => {
-    const ctx = await actionContext("compliance.manage");
+    const ctx = await firmContext();
     await removeComplianceColumn(ctx, id);
     refresh();
     return { ok: true, message: "Column removed." };
@@ -83,7 +95,7 @@ export async function setExtendedDateRemarkAction(itemId: string, _p: ActionStat
   const parsed = parseForm(extendSchema, fd);
   if (!parsed.success) return parsed.state;
   return safeAction(async () => {
-    const ctx = await actionContext("compliance.manage");
+    const ctx = await firmContext();
     await setExtendedDateRemark(ctx, itemId, parsed.data.remark);
     refresh();
     return { ok: true, message: parsed.data.remark ? "Extended date saved." : "Remark cleared." };
@@ -94,7 +106,7 @@ export async function setAppliesToFirmAction(itemId: string, _p: ActionState, fd
   const parsed = parseForm(appliesSchema, fd);
   if (!parsed.success) return parsed.state;
   return safeAction(async () => {
-    const ctx = await actionContext("compliance.manage");
+    const ctx = await firmContext();
     await setAppliesToFirm(ctx, itemId, parsed.data.value === "yes");
     refresh();
     return { ok: true };
@@ -112,7 +124,7 @@ export async function saveRuleSettingsAction(itemId: string, _p: ActionState, fd
   const parsed = parseForm(ruleSettingsSchema, fd);
   if (!parsed.success) return parsed.state;
   return safeAction(async () => {
-    const ctx = await actionContext("compliance.manage");
+    const ctx = await firmContext();
     await saveRuleSettings(ctx, itemId, parsed.data);
     refreshRules();
     return { ok: true, message: "Rule saved: new tasks follow it." };
@@ -123,7 +135,7 @@ export async function bulkStartAction(itemId: string, _p: ActionState, fd: FormD
   const parsed = parseForm(bulkStartSchema, fd);
   if (!parsed.success) return parsed.state;
   return safeAction(async () => {
-    const ctx = await actionContext("compliance.manage");
+    const ctx = await firmContext();
     const n = await bulkStart(ctx, itemId, parsed.data.startDate);
     // Tasks whose date has come are created in the background (a large firm may take a minute or two).
     if (n) after(() => generateComplianceTasks(ctx.organization.id).then(() => undefined, () => undefined));
@@ -136,7 +148,7 @@ export async function addExtensionAction(itemId: string, _p: ActionState, fd: Fo
   const parsed = parseForm(extensionSchema, fd);
   if (!parsed.success) return parsed.state;
   return safeAction(async () => {
-    const ctx = await actionContext("compliance.manage");
+    const ctx = await firmContext();
     const r = await addExtension(ctx, itemId, parsed.data);
     refreshRules();
     return { ok: true, message: `${r.label} extended to ${formatDate(dateOnly(parsed.data.dueDate))}.${r.moved ? ` ${r.moved} open filing${r.moved === 1 ? "" : "s"} moved.` : ""}` };
@@ -145,7 +157,7 @@ export async function addExtensionAction(itemId: string, _p: ActionState, fd: Fo
 
 export async function removeExtensionAction(extensionId: string): Promise<ActionState> {
   return safeAction(async () => {
-    const ctx = await actionContext("compliance.manage");
+    const ctx = await firmContext();
     await removeExtension(ctx, extensionId);
     refreshRules();
     return { ok: true, message: "Extension removed: the usual due date applies again." };
@@ -156,7 +168,7 @@ export async function addCustomComplianceAction(_p: ActionState, fd: FormData): 
   const parsed = parseForm(customComplianceSchema, fd);
   if (!parsed.success) return parsed.state;
   return safeAction(async () => {
-    const ctx = await actionContext("compliance.manage");
+    const ctx = await firmContext();
     await addCustomCompliance(ctx, parsed.data);
     refreshRules();
     return { ok: true, message: `${parsed.data.name} added: it can now be chosen for clients.` };
@@ -165,7 +177,7 @@ export async function addCustomComplianceAction(_p: ActionState, fd: FormData): 
 
 export async function removeCustomComplianceAction(itemId: string): Promise<ActionState> {
   return safeAction(async () => {
-    const ctx = await actionContext("compliance.manage");
+    const ctx = await firmContext();
     await setCustomActive(ctx, itemId, false);
     refreshRules();
     return { ok: true, message: "Removed from the list (clients that have it keep it)." };
@@ -174,7 +186,7 @@ export async function removeCustomComplianceAction(itemId: string): Promise<Acti
 
 export async function runComplianceTasksAction(): Promise<ActionState> {
   return safeAction(async () => {
-    const ctx = await actionContext("compliance.manage");
+    const ctx = await firmContext();
     const r = await generateComplianceTasks(ctx.organization.id);
     refreshRules();
     revalidatePath("/app/tasks");

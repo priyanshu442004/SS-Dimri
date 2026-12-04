@@ -7,6 +7,7 @@ import { OPEN_STATUSES } from "@/lib/domain/task-workflow";
 import type { AppContext } from "@/lib/session";
 import { audit } from "./audit";
 import { clientScope } from "./clients";
+import { lineIds, seesFirm } from "@/lib/hierarchy";
 import { notifyUsers } from "./notifications";
 
 // Client visits during the day (client feedback 12 Nov 2026): someone who visits several
@@ -34,8 +35,10 @@ export const visitEndSchema = z.object({ latitude: coord(-90, 90), longitude: co
  * not allocated to — tracker S.No. 77), the person's own clients first.
  */
 export async function visitClientOptions(ctx: AppContext) {
+  // Only the clients related to the person (client, 4 Dec 2026); any other place is typed in "Or another place".
+  const firm = seesFirm(ctx, "clients.view_all");
   const [all, mine] = await Promise.all([
-    prisma.client.findMany({ where: { organizationId: ctx.organization.id, status: { in: ["ACTIVE", "ON_HOLD"] } }, orderBy: { tradeName: "asc" }, select: { id: true, tradeName: true } }),
+    prisma.client.findMany({ where: firm ? { organizationId: ctx.organization.id, status: { in: ["ACTIVE", "ON_HOLD"] } } : { AND: [clientScope(ctx), { status: { in: ["ACTIVE", "ON_HOLD"] } }] }, orderBy: { tradeName: "asc" }, select: { id: true, tradeName: true } }),
     prisma.client.findMany({ where: { AND: [clientScope(ctx), { status: { in: ["ACTIVE", "ON_HOLD"] } }] }, select: { id: true } }),
   ]);
   const own = new Set(mine.map((c) => c.id));
@@ -80,7 +83,7 @@ export async function startVisit(ctx: AppContext, v: z.infer<typeof visitSchema>
   const org = ctx.organization.id;
   let client: { id: string; tradeName: string } | null = null;
   if (v.clientId) {
-    client = await prisma.client.findFirst({ where: { organizationId: ctx.organization.id, id: v.clientId, status: { in: ["ACTIVE", "ON_HOLD"] } }, select: { id: true, tradeName: true } });
+    client = await prisma.client.findFirst({ where: { AND: [clientScope(ctx), { id: v.clientId, status: { in: ["ACTIVE", "ON_HOLD"] } }] }, select: { id: true, tradeName: true } });
     if (!client) throw new BusinessRuleError("Client not found.");
   }
   const place = client?.tradeName ?? v.placeName!.trim();
@@ -132,10 +135,14 @@ export function myVisitsToday(ctx: AppContext) {
   });
 }
 
-/** Everyone's visits on a day, grouped by person, for the "where is everyone" board. */
+/**
+ * Visits on a day, grouped by person, for the "where is everyone" board: the whole firm for the owner /
+ * administrators (or the right given by name), else only the person's own line (client, 4 Dec 2026).
+ */
 export async function teamVisits(ctx: AppContext, day: Date, employeeId?: string) {
+  const line = seesFirm(ctx, "attendance.view_all") ? null : await lineIds(ctx);
   const visits = await prisma.clientVisit.findMany({
-    where: { organizationId: ctx.organization.id, visitDate: day, ...(employeeId ? { employeeId } : {}) },
+    where: { organizationId: ctx.organization.id, visitDate: day, ...(employeeId ? { employeeId } : {}), ...(line ? { AND: [{ employeeId: { in: line } }] } : {}) },
     orderBy: { startedAt: "asc" },
     include: { employee: { select: { id: true, firstName: true, lastName: true, designation: { select: { name: true } } } } },
   });

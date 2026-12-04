@@ -11,6 +11,8 @@ import { getPolicy } from "./attendance";
 import type { AppContext } from "@/lib/session";
 import { audit } from "./audit";
 import { notifyEmployees } from "./notifications";
+import { allocatableClientWhere } from "./allocation-views";
+import { lineIds, seesFirm } from "@/lib/hierarchy";
 
 const zHours = z.coerce.number("Enter hours as a number").min(0, "Hours cannot be negative").max(24).optional();
 
@@ -75,11 +77,13 @@ export async function refreshAllocationStatuses(organizationId: string, todayIso
 export async function prepareAllocation(ctx: AppContext, input: AllocationInput, excludeId?: string) {
   const v = allocationSchema.parse(input);
   const [client, employee] = await Promise.all([
-    prisma.client.findFirst({ where: { id: v.clientId, organizationId: ctx.organization.id, status: { in: ["ACTIVE", "ON_HOLD"] } } }),
+    prisma.client.findFirst({ where: { AND: [allocatableClientWhere(ctx), { id: v.clientId }] } }),
     prisma.employee.findFirst({ where: { id: v.employeeId, organizationId: ctx.organization.id, approvalStatus: "APPROVED" } }),
   ]);
   if (!client) throw new BusinessRuleError("Only active clients can be allocated.");
   if (!employee) throw new BusinessRuleError("Select an approved team member.");
+  // A Senior / Team Lead allocates only the people in their own line.
+  if (!seesFirm(ctx, "allocations.view_all") && !(await lineIds(ctx)).includes(employee.id)) throw new BusinessRuleError("Select a team member from your own team.");
   const start = dateOnly(v.startDate);
   const end = v.endDate ? dateOnly(v.endDate) : null;
   if (end && end < start) throw new BusinessRuleError("End date must be on or after the start date.");

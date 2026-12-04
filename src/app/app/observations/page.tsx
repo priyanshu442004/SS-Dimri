@@ -5,7 +5,7 @@ import { can } from "@/lib/permissions";
 import { requireCapability } from "@/lib/session";
 import { formatDate, isoDateInTz } from "@/lib/dates";
 import { observationScope } from "@/lib/services/observations";
-import { activeClientOptions, employeeOptions } from "@/lib/services/lookups";
+import { lineEmployeeOptions, visibleClientOptions } from "@/lib/services/lookups";
 import { Badge, Card, EmptyState, PageHeader, StatusBadge, TabNav } from "@/components/ui";
 import { createObservationAction } from "./actions";
 import { ObservationCreateForm } from "./forms";
@@ -40,8 +40,9 @@ export default async function ObservationsPage({ searchParams }: PageProps<"/app
         followUps: { orderBy: { createdAt: "desc" }, take: 1, select: { note: true, createdAt: true } },
       },
     }),
-    manager ? activeClientOptions(ctx.organization.id) : Promise.resolve([]),
-    manager ? employeeOptions(ctx.organization.id) : Promise.resolve([]),
+    // Only the clients and people related to the person (a Senior: their line).
+    manager ? visibleClientOptions(ctx) : Promise.resolve([]),
+    manager ? lineEmployeeOptions(ctx) : Promise.resolve([]),
   ]);
   const qs = (s: string) => `/app/observations?state=${s}${clientId ? `&client=${clientId}` : ""}`;
 

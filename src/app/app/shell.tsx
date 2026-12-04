@@ -207,6 +207,28 @@ export function AppShell({
     </Link>
   );
 
+  // Timesheet and Tasks one click away, beside the language switch (client, 4 Dec 2026) — for those whose
+  // modules include them (a peon or driver limited to attendance does not get them).
+  const quickLinks = nav.filter((n) => n.href === "/app/timesheet" || n.href === "/app/tasks").sort((a) => (a.href === "/app/timesheet" ? -1 : 1));
+  const quick = quickLinks.length > 0 && (
+    <span className="ml-1 hidden items-center gap-1.5 sm:flex">
+      {quickLinks.map((n) => {
+        const Icon = n.href === "/app/tasks" ? ListChecks : Clock;
+        const active = isActive(n.href);
+        const count = countFor(n);
+        return (
+          <Link key={n.href} href={n.href} aria-current={active ? "page" : undefined} data-testid={`topbar-${n.href.split("/").pop()}`}
+            className={clsx("relative inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-sm font-medium transition-colors",
+              active ? "border-ink bg-ink text-paper" : "border-line bg-surface text-ink hover:border-brand-300 hover:bg-subtle")}>
+            <Icon className="size-4" aria-hidden />
+            {n.label}
+            {count > 0 && <span className="grid h-4 min-w-4 place-items-center rounded-full bg-marigold px-1 text-[10px] font-semibold text-night">{count}</span>}
+          </Link>
+        );
+      })}
+    </span>
+  );
+
   return (
     <div className="flex min-h-full flex-1 bg-canvas">
       <MotionDirector />
@@ -250,6 +272,7 @@ export function AppShell({
             <span className="hidden md:block">{paletteButton(false)}</span>
             <span className="md:hidden">{paletteButton(true)}</span>
             <LanguageSwitch />
+            {quick}
             {bell}
             <Link href="/app/profile" className="ml-1 hidden items-center gap-2 rounded-full py-0.5 pl-0.5 pr-2.5 transition-colors hover:bg-subtle lg:flex" title={`${userName} · ${roleLabel}`}>
               <span aria-hidden className="grid size-8 place-items-center rounded-full bg-ink text-xs font-semibold text-paper">{initials}</span>

@@ -8,14 +8,35 @@ import { itemsOf } from "./compliance-rules";
 import { COMPLIANCE_FREQUENCIES, complianceStatus, daysRemaining, ESCALATION_DAYS, nextDueDate } from "@/lib/domain/compliance";
 import { can } from "@/lib/permissions";
 import type { AppContext } from "@/lib/session";
+import { inLine, seesFirm } from "@/lib/hierarchy";
+import { clientScope } from "./clients";
 import { audit } from "./audit";
 import { notifyEmployees, notifyRoles } from "./notifications";
 
-/** Rows the caller may see: leads see all, others those where they are the maker (responsible), checker or final reviewer. */
+/**
+ * Rows the caller may see (hierarchy rule, client 4 Dec 2026: "only what is related to them"): the owner /
+ * administrators (or the right given by name) every row; a Senior / Team Lead the rows of their own line —
+ * someone in it is the maker, checker or reviewer — and of the clients they see; others only the rows where
+ * they are the maker (responsible), checker or final reviewer.
+ */
 export function complianceScope(ctx: AppContext): Prisma.ComplianceEntryWhereInput {
-  if (can(ctx, "compliance.manage")) return { organizationId: ctx.organization.id };
+  if (seesFirm(ctx, "compliance.manage")) return { organizationId: ctx.organization.id };
+  if (can(ctx, "compliance.manage")) {
+    const line = inLine(ctx);
+    return { organizationId: ctx.organization.id, OR: [{ responsible: line }, { checker: line }, { reviewer: line }, { client: clientScope(ctx) }] };
+  }
   const me = ctx.employee?.id ?? "00000000-0000-0000-0000-000000000000";
   return { organizationId: ctx.organization.id, OR: [{ responsibleEmployeeId: me }, { checkerEmployeeId: me }, { reviewerEmployeeId: me }] };
+}
+
+/**
+ * Client notices the caller may see: the owner / administrators (or the right given by name) all; everyone
+ * else the notices someone in their own line handles (just their own for a team member) and the notices of
+ * the clients they see.
+ */
+export function noticeScope(ctx: AppContext): Prisma.ClientNoticeWhereInput {
+  if (seesFirm(ctx, "compliance.manage")) return { organizationId: ctx.organization.id };
+  return { organizationId: ctx.organization.id, OR: [{ responsible: inLine(ctx) }, { client: clientScope(ctx) }] };
 }
 
 export const complianceEntrySchema = z.object({
@@ -48,7 +69,8 @@ async function readCustomValues(organizationId: string, fd: FormData) {
 
 async function assertLinks(ctx: AppContext, v: EntryInput) {
   const organizationId = ctx.organization.id;
-  if (v.clientId && !(await prisma.client.findFirst({ where: { id: v.clientId, organizationId }, select: { id: true } }))) throw new BusinessRuleError("Client not found.");
+  // Only a client the person can see (a Senior: the clients of their line).
+  if (v.clientId && !(await prisma.client.findFirst({ where: { AND: [clientScope(ctx), { id: v.clientId }] }, select: { id: true } }))) throw new BusinessRuleError("Client not found.");
   if (v.responsibleEmployeeId && !(await prisma.employee.findFirst({ where: { id: v.responsibleEmployeeId, organizationId }, select: { id: true } }))) throw new BusinessRuleError("Select a valid responsible person.");
   if (v.complianceItemId && !(await prisma.complianceItem.findFirst({ where: { AND: [itemsOf(organizationId), { id: v.complianceItemId }] }, select: { id: true } }))) throw new BusinessRuleError("Select a valid compliance.");
 }
@@ -82,7 +104,7 @@ export async function createComplianceEntry(ctx: AppContext, v: EntryInput, fd: 
 }
 
 export async function updateComplianceEntry(ctx: AppContext, id: string, v: EntryInput, fd: FormData) {
-  const existing = await prisma.complianceEntry.findFirst({ where: { id, organizationId: ctx.organization.id }, select: { id: true, dueDate: true } });
+  const existing = await prisma.complianceEntry.findFirst({ where: { AND: [complianceScope(ctx), { id }] }, select: { id: true, dueDate: true } });
   if (!existing) throw new BusinessRuleError("This row was not found.");
   await assertLinks(ctx, v);
   const customValues = await readCustomValues(ctx.organization.id, fd);

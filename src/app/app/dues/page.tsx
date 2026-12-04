@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { prisma } from "@/lib/db";
 import { requireCapability } from "@/lib/session";
+import { clientScope } from "@/lib/services/clients";
 import { dateOnly, formatDate, isoDateInTz } from "@/lib/dates";
 import { Card, EmptyState, humanize, Notice, PageHeader, Stat, StatusBadge, Table, Td, Th } from "@/components/ui";
 import { BarList, ChartCard, Donut } from "@/components/charts";
@@ -19,7 +20,8 @@ export default async function DuesOverview() {
   const today = dateOnly(isoDateInTz(new Date(), ctx.organization.timezone));
   const [open, fees] = await Promise.all([
     prisma.clientDue.findMany({
-      where: { organizationId: org, status: "OPEN" },
+      // Only the clients the person sees (a Senior: their line), client 4 Dec 2026.
+      where: { organizationId: org, status: "OPEN", client: clientScope(ctx) },
       orderBy: [{ dueDate: { sort: "asc", nulls: "last" } }],
       include: {
         client: { select: { id: true, tradeName: true } },
@@ -28,7 +30,7 @@ export default async function DuesOverview() {
       },
     }),
     prisma.clientService.findMany({
-      where: { client: { organizationId: org }, status: "ACTIVE", agreedFee: { not: null } },
+      where: { client: clientScope(ctx), status: "ACTIVE", agreedFee: { not: null } },
       select: { agreedFee: true, engagementNature: true, client: { select: { id: true, tradeName: true } }, service: { select: { name: true } } },
     }),
   ]);

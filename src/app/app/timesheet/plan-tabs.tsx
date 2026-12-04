@@ -3,7 +3,7 @@ import { prisma } from "@/lib/db";
 import { can } from "@/lib/permissions";
 import type { AppContext } from "@/lib/session";
 import { addDays, dateOnly, formatDate, formatDateTime, formatTime, isoDateInTz, minutesToHhmm, toIsoDate } from "@/lib/dates";
-import { activeClientOptions, ownWorkClientOptions } from "@/lib/services/lookups";
+import { ownWorkClientOptions, visibleClientOptions } from "@/lib/services/lookups";
 import { dayView, finesForMonth, teamPlans, toEscalate, type PlanWithItems } from "@/lib/services/daily-plans";
 import { getPolicy, leadsOf, plansApplyTo, reporteeIds } from "@/lib/services/office-rules";
 import { PLAN_PRIORITIES, sortByPriority, type EodState, type PlanPriority } from "@/lib/domain/daily-plan";
@@ -209,7 +209,7 @@ export async function TeamPlansTab({ ctx, sp }: { ctx: AppContext; sp: SP }) {
     teamPlans(ctx, iso, onlyMine),
     toEscalate(ctx),
     getPolicy(ctx.organization.id),
-    activeClientOptions(ctx.organization.id),
+    visibleClientOptions(ctx),
     finesForMonth(ctx.organization.id, tz, iso.slice(0, 7)),
   ]);
   if (!rows.length && !escalate.length && !admin) {

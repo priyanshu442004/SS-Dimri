@@ -4,7 +4,8 @@ import { can } from "@/lib/permissions";
 import { getContext } from "@/lib/session";
 import { createDownloadUrl } from "@/lib/storage/s3";
 import { clientScope } from "@/lib/services/clients";
-import { seesFirm } from "@/lib/hierarchy";
+import { lineIds, seesFirm } from "@/lib/hierarchy";
+import { taskScope } from "@/lib/services/tasks";
 
 // Authorized file access: checks the caller's organization and their right to
 // the record that owns the file, then redirects to a 5-minute pre-signed URL.
@@ -30,7 +31,7 @@ export async function GET(req: Request, { params }: RouteContext<"/api/files/[id
       attendanceTimeOutPhoto: { select: { employeeId: true } },
       workerDayInPhoto: { select: { id: true } },
       workerDayOutPhoto: { select: { id: true } },
-      taskAttachment: { select: { task: { select: { makerEmployeeId: true, checkerEmployeeId: true, createdById: true, assignments: { select: { employeeId: true } } } } } },
+      taskAttachment: { select: { task: { select: { id: true, makerEmployeeId: true, checkerEmployeeId: true, createdById: true, assignments: { select: { employeeId: true } } } } } },
       clientDocument: { select: { clientId: true } },
       clientProfilePicture: { select: { id: true } },
       clientMsmeCertificate: { select: { id: true } },
@@ -67,7 +68,9 @@ export async function GET(req: Request, { params }: RouteContext<"/api/files/[id
     allowed = employeeOwner === me || can(ctx, "employees.manage") || can(ctx, "employees.approve");
   } else if (attendanceOwner) {
     // The person, the team view, those who check photo attendance, and whoever took the photo for them.
-    allowed = attendanceOwner === me || can(ctx, "attendance.view_all") || can(ctx, "attendance.review_photos") || file.uploadedById === ctx.user.id;
+    // A Senior / Team Lead only for people in their own line (client, 4 Dec 2026).
+    allowed = attendanceOwner === me || seesFirm(ctx, "attendance.view_all") || can(ctx, "attendance.review_photos") || file.uploadedById === ctx.user.id ||
+      (can(ctx, "attendance.view_all") && (await lineIds(ctx)).includes(attendanceOwner));
   } else if (file.workerDayInPhoto || file.workerDayOutPhoto) {
     // Daily workers' photos: those who manage the workers or see the team, and the person who took it.
     allowed = can(ctx, "attendance.workers") || can(ctx, "attendance.view_all") || file.uploadedById === ctx.user.id;
@@ -82,7 +85,7 @@ export async function GET(req: Request, { params }: RouteContext<"/api/files/[id
     allowed = file.conveyanceBill.employeeId === me || can(ctx, "payroll.manage");
   } else if (file.taskAttachment) {
     const task = file.taskAttachment.task;
-    allowed = can(ctx, "tasks.view_all") || task.createdById === ctx.user.id || task.makerEmployeeId === me || task.checkerEmployeeId === me || task.assignments.some((a) => a.employeeId === me);
+    allowed = (can(ctx, "tasks.view_all") && !!(await prisma.task.findFirst({ where: { AND: [taskScope(ctx), { id: task.id }] }, select: { id: true } }))) || task.createdById === ctx.user.id || task.makerEmployeeId === me || task.checkerEmployeeId === me || task.assignments.some((a) => a.employeeId === me);
   } else if (clientOwner) {
     // Client documents: whoever may open the client — all clients for leads, the allocated team for
     // everyone else (tracker S.No. 72: view and download the RC and other documents, no editing).

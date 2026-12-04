@@ -11,6 +11,10 @@ import { syncCareersMailbox } from "@/lib/careers/mailbox";
 import { generateIfDue } from "@/lib/services/compliance-autotasks";
 import { hasBillAccess, myBillsToday } from "@/lib/services/utility-bills";
 import { AccessWatcher } from "@/components/access-watcher";
+import { BirthdayPopup } from "@/components/birthday-popup";
+import { birthdaysToday } from "@/lib/services/birthdays";
+import { isoDateInTz } from "@/lib/dates";
+import { sendBirthdayWishAction } from "./birthday-actions";
 import { signOutAction } from "./account-actions";
 import { navFor } from "./nav";
 import { AppShell } from "./shell";
@@ -32,6 +36,9 @@ export default async function AppLayout({ children }: LayoutProps<"/app">) {
     badges["/app/utility-bills"] = mine.toPay.length + mine.toVerify.length;
   }
 
+  // Administrators get a birthday pop-up once a day when someone's birthday is today (client, 4 Dec 2026).
+  const birthdays = !awaiting && can(ctx, "org.manage") ? await birthdaysToday(ctx).catch(() => []) : [];
+
   return (
     <AppShell
       nav={navFor(ctx, awaiting, !!ctx.employee, { bills })}
@@ -43,6 +50,7 @@ export default async function AppLayout({ children }: LayoutProps<"/app">) {
       signOut={signOutAction}
     >
       <AccessWatcher initial={ctx.access.state} />
+      {birthdays.length > 0 && <BirthdayPopup people={birthdays} day={isoDateInTz(new Date(), ctx.organization.timezone)} userId={ctx.user.id} wish={sendBirthdayWishAction} />}
       {ctx.access.state === "grace" && ctx.access.graceEndsAt && (
         <p role="status" className="mb-4 rounded-md border border-warn/30 bg-warn-bg px-3 py-2 text-sm text-warn">
           Your account is awaiting administrator approval. You have full access until <strong>{formatDateTime(ctx.access.graceEndsAt)}</strong>; after that you will be signed out until it is approved.

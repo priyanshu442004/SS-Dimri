@@ -4,10 +4,9 @@ import { prisma } from "@/lib/db";
 import { addDays, todayDateOnly, toIsoDate } from "@/lib/dates";
 import { planOccurrences } from "@/lib/domain/compliance-schedule";
 import { stageProgress } from "@/lib/domain/compliance-workflows";
-import { can } from "@/lib/permissions";
 import type { AppContext } from "@/lib/session";
 import { clientScope } from "./clients";
-import { complianceScope } from "./compliance";
+import { complianceScope, noticeScope } from "./compliance";
 import { extensionMap, holidaySet, loadRules, stateCodeOf } from "./compliance-rules";
 
 // Due-date agenda (client's home screen, Dec 2026): every compliance due date of the clients a person may see
@@ -52,12 +51,7 @@ export type AgendaItem = {
 export type AgendaFilters = { clientId?: string; department?: string; itemId?: string; q?: string };
 
 const person = (e: { firstName: string; lastName: string | null } | null) => (e ? `${e.firstName} ${e.lastName ?? ""}`.trim() : null);
-const NOBODY = "00000000-0000-0000-0000-000000000000";
 
-function noticeScope(ctx: AppContext): Prisma.ClientNoticeWhereInput {
-  if (can(ctx, "compliance.manage")) return { organizationId: ctx.organization.id };
-  return { organizationId: ctx.organization.id, OR: [{ responsibleEmployeeId: ctx.employee?.id ?? NOBODY }, { client: clientScope(ctx) }] };
-}
 
 function clientWhere(ctx: AppContext, f: AgendaFilters): Prisma.ClientWhereInput {
   return {

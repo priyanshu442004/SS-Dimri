@@ -7,6 +7,7 @@ import { addDays, dateOnly, formatDate, formatDateTime, formatTime, minutesToHhm
 import type { AppContext } from "@/lib/session";
 import { myProxyMarksToday, photoCheckRows, proxyTargets, type PhotoFilter } from "@/lib/services/attendance-proxy";
 import { teamVisits } from "@/lib/services/client-visits";
+import { lineIds, seesFirm } from "@/lib/hierarchy";
 import { workerDaySheet, workerPayoffs } from "@/lib/services/daily-workers";
 import { ActionButton } from "@/components/action-button";
 import { Badge, Card, DownloadButton, EmptyState, Notice, Stat, StatusBadge, Table, Td, Th } from "@/components/ui";
@@ -206,9 +207,10 @@ export async function VisitsTab({ ctx, sp, today }: { ctx: AppContext; sp: SP; t
   const date = iso(sp.date) && iso(sp.date) <= today ? iso(sp.date) : today;
   const employeeId = uuid(sp.employee);
   const tz = ctx.organization.timezone;
+  const line = seesFirm(ctx, "attendance.view_all") ? null : await lineIds(ctx);
   const [groups, markedIn] = await Promise.all([
     teamVisits(ctx, dateOnly(date), employeeId || undefined),
-    prisma.attendanceRecord.count({ where: { organizationId: ctx.organization.id, attendanceDate: dateOnly(date), timeIn: { not: null } } }),
+    prisma.attendanceRecord.count({ where: { organizationId: ctx.organization.id, attendanceDate: dateOnly(date), timeIn: { not: null }, ...(line ? { employeeId: { in: line } } : {}) } }),
   ]);
   const isToday = date === today;
   const atClientNow = groups.filter((g) => g.visits.some((v) => !v.endedAt)).length;

@@ -5,6 +5,7 @@ import { BusinessRuleError, zIsoDate, zMoney, zOptionalText } from "@/lib/action
 import { dateOnly } from "@/lib/dates";
 import { daysPending, isTaskOverdue } from "@/lib/domain/derived";
 import type { AppContext } from "@/lib/session";
+import { clientScope } from "./clients";
 import { audit } from "./audit";
 
 /**
@@ -194,7 +195,7 @@ export async function addDue(ctx: AppContext, clientId: string, v: z.infer<typeo
 }
 
 export async function updateDue(ctx: AppContext, dueId: string, status: "OPEN" | "SETTLED" | "WRITTEN_OFF", note?: string) {
-  const due = await prisma.clientDue.findFirst({ where: { id: dueId, organizationId: ctx.organization.id } });
+  const due = await prisma.clientDue.findFirst({ where: { id: dueId, organizationId: ctx.organization.id, client: clientScope(ctx) } });
   if (!due) throw new BusinessRuleError("Due not found.");
   await prisma.$transaction(async (tx) => {
     await tx.clientDue.update({ where: { id: due.id }, data: { status, settledAt: status === "SETTLED" ? new Date() : null } });

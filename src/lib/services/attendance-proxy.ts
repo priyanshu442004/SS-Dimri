@@ -9,6 +9,7 @@ import { mayReviewPhoto, wageForDay } from "@/lib/domain/attendance-extras";
 import { can } from "@/lib/permissions";
 import type { AppContext } from "@/lib/session";
 import { NO_EMPLOYEE } from "@/lib/ids";
+import { lineIds, seesFirm } from "@/lib/hierarchy";
 import { audit } from "./audit";
 import { closeDayExtras, NO_LOCATION } from "./attendance";
 import { getPolicy, scheduleOf } from "./office-rules";
@@ -264,15 +265,19 @@ export type PhotoFilter = "PENDING" | "ACCEPTED" | "REJECTED" | "ALL";
  */
 export async function photoCheckRows(ctx: AppContext, f: { from: Date; to: Date; filter: PhotoFilter; employeeId?: string }) {
   const scope = await reviewScope(ctx);
-  const seeAll = can(ctx, "attendance.view_all");
-  if (!scope && !seeAll) return [];
+  // Read-only team view: the whole firm for the owner / administrators (or the right given by name), else
+  // only the person's own line (client, 4 Dec 2026).
+  const firm = seesFirm(ctx, "attendance.view_all");
+  const line = can(ctx, "attendance.view_all") && !firm ? await lineIds(ctx) : null;
+  if (!scope && !firm && !line) return [];
   const filters: Prisma.AttendanceRecordWhereInput = {
     organizationId: ctx.organization.id,
     photoReview: f.filter === "ALL" ? { not: null } : f.filter,
     attendanceDate: { gte: f.from, lte: f.to },
     ...(f.employeeId ? { employeeId: f.employeeId } : {}),
   };
-  const where: Prisma.AttendanceRecordWhereInput = seeAll ? filters : { AND: [filters, scope!] };
+  const visible: Prisma.AttendanceRecordWhereInput[] = [...(scope ? [scope] : []), ...(line ? [{ employeeId: { in: line } }] : [])];
+  const where: Prisma.AttendanceRecordWhereInput = firm ? filters : { AND: [filters, { OR: visible }] };
   const rows = await prisma.attendanceRecord.findMany({
     where,
     orderBy: [{ attendanceDate: "desc" }, { timeIn: "desc" }],

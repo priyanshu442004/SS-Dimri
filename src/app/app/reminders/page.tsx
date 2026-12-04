@@ -7,7 +7,7 @@ import { can } from "@/lib/permissions";
 import { requireCapability } from "@/lib/session";
 import { formatDate, isoDateInTz } from "@/lib/dates";
 import { upcomingDeadlines, formatDue } from "@/lib/deadlines";
-import { activeClientOptions, employeeOptions } from "@/lib/services/lookups";
+import { lineEmployeeOptions, visibleClientOptions } from "@/lib/services/lookups";
 import { dueDateReport, noticeList, NOTICE_DEPARTMENTS, parseReminderFilters, pendingComplianceReport, reminderQuery, WINDOWS } from "@/lib/services/reminders";
 import { ActionButton } from "@/components/action-button";
 import { Badge, Card, DownloadButton, EmptyState, PageHeader, Stat, StatusBadge, TabNav, Table, Td, Th } from "@/components/ui";
@@ -132,7 +132,7 @@ export default async function RemindersPage({ searchParams }: { searchParams: Pr
   }
 
   async function Notices() {
-    const [rows, clients, employees] = await Promise.all([noticeList(ctx, f), manage ? activeClientOptions(ctx.organization.id) : Promise.resolve([]), manage ? employeeOptions(ctx.organization.id) : Promise.resolve([])]);
+    const [rows, clients, employees] = await Promise.all([noticeList(ctx, f), manage ? visibleClientOptions(ctx) : Promise.resolve([]), manage ? lineEmployeeOptions(ctx) : Promise.resolve([])]);
     return (
       <div className={clsx("grid gap-6", manage && "xl:grid-cols-[3fr_2fr]")}>
         <Card title={`Notices (${rows.length})`} padded={false}>

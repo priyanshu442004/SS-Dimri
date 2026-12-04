@@ -8,7 +8,8 @@ import {
   TIMELINE_FLAGS, WORK_STATUSES, type DueState, type TimelineFlag, type WorkStatusLabel,
 } from "@/lib/domain/tracker";
 import type { AppContext } from "@/lib/session";
-import { activeClientOptions, employeeOptions } from "@/lib/services/lookups";
+import { lineEmployeeOptions, visibleClientOptions } from "@/lib/services/lookups";
+import { employeeScope } from "@/lib/hierarchy";
 import { pendingPointsFor, type PendingPoint } from "@/lib/services/tracker";
 import { ActionButton } from "@/components/action-button";
 import { Badge, Card, DownloadButton, EmptyState, Notice, Stat, Table, Td, Th } from "@/components/ui";
@@ -57,11 +58,12 @@ export async function TrackerTab({ ctx, sp }: { ctx: AppContext; sp: SP }) {
   };
   const [all, clientNames, people, clients, workTypes, newCount] = await Promise.all([
     prisma.trackerLine.findMany({ where, orderBy: [{ clientName: "asc" }, { refNo: "asc" }], take: 2000, include: lineInclude }),
-    prisma.trackerLine.findMany({ where: { organizationId }, distinct: ["clientName"], select: { clientName: true }, orderBy: { clientName: "asc" } }),
-    employeeOptions(organizationId),
-    activeClientOptions(organizationId),
+    // Filters and pickers list only what is related to the person (a Senior: their line), client 4 Dec 2026.
+    prisma.trackerLine.findMany({ where: { organizationId, ...trackerWho(ctx) }, distinct: ["clientName"], select: { clientName: true }, orderBy: { clientName: "asc" } }),
+    lineEmployeeOptions(ctx),
+    visibleClientOptions(ctx),
     prisma.workType.findMany({ where: { organizationId, isActive: true }, orderBy: { sortOrder: "asc" }, select: { name: true } }),
-    prisma.trackerLine.count({ where: { organizationId, reviewedAt: null } }),
+    prisma.trackerLine.count({ where: { organizationId, ...trackerWho(ctx), reviewedAt: null } }),
   ]);
   const lines = all
     .map((l) => ({ ...l, work: workStatusOf(l), flag: timelineFlagOf(l, today) }))
@@ -179,7 +181,7 @@ export async function TrackerTab({ ctx, sp }: { ctx: AppContext; sp: SP }) {
 
 export async function TrackerDashboardTab({ ctx }: { ctx: AppContext }) {
   const today = todayOf(ctx);
-  const lines = await prisma.trackerLine.findMany({ where: { organizationId: ctx.organization.id }, take: 5000, include: lineInclude });
+  const lines = await prisma.trackerLine.findMany({ where: { organizationId: ctx.organization.id, ...trackerWho(ctx) }, take: 5000, include: lineInclude });
   const dash = trackerDashboard(lines.map((l) => ({ ...l, makerName: nameOf(l.maker) || null, checkerName: nameOf(l.checker) || null })), today);
   const s = dash.summary;
   const t = (q: string) => `/app/timesheet?tab=tracker&${q}`;
@@ -248,7 +250,7 @@ export async function ClientPendingReportTab({ ctx, sp }: { ctx: AppContext; sp:
   const asOnIso = ISO.test(str(sp.ason)) ? str(sp.ason) : isoDateInTz(new Date(), ctx.organization.timezone);
   const asOn = dateOnly(asOnIso);
   const lines = await prisma.trackerLine.findMany({
-    where: { organizationId, clientPendingItem: { not: null }, OR: [{ clientPendingStatus: null }, { clientPendingStatus: { not: "Cleared" } }] },
+    where: { organizationId, AND: [trackerWho(ctx)], clientPendingItem: { not: null }, OR: [{ clientPendingStatus: null }, { clientPendingStatus: { not: "Cleared" } }] },
     orderBy: [{ clientName: "asc" }, { refNo: "asc" }],
     take: 3000,
   });
@@ -340,14 +342,14 @@ function PendingList({ title, items, today }: { title: string; items: PendingPoi
 async function memberFor(ctx: AppContext, sp: SP, viewAll: boolean) {
   const requested = UUID.test(str(sp.employee)) ? str(sp.employee) : "";
   if (viewAll && requested) {
-    const e = await prisma.employee.findFirst({ where: { id: requested, organizationId: ctx.organization.id }, select: { id: true, firstName: true, lastName: true } });
+    const e = await prisma.employee.findFirst({ where: { AND: [employeeScope(ctx), { id: requested }] }, select: { id: true, firstName: true, lastName: true } });
     if (e) return e;
   }
   return ctx.employee ? { id: ctx.employee.id, firstName: ctx.employee.firstName, lastName: ctx.employee.lastName } : null;
 }
 
 async function MemberPicker({ ctx, tab, current, extra }: { ctx: AppContext; tab: string; current: string; extra?: React.ReactNode }) {
-  const people = await employeeOptions(ctx.organization.id);
+  const people = await lineEmployeeOptions(ctx);
   return (
     <label className="text-sm"><span className="mb-1 block font-medium">Team member</span>
       <select name="employee" defaultValue={current} className="h-10 max-w-56 rounded-md border border-line bg-surface px-2 text-sm">

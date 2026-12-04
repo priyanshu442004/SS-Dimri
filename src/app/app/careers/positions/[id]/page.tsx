@@ -7,7 +7,7 @@ import { prisma } from "@/lib/db";
 import { requireCapability } from "@/lib/session";
 import { dateOnly, formatDate, formatDateTime, isoDateInTz } from "@/lib/dates";
 import { ActionButton } from "@/components/action-button";
-import { Avatar, Badge, Card, EmptyState, LinkButton, Notice, PageHeader, Stat, Table, Td, Th } from "@/components/ui";
+import { Avatar, Badge, Card, DownloadButton, EmptyState, LinkButton, Notice, PageHeader, Stat, Table, Td, Th } from "@/components/ui";
 import { POSITION_STATUSES, salaryText } from "@/lib/domain/job-openings";
 import { positionDetail } from "@/lib/services/job-openings";
 import { CAREER_STATUSES, canManageCareers, careersVersion, resumeDetail } from "@/lib/services/careers";
@@ -75,6 +75,7 @@ export default async function PositionPage({ params, searchParams }: { params: P
         actions={<>
           <CareersLive initialVersion={version} admin={admin} />
           {admin && <>
+            {total > 0 && <DownloadButton href={`/app/careers/positions/${p.id}/export${status ? `?status=${status}` : ""}`}>Export to Excel</DownloadButton>}
             <LinkButton href={`/app/careers/positions/${p.id}/edit`} variant="secondary"><PencilLine className="size-4" aria-hidden /> Edit</LinkButton>
             {p.status === "DRAFT" && <ActionButton variant="primary" size="md" action={setPositionStatusAction.bind(null, p.id, "OPEN")}
               confirm={`Publish “${p.title}”? Every team member sees it in Careers, gets a notification and can upload resumes for it.`}>Publish</ActionButton>}

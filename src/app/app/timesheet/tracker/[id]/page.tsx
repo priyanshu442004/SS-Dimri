@@ -4,7 +4,8 @@ import { prisma } from "@/lib/db";
 import { requireCapability } from "@/lib/session";
 import { dateOnly, formatDate, isoDateInTz, minutesToHhmm, toIsoDate } from "@/lib/dates";
 import { daysAllowed, STATUS_OF_WORK_LABEL, timelineFlagOf, workStatusOf } from "@/lib/domain/tracker";
-import { activeClientOptions, employeeOptions } from "@/lib/services/lookups";
+import { lineEmployeeOptions, visibleClientOptions } from "@/lib/services/lookups";
+import { trackerWho } from "@/lib/services/worklog";
 import { canDelete } from "@/lib/services/deletions";
 import { ActionButton } from "@/components/action-button";
 import { DeleteButton } from "@/components/delete-dialog";
@@ -19,15 +20,15 @@ export default async function TrackerLinePage({ params }: { params: Promise<{ id
   const ctx = await requireCapability("timesheet.view_all");
   const { id } = await params;
   const l = await prisma.trackerLine.findFirst({
-    where: { id, organizationId: ctx.organization.id },
+    where: { id, organizationId: ctx.organization.id, ...trackerWho(ctx) },
     include: {
       entries: { orderBy: [{ workDate: "desc" }, { createdAt: "desc" }], take: 200, include: { employee: { select: { firstName: true, lastName: true } } } },
     },
   });
   if (!l) notFound();
   const [clients, people, workTypes] = await Promise.all([
-    activeClientOptions(ctx.organization.id),
-    employeeOptions(ctx.organization.id),
+    visibleClientOptions(ctx),
+    lineEmployeeOptions(ctx),
     prisma.workType.findMany({ where: { organizationId: ctx.organization.id, OR: [{ isActive: true }, { name: l.typeOfWork }] }, orderBy: { sortOrder: "asc" }, select: { name: true } }),
   ]);
   const today = dateOnly(isoDateInTz(new Date(), ctx.organization.timezone));

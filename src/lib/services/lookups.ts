@@ -3,7 +3,7 @@ import { prisma } from "@/lib/db";
 import { can } from "@/lib/permissions";
 import type { AppContext } from "@/lib/session";
 import { clientScope } from "./clients";
-import { seesFirm } from "@/lib/hierarchy";
+import { lineIds, seesFirm } from "@/lib/hierarchy";
 
 /** Approved, non-exited employees for pickers. */
 export async function employeeOptions(organizationId: string) {
@@ -100,4 +100,16 @@ export async function visibleClientOptions(ctx: AppContext) {
     select: { id: true, tradeName: true },
   });
   return rows.map((c) => ({ value: c.id, label: c.tradeName }));
+}
+
+/**
+ * People pickers on pages a Senior / Team Lead uses (compliance, observations, notices): the whole firm for
+ * the owner / administrators (or "See the employee list" given by name), else only the person and their own
+ * line (client, 4 Dec 2026: "only the team members attached to them").
+ */
+export async function lineEmployeeOptions(ctx: AppContext) {
+  const all = await employeeOptions(ctx.organization.id);
+  if (seesFirm(ctx, "employees.view")) return all;
+  const line = new Set(await lineIds(ctx));
+  return all.filter((e) => line.has(e.value));
 }

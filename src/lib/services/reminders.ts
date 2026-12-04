@@ -11,7 +11,7 @@ import { can } from "@/lib/permissions";
 import type { AppContext } from "@/lib/session";
 import { audit } from "./audit";
 import { clientScope } from "./clients";
-import { complianceScope } from "./compliance";
+import { complianceScope, noticeScope } from "./compliance";
 import { teamsOf } from "./compliance-autotasks";
 import { notifyEmployees } from "./notifications";
 import { getPolicy } from "./office-rules";
@@ -45,11 +45,6 @@ export function reminderQuery(f: ReminderFilters, extra: Record<string, string> 
   return `?${p}`;
 }
 
-/** Notices the caller may see: leads all; others the ones they handle or for their clients. */
-function noticeScope(ctx: AppContext): Prisma.ClientNoticeWhereInput {
-  if (can(ctx, "compliance.manage")) return { organizationId: ctx.organization.id };
-  return { organizationId: ctx.organization.id, OR: [{ responsibleEmployeeId: ctx.employee?.id ?? "00000000-0000-0000-0000-000000000000" }, { client: clientScope(ctx) }] };
-}
 
 const person = (e: { firstName: string; lastName: string | null } | null) => (e ? `${e.firstName} ${e.lastName ?? ""}`.trim() : "—");
 const clientText = (q: string): Prisma.ClientWhereInput => ({ OR: [{ tradeName: { contains: q, mode: "insensitive" } }, { clientCode: { contains: q, mode: "insensitive" } }] });
@@ -128,7 +123,7 @@ export const noticeSchema = z.object({
 
 export async function addNotice(ctx: AppContext, v: z.infer<typeof noticeSchema>) {
   if (!can(ctx, "compliance.manage")) throw new BusinessRuleError("Only team leads and administrators record notices.");
-  const client = await prisma.client.findFirst({ where: { id: v.clientId, organizationId: ctx.organization.id }, select: { id: true, tradeName: true } });
+  const client = await prisma.client.findFirst({ where: { AND: [clientScope(ctx), { id: v.clientId }] }, select: { id: true, tradeName: true } });
   if (!client) throw new BusinessRuleError("Client not found.");
   if (v.receivedOn && v.receivedOn > v.replyDueDate) throw new BusinessRuleError("The reply due date is before the date received.");
   if (v.responsibleEmployeeId && !(await prisma.employee.findFirst({ where: { id: v.responsibleEmployeeId, organizationId: ctx.organization.id }, select: { id: true } }))) throw new BusinessRuleError("Team member not found.");

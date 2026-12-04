@@ -5,6 +5,7 @@ import { lineIds, seesFirm } from "@/lib/hierarchy";
 import { NO_EMPLOYEE } from "@/lib/ids";
 import { can } from "@/lib/permissions";
 import type { AppContext } from "@/lib/session";
+import { clientScope } from "./clients";
 
 /**
  * Who sees which allocations (tracker S.No. 110, hierarchy rule of S.No. 97): the owner / administrators
@@ -92,3 +93,14 @@ export const filtersQuery = (f: AllocationFilters, extra: Record<string, string>
   const s = p.toString();
   return s ? `?${s}` : "";
 };
+
+/**
+ * Clients a person may allocate (client, 4 Dec 2026: a Senior sees only what is related to them): every active
+ * client for the owner / administrators (or the right given by name); for anyone else the clients they see
+ * plus the ones nobody is allocated to yet, so a newly added client can still be given to the team.
+ */
+export function allocatableClientWhere(ctx: AppContext): Prisma.ClientWhereInput {
+  const active: Prisma.ClientWhereInput = { organizationId: ctx.organization.id, status: { in: ["ACTIVE", "ON_HOLD"] } };
+  if (seesFirm(ctx, "allocations.view_all")) return active;
+  return { AND: [active, { OR: [clientScope(ctx), { teamAllocations: { none: { status: { in: ["ACTIVE", "PLANNED"] } } } }] }] };
+}

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { clientScope } from "@/lib/services/clients";
 import { prisma } from "@/lib/db";
 import { can } from "@/lib/permissions";
 import { getContext } from "@/lib/session";
@@ -19,7 +20,7 @@ export async function GET(req: Request, { params }: RouteContext<"/app/reports/c
   if (!ctx || ctx.access.state === "locked" || !can(ctx, "reports.client")) return new NextResponse("Not found", { status: 404 });
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/i.test(id)) return new NextResponse("Not found", { status: 404 });
-  const exists = await prisma.client.findFirst({ where: { id, organizationId: ctx.organization.id }, select: { id: true } });
+  const exists = await prisma.client.findFirst({ where: { AND: [clientScope(ctx), { id }] }, select: { id: true } });
   if (!exists) return new NextResponse("Not found", { status: 404 });
 
   const url = new URL(req.url);

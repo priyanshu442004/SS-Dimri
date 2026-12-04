@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { prisma } from "@/lib/db";
 import { requireCapability } from "@/lib/session";
+import { clientScope } from "@/lib/services/clients";
 import { dateOnly, isoDateInTz, minutesToHhmm } from "@/lib/dates";
 import { EmptyState, PageHeader, Table, Td, Th } from "@/components/ui";
 import { ChartColumn } from "lucide-react";
@@ -14,7 +15,8 @@ export default async function ClientReportsIndex() {
   const org = ctx.organization.id;
 
   const [clients, openTasks, pending, dues, hours] = await Promise.all([
-    prisma.client.findMany({ where: { organizationId: org, status: { in: ["ACTIVE", "ON_HOLD"] } }, orderBy: { tradeName: "asc" }, select: { id: true, tradeName: true, clientCode: true } }),
+    // Only the clients the person sees (a Senior: their line), client 4 Dec 2026.
+    prisma.client.findMany({ where: { AND: [clientScope(ctx), { status: { in: ["ACTIVE", "ON_HOLD"] } }] }, orderBy: { tradeName: "asc" }, select: { id: true, tradeName: true, clientCode: true } }),
     prisma.task.groupBy({ by: ["clientId"], where: { organizationId: org, status: { notIn: ["COMPLETED", "CANCELLED"] }, clientId: { not: null } }, _count: true }),
     prisma.pendingItem.groupBy({ by: ["clientId", "pendingWith"], where: { organizationId: org, status: { not: "CLOSED" }, clientId: { not: null } }, _count: true }),
     prisma.clientDue.groupBy({ by: ["clientId"], where: { organizationId: org, status: "OPEN" }, _sum: { amount: true } }),
