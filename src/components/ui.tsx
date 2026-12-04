@@ -247,18 +247,8 @@ export function StatusBadge({ status, label }: { status: string; label?: string 
 
 // ---------------------------------------------------------------- tables
 
-export function Table({ children, minWidth = 640 }: { children: ReactNode; minWidth?: number }) {
-  return (
-    <div className="overflow-x-auto rounded-xl border border-line bg-surface shadow-[0_1px_2px_rgb(15_29_51/.04)]">
-      <table
-        className="w-full border-collapse text-sm [&_tbody_tr]:transition-colors [&_tbody_tr:hover]:bg-paper [&_tbody_tr:last-child>td]:border-b-0"
-        style={{ minWidth }}
-      >
-        {children}
-      </table>
-    </div>
-  );
-}
+/** Tables page themselves, 10 rows at a time with Previous / Next above and below (components/table.tsx). */
+export { Table } from "@/components/table";
 export function Th({ children, className }: { children?: ReactNode; className?: string }) {
   return (
     <th scope="col" className={clsx("sticky top-0 border-b border-line bg-paper/80 px-3 py-2.5 text-left text-xs font-medium text-muted backdrop-blur", className)}>
@@ -299,11 +289,12 @@ export function TabNav({ tabs, current }: { tabs: { key: string; label: string; 
   );
 }
 
-export function Pagination({ page, pageSize, total, hrefFor }: { page: number; pageSize: number; total: number; hrefFor: (p: number) => string }) {
+/** Server-side pages. Put one above the list too (`top`), so nobody has to scroll to the end to move on. */
+export function Pagination({ page, pageSize, total, hrefFor, top }: { page: number; pageSize: number; total: number; hrefFor: (p: number) => string; top?: boolean }) {
   const pages = Math.max(1, Math.ceil(total / pageSize));
   if (pages <= 1) return null;
   return (
-    <nav className="mt-3 flex items-center justify-between text-sm text-muted" aria-label="Pagination">
+    <nav className={clsx("flex items-center justify-between text-sm text-muted", top ? "mb-3" : "mt-3")} aria-label={top ? "Pages" : "Pagination"}>
       <span>
         Page {page} of {pages} · {total} records
       </span>

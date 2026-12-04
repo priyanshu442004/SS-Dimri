@@ -38,7 +38,14 @@ const ITEMS: (NavItem & { cap?: Capability })[] = [
   { href: "/app/settings", label: "Settings", icon: "settings", section: "Setup", cap: "org.manage" },
 ];
 
+/** Sidebar words start with a capital (client, 4 Dec 2026): "Fees & dues" → "Fees & Dues". "AI", "GST" stay as they are. */
+export const titleWords = (s: string) => s.replace(/(^|[\s/(-])(\p{Ll})/gu, (_, p: string, c: string) => p + c.toUpperCase());
+
 export function navFor(member: Member, awaitingApproval: boolean, hasEmployee: boolean, extra: { bills?: boolean } = {}): NavItem[] {
+  return navItems(member, awaitingApproval, hasEmployee, extra).map((i) => ({ ...i, label: titleWords(i.label), section: titleWords(i.section) }));
+}
+
+function navItems(member: Member, awaitingApproval: boolean, hasEmployee: boolean, extra: { bills?: boolean }): NavItem[] {
   if (awaitingApproval) return [{ href: "/app/onboarding", label: "My onboarding", icon: "id", section: "Getting started" }];
   // Utility bills: also for anyone who is Maker, Checker or Owner of a bill.
   const items = ITEMS.filter((i) => !i.cap || can(member, i.cap) || (i.href === "/app/utility-bills" && extra.bills));

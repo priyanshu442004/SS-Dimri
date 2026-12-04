@@ -7,9 +7,15 @@ import { getPolicy, scheduleOf } from "./office-rules";
 // The firm's Leave, Timing and Office Decorum Rules and Regulations, written out with the values set in
 // Settings. One source for the Office rules page and its PDF download (2 Dec 2026), so they never differ.
 
-/** A piece of a rule: plain text, bold text, or a link inside the ERP. */
-export type Seg = string | { b: string } | { link: string; text: string };
-export type RuleSection = { title: string; points: Seg[][] };
+import { isCustomKey, parseRuleLine, sectionHeading, type Seg } from "@/lib/domain/office-rule-text";
+
+export { isCustomKey, parseRuleLine, ruleLineText, sectionHeading, type Seg } from "@/lib/domain/office-rule-text";
+/**
+ * A section of the rules. `key` is stable (built-in: "attendance" … "driver"; added by an admin: "custom-…");
+ * `title` has no number: sections are numbered on the page in the order shown. `edited` = an administrator
+ * rewrote a built-in section (its text no longer follows Settings until it is reset); `custom` = added by one.
+ */
+export type RuleSection = { key: string; title: string; points: Seg[][]; edited?: boolean; custom?: boolean };
 
 export type RulesContent = {
   firmName: string;
@@ -53,10 +59,14 @@ export async function rulesContent(organizationId: string, firmName: string, tz:
   const veryLate = n.veryLateAfterMinutes === 60 ? "1 hour" : `${n.veryLateAfterMinutes} minutes`;
   const halfDayGap = office.end - office.halfDayBefore;
   const otGap = office.overtimeAfter - office.end;
+  const driverDutyMin = p.driverDutyMinutes > 0 ? p.driverDutyMinutes : 600;
+  const driverRate = Number(p.driverOvertimeRate).toLocaleString("en-IN", { maximumFractionDigits: 2 });
+  const step = p.driverOvertimeStepMinutes;
+  const driverStepText = step >= 60 ? "Overtime is counted in full hours." : step <= 1 ? "Overtime is counted to the exact minute, in proportion to the hourly rate." : `Overtime is counted in steps of ${step} minutes, in proportion to the hourly rate (${step} minutes = Rs. ${(Number(p.driverOvertimeRate) * step / 60).toLocaleString("en-IN", { maximumFractionDigits: 2 })}).`;
 
   const sections: RuleSection[] = [
     {
-      title: "1. Attendance",
+      key: "attendance", title: "Attendance",
       points: [
         ["Marking attendance in the ERP every day is mandatory for every employee. Regular attendance is a necessary condition of employment."],
         ["Attendance is a system-driven process. ", { b: "No human intervention is allowed" }, " in marking or changing attendance."],
@@ -66,7 +76,7 @@ export async function rulesContent(organizationId: string, firmName: string, tz:
       ],
     },
     {
-      title: "2. Daily ERP updates",
+      key: "daily-updates", title: "Daily ERP updates",
       points: [
         [{ b: "Check-in and check-out:" }, ` time-stamped in the ERP, with map location and work location (${p.officeName} / Client Office / Client Visit). `, { link: "/app/attendance", text: "Attendance" }],
         [{ b: "Morning plan:" }, ` each employee enters the day's tasks (client, task, expected completion) by ${t(p.morningPlanBy)}. The Team Lead can approve or edit it. `, { link: "/app/timesheet?tab=plan", text: "Plan & EOD" }],
@@ -75,21 +85,21 @@ export async function rulesContent(organizationId: string, firmName: string, tz:
         [{ b: "Penalty for non-filing:" }, " if the timesheet is not updated, the employee is fined ", { b: `Rs. ${p.eodPenaltyRupees}` }, " for non-filing of timesheet. If the Team Lead does not escalate the matter immediately the next day, the Team Lead is also penalised ", { b: `Rs. ${p.leadPenaltyRupees}` }, ". Fines are deducted in Payroll."],
         [{ b: "Team Lead responsibility:" }, " the Team Lead must check pending timesheets the next day, tell the employee to update them and escalate the matter immediately (Timesheet → Team plans & EOD → Escalate). Every employee and Team Lead is expected to take the initiative and act with a sense of responsibility."],
         [{ b: "Late or absent intimation:" }, " a form in the ERP, with reason and expected arrival time. ", { link: "/app/attendance?tab=requests", text: "Inform / request" }],
-        [{ b: "Overtime request:" }, " a form in the ERP (see Sections 8 and 9)."],
+        [{ b: "Overtime request:" }, " a form in the ERP (see “Leaving early and staying late” and “Overtime”)."],
         [{ b: "Auto-flags:" }, " a missing morning plan or EOD report is flagged to the Team Lead."],
       ],
     },
     {
-      title: "3. Reporting on time",
+      key: "reporting", title: "Reporting on time",
       points: [
         ["Employees must report as scheduled. If you are going to be late, or have any issue, update it in the ERP ", { b: "before" }, " your reporting time. Do not wait for a senior to ask. ", { b: `At ${t(p.autoAbsentAt)} the ERP marks the employee Absent automatically, and attendance cannot be changed to Present after that.` }],
         [{ b: "Forgot to mark, or could not mark (phone, location, network)?" }, " Send “Please mark my attendance” in the ERP with the time you reached. All your seniors are told and any of them can mark it; if they don't, send it to the admin. ", { b: `Nobody can mark it after ${t(p.autoAbsentAt)}.` }, " ", { link: "/app/attendance?tab=requests&kind=MARK_ATTENDANCE", text: "Ask to mark my attendance" }],
         ["Attendance marked on request is allowed on ", { b: `${p.requestMarksPerMonth} days a month` }, ". Each day after that counts as a ", { b: "half day" }, `; a day not marked by ${t(p.autoAbsentAt)} is absent.`],
       ],
     },
-    { title: "4. Team Lead reporting", points: [["It is mandatory to report to your Team Lead: the day's schedule in the morning, and the EOD report on old and new work."]] },
+    { key: "team-lead", title: "Team Lead reporting", points: [["It is mandatory to report to your Team Lead: the day's schedule in the morning, and the EOD report on old and new work."]] },
     {
-      title: "5. Office timings and teams",
+      key: "timings", title: "Office timings and teams",
       points: [
         ["Every employee is in one of three teams. The team decides the working hours, and the ERP works out the day (and the salary) from it:"],
         [{ b: `${TEAM_WORDS.STANDARD}:` }, " office hours, ", { b: `${t(p.officeStart)} – ${t(p.officeEnd)}` }, ` (${hoursWords(officeLen)}).`],
@@ -100,7 +110,7 @@ export async function rulesContent(organizationId: string, firmName: string, tz:
       ],
     },
     {
-      title: "6. Late arrival",
+      key: "late", title: "Late arrival",
       points: [
         [`Up to ${graceMin} minutes late: grace, no deduction.`],
         [`${n.lateGracePerMonth === 1 ? "One late arrival" : `${n.lateGracePerMonth} late arrivals`} per month ${n.lateGracePerMonth === 1 ? "is" : "are"} permitted as a warning, if there is a genuine reason and the Team Lead is informed in the ERP beforehand.`],
@@ -109,9 +119,9 @@ export async function rulesContent(organizationId: string, firmName: string, tz:
         ["One half day leave means half of one day's salary is deducted."],
       ],
     },
-    { title: "7. Lunch", points: [[`Lunch is ${t(p.lunchStart)}–${t(p.lunchEnd)}. The Team Lead may shift it for urgent work, but lunch is never more than ${lunchLen} minutes.`]] },
+    { key: "lunch", title: "Lunch", points: [[`Lunch is ${t(p.lunchStart)}–${t(p.lunchEnd)}. The Team Lead may shift it for urgent work, but lunch is never more than ${lunchLen} minutes.`]] },
     {
-      title: "8. Leaving early and staying late",
+      key: "leaving", title: "Leaving early and staying late",
       points: [
         [`Leaving before the scheduled time needs the Team Lead's permission. Leaving before ${t(p.halfDayIfLeavingBefore)} counts as a half day leave (on another timing: ${halfDayGap} minutes before the end of your day).`],
         [`Staying after ${t(p.leavingGraceUntil)} needs the Team Lead's prior permission. The request must state `, { b: "what task is being done and why it cannot wait till tomorrow." }],
@@ -120,16 +130,16 @@ export async function rulesContent(organizationId: string, firmName: string, tz:
       ],
     },
     {
-      title: `9. Overtime (starts from ${otFrom})`,
+      key: "overtime", title: `Overtime (starts from ${otFrom})`,
       points: [
         ["Overtime is calculated on ", { b: "real time only" }, `, from ${otFrom} (on another timing: ${otGap + 1} minutes after the end of your day) to the actual leaving time recorded in the ERP. There are no half-day or full-day slabs.`],
         [`Overtime is paid at one day's salary for every ${hoursWords(n.overtimeMinutesPerDay)} on an office-length day; on a shorter day (for example ${hoursWords(p.multiClientSiteMinutes)}) in proportion to that day's hours.`],
-        ["Overtime needs the Team Lead's prior approval (Section 8)."],
+        ["Overtime needs the Team Lead's prior approval (see “Leaving early and staying late”)."],
         ["It is counted only for approved requests in the ERP."],
       ],
     },
     {
-      title: "10. Leave",
+      key: "leave", title: "Leave",
       points: [
         ["All leave is processed through the ", { b: "ERP only" }, ". Every employee must raise a leave request in the ERP, and the senior will approve or reject it there. Leave not requested in the ERP is not valid."],
         [`${n.paidLeavesPerMonth === 1 ? "One leave" : `${n.paidLeavesPerMonth} leaves`} per month ${n.paidLeavesPerMonth === 1 ? "is" : "are"} allowed, with intimation (requested before your reporting time).`],
@@ -139,11 +149,39 @@ export async function rulesContent(organizationId: string, firmName: string, tz:
         ["Sundays and office holidays that fall within a continuous leave period are counted as leave. For example, leave on Saturday and Monday makes Sunday a leave day too."],
       ],
     },
+    {
+      // Driver – Duty & Overtime Policy (client, 3 Dec 2026; shown here from 4 Dec 2026).
+      key: "driver",
+      title: "Driver – duty and overtime",
+      points: [
+        [{ b: "Regular duty hours:" }, ` ${hoursWords(driverDutyMin)} per day, from the usual reporting time of ${t(p.driverReportingTime)} (or the driver's own reporting time set on the attendance page).`],
+        [{ b: "Overtime:" }, ` applicable after completion of the ${hoursWords(driverDutyMin)} of duty.`],
+        [{ b: "Overtime rate:" }, " ", { b: `Rs. ${driverRate} per additional hour` }, `. ${driverStepText}`],
+        ["The driver must record the daily ", { b: "check-in and check-out" }, " in the ERP. ", { link: "/app/attendance", text: "Attendance" }],
+        ["Overtime is ", { b: "calculated automatically" }, ` from the actual working hours (check-in to check-out) exceeding ${hoursWords(driverDutyMin)}. No overtime request is needed; it is paid in Payroll.`],
+        [{ b: "Admin time extension:" }, " if the driver reports late because of late-night duty or work assigned on the previous day, the Admin can extend or adjust the next day's reporting time."],
+        ["The Admin can change the reporting time employee-wise, date by date. The adjusted time is shown in the attendance system, and the driver is ", { b: "not marked late" }, " against the revised reporting time."],
+        ["Only ", { b: "Admin / Management" }, " can change a driver's reporting time. Every change keeps who made it, when and why."],
+      ],
+    },
   ];
+
+  // What an administrator rewrote or added (4 Dec 2026): a rewritten built-in section replaces the text above,
+  // new sections follow in their order; removed ones are hidden.
+  const custom = await prisma.officeRuleSection.findMany({ where: { organizationId }, orderBy: [{ position: "asc" }, { createdAt: "asc" }] });
+  const byKey = new Map(custom.map((c) => [c.key, c]));
+  const merged: RuleSection[] = sections.map((sec) => {
+    const o = byKey.get(sec.key);
+    return o ? { key: sec.key, title: o.title, points: o.points.map(parseRuleLine), edited: true } : sec;
+  });
+  for (const c of custom) {
+    if (!isCustomKey(c.key) || c.hidden) continue;
+    merged.push({ key: c.key, title: c.title, points: c.points.map(parseRuleLine), custom: true });
+  }
 
   return {
     firmName,
-    sections,
+    sections: merged,
     year,
     holidays: holidays.map((h) => ({ id: h.id, name: h.name, date: h.holidayDate, past: toIsoDate(h.holidayDate) < todayIso })),
     declaration: "Every employee is expected to arrive on time, complete their work, leave at the scheduled time and enjoy their personal life.",
@@ -187,10 +225,10 @@ export function rulesHtml(c: RulesContent, head: { name: string; tagline: string
 <div class="head">${head.logo ? `<img class="logo" src="${head.logo}" alt="">` : ""}<div><div class="firm">${esc(head.name)}</div>${head.tagline ? `<div class="tag">${esc(head.tagline)}</div>` : ""}${head.lines.map((l) => `<div class="site">${esc(l)}</div>`).join("")}</div></div>
 <h1>Leave, Timing and Office Decorum — Rules and Regulations</h1>
 <div class="sub">As applied by the ERP. Values as on ${esc(printedOn)}.</div>
-${c.sections.map((s) => `<h2>${esc(s.title)}</h2>${pts(s.points)}`).join("")}
+${c.sections.map((s, i) => `<h2>${esc(sectionHeading(i, s.title))}</h2>${pts(s.points)}`).join("")}
 <h2>Office holidays ${c.year}</h2>${holidays}
 <p class="muted">Holidays and Sundays are not working days: nobody is marked absent, and they count as leave only inside a continuous leave.</p>
-<h2>11. Declaration</h2><p>${esc(c.declaration)}</p>
+<h2>${c.sections.length + 1}. Declaration</h2><p>${esc(c.declaration)}</p>
 <p>I have read and accept these rules.</p>
 <div class="sign"><div>Employee name and signature</div><div>Date</div></div>
 </body></html>`;

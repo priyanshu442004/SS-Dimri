@@ -108,3 +108,6 @@ body {
   --color-series-7: #6250d6;
   --color-series-8: #e34948;
 }
+
+/* Table paging (components/table.tsx, 4 Dec 2026): rows outside the current page. */
+tr[data-pg-off] { display: none; }

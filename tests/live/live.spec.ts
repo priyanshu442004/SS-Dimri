@@ -262,7 +262,7 @@ test("office rules (14 Nov 2026): rules page, mark in with location, plans, requ
   const problems = watch(page);
   await signIn(page, firmA.email, firmA.password);
   await page.goto("/app/rules");
-  for (const h of ["1. Attendance", "2. Daily ERP updates", "6. Late arrival", "9. Overtime (starts from 6:46 PM)", "10. Leave", "11. Declaration"]) await expect(page.getByRole("heading", { name: h })).toBeVisible();
+  for (const h of ["1. Attendance", "2. Daily ERP updates", "6. Late arrival", "9. Overtime (starts from 6:46 PM)", "10. Leave", "11. Driver – duty and overtime", "12. Declaration"]) await expect(page.getByRole("heading", { name: h })).toBeVisible();
   // Mark in: a work location is required, then the map location is taken.
   await page.goto("/app/attendance");
   await page.getByRole("button", { name: "Mark in" }).click();

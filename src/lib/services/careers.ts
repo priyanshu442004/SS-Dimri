@@ -428,7 +428,7 @@ function whereFor(ctx: AppContext, f: ResumeFilters, all: boolean): Prisma.Resum
   };
 }
 
-export const PAGE_SIZE = 25;
+export const PAGE_SIZE = 15;
 
 export async function listResumes(ctx: AppContext, f: ResumeFilters, opts: { all: boolean; take?: number }) {
   const where = whereFor(ctx, f, opts.all);

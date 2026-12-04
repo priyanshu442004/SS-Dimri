@@ -1,11 +1,11 @@
 import Link from "next/link";
-import { BookOpenCheck, Download } from "lucide-react";
+import { BookOpenCheck, Download, PencilLine } from "lucide-react";
 import { prisma } from "@/lib/db";
 import { can } from "@/lib/permissions";
 import { requireCapability } from "@/lib/session";
 import { formatDateTime } from "@/lib/dates";
 import { hasAcceptedRules } from "@/lib/services/office-rules";
-import { rulesContent, type Seg } from "@/lib/services/rules-content";
+import { rulesContent, sectionHeading, type Seg } from "@/lib/services/rules-content";
 import { ActionButton } from "@/components/action-button";
 import { buttonClass, Card, Notice, PageHeader } from "@/components/ui";
 import { acceptRulesAction } from "./actions";
@@ -38,14 +38,15 @@ export default async function RulesPage() {
       <PageHeader icon={<BookOpenCheck />} title="Leave, timing and office decorum" description={`Rules and regulations of ${ctx.organization.tradeName}. The ERP applies them exactly as written here.`}
         actions={<div className="flex flex-wrap items-center gap-3">
           <a href="/app/rules/pdf" className={buttonClass("secondary", "sm")} data-testid="rules-pdf"><Download className="size-4" aria-hidden /> Download PDF</a>
+          {can(ctx, "org.manage") && <Link href="/app/rules/edit" className={buttonClass("primary", "sm")} data-testid="rules-edit"><PencilLine className="size-4" aria-hidden /> Edit / add rules</Link>}
           {can(ctx, "org.manage") && <Link href="/app/settings?tab=policy" className="text-sm font-medium text-brand-700 hover:underline">Change the values</Link>}
         </div>} />
       <div className="max-w-3xl space-y-4">
         {ctx.employee && ctx.role !== "OWNER" && !accepted && (
           <Notice tone="warn">Please read the rules below and accept the declaration at the end.{me?.rulesAcknowledgedAt && " The rules changed since you last accepted them."}</Notice>
         )}
-        {c.sections.map((s) => (
-          <Card key={s.title} title={s.title}>
+        {c.sections.map((s, i) => (
+          <Card key={s.key} title={sectionHeading(i, s.title)}>
             <ul className="list-disc space-y-2 pl-5 text-sm leading-relaxed">
               {s.points.map((x, i) => <li key={i}>{x.map((seg, j) => <SegView key={j} s={seg} />)}</li>)}
             </ul>
@@ -64,7 +65,7 @@ export default async function RulesPage() {
           )}
           <p className="mt-2 text-xs text-muted">Holidays and Sundays are not working days: nobody is marked absent, and they count as leave only inside a continuous leave.</p>
         </Card>
-        <Card title="11. Declaration">
+        <Card title={`${c.sections.length + 1}. Declaration`}>
           <p className="text-sm leading-relaxed">{c.declaration}</p>
           {ctx.employee && ctx.role !== "OWNER" && (
             <div className="mt-4 border-t border-line pt-4">

@@ -331,12 +331,13 @@ export default async function SettingsPage({ searchParams }: PageProps<"/app/set
   async function AuditTab() {
     const page = Math.max(1, Number(sp.page) || 1);
     const [rows, total] = await Promise.all([
-      prisma.auditLog.findMany({ where: { organizationId: ctx.organization.id }, orderBy: { createdAt: "desc" }, skip: (page - 1) * 50, take: 50, include: { actor: { select: { name: true } } } }),
+      prisma.auditLog.findMany({ where: { organizationId: ctx.organization.id }, orderBy: { createdAt: "desc" }, skip: (page - 1) * 15, take: 15, include: { actor: { select: { name: true } } } }),
       prisma.auditLog.count({ where: { organizationId: ctx.organization.id } }),
     ]);
     return (
       <>
-        <Table minWidth={720}>
+        <Pagination top page={page} pageSize={15} total={total} hrefFor={(p) => `/app/settings?tab=audit&page=${p}`} />
+        <Table minWidth={720} paginate={false}>
           <thead><tr><Th>When</Th><Th>Who</Th><Th>Action</Th><Th>Record</Th></tr></thead>
           <tbody>
             {rows.map((r) => (
@@ -349,7 +350,7 @@ export default async function SettingsPage({ searchParams }: PageProps<"/app/set
             ))}
           </tbody>
         </Table>
-        <Pagination page={page} pageSize={50} total={total} hrefFor={(p) => `/app/settings?tab=audit&page=${p}`} />
+        <Pagination page={page} pageSize={15} total={total} hrefFor={(p) => `/app/settings?tab=audit&page=${p}`} />
       </>
     );
   }

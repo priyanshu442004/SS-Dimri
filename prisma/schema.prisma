@@ -778,6 +778,7 @@ model Organization {
   clientGroups           ClientGroup[]
   aiFiles                AiGeneratedFile[]
   reportingTimeOverrides ReportingTimeOverride[]
+  officeRuleSections     OfficeRuleSection[]
   utilityBills           UtilityBill[]
   utilityBillPayments    UtilityBillPayment[]
 
@@ -3802,4 +3803,28 @@ model UtilityBillPayment {
   @@unique([billId, dueDate])
   @@index([organizationId, paidOn])
   @@map("utility_bill_payments")
+}
+
+/// A section of the Office rules an administrator added or rewrote (client, 4 Dec 2026: "let admin add
+/// another rule or edit any existing rule"). `key` is a built-in section's key ("attendance", "driver", …),
+/// whose text this replaces, or "custom-…" for a new section. `points` holds one rule per line (**bold** allowed).
+/// `hidden` = a removed custom section (kept so the change stays on record). The ERP's engine is not changed by
+/// this text: the values it applies are still set in Settings.
+model OfficeRuleSection {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  key            String   @db.VarChar(60)
+  title          String   @db.VarChar(200)
+  points         String[]
+  /// Custom sections: shown in this order after the built-in ones.
+  position       Int      @default(0)
+  hidden         Boolean  @default(false)
+  updatedById    String?  @map("updated_by_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, key])
+  @@map("office_rule_sections")
 }

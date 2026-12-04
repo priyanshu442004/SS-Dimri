@@ -14,7 +14,7 @@ import { MonthCalendar } from "@/components/month-calendar";
 import { Badge, EmptyState, LinkButton, PageHeader, Pagination, StatusBadge, TabNav, Table, Td, Th } from "@/components/ui";
 import { ListChecks, Mic } from "lucide-react";
 
-const PAGE_SIZE = 30;
+const PAGE_SIZE = 15;
 
 const BOARD: { title: string; statuses: string[] }[] = [
   { title: "To do", statuses: ["PENDING", "ASSIGNED"] },
@@ -195,6 +195,7 @@ export default async function TasksPage({ searchParams }: PageProps<"/app/tasks"
         </EmptyState>
       ) : (
         <>
+          <Pagination top page={page} pageSize={PAGE_SIZE} total={total} hrefFor={(p) => params({ page: p })} />
           {/* Phones: compact rows instead of a squeezed table */}
           <ul className="divide-y divide-line rounded-lg border border-line bg-surface md:hidden">
             {tasks.map((t) => (
@@ -209,7 +210,7 @@ export default async function TasksPage({ searchParams }: PageProps<"/app/tasks"
             ))}
           </ul>
           <div className="hidden md:block">
-          <Table minWidth={860}>
+          <Table minWidth={860} paginate={false}>
             <thead><tr><Th>Task</Th><Th>Client</Th><Th>Assigned to</Th><Th>Priority</Th><Th>Due</Th><Th>Status</Th><Th>Maker / checker</Th></tr></thead>
             <tbody>
               {tasks.map((t) => (

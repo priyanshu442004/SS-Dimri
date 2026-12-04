@@ -11,7 +11,7 @@ import { DownloadButton, EmptyState, LinkButton, Notice, PageHeader, Pagination,
 import { Building2 } from "lucide-react";
 import { GST_TYPE_KEYS, GST_TYPES } from "@/lib/domain/gst-type";
 
-const PAGE_SIZE = 25;
+const PAGE_SIZE = 15;
 const selectCls = "h-10 rounded-md border border-line bg-surface px-2 text-sm";
 
 export default async function ClientsPage({ searchParams }: PageProps<"/app/clients">) {
@@ -132,6 +132,7 @@ export default async function ClientsPage({ searchParams }: PageProps<"/app/clie
         </EmptyState>
       ) : (
         <>
+          <Pagination top page={page} pageSize={PAGE_SIZE} total={total} hrefFor={(p) => qs({ page: p })} />
           <ul className="divide-y divide-line rounded-lg border border-line bg-surface md:hidden">
             {clients.map((c) => (
               <li key={c.id}>
@@ -143,7 +144,7 @@ export default async function ClientsPage({ searchParams }: PageProps<"/app/clie
             ))}
           </ul>
           <div className="hidden md:block">
-          <Table minWidth={900}>
+          <Table minWidth={900} paginate={false}>
             <thead>
               <tr><Th>Code</Th><Th>Client</Th><Th>Constitution</Th><Th>Departments</Th><Th>Services</Th><Th>Team</Th><Th>Status</Th></tr>
             </thead>

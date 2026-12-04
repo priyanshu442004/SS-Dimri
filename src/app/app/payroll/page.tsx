@@ -579,7 +579,7 @@ function ConveyanceSheetTable({ rows, rate }: { rows: SheetRow[]; rate: number }
               <Td><StatusBadge status={r.status} /></Td>
             </tr>
           ))}
-          <tr className="bg-paper"><Td className="font-semibold" >Total</Td><Td /><Td /><Td /><Td /><Td className="font-semibold">{rows.reduce((t, r) => t + (n(r.km) ?? 0), 0)}</Td><Td /><Td className="font-semibold">{inr(claimed)}</Td><Td /><Td /></tr>
+          <tr className="bg-paper" data-pin=""><Td className="font-semibold" >Total</Td><Td /><Td /><Td /><Td /><Td className="font-semibold">{rows.reduce((t, r) => t + (n(r.km) ?? 0), 0)}</Td><Td /><Td className="font-semibold">{inr(claimed)}</Td><Td /><Td /></tr>
         </tbody>
       </Table>
       <p className="p-3 text-xs text-muted">In payroll {inr(approved)} — paid with this month&apos;s salary as “Conveyance reimbursement”. Own vehicle: (total run − home ↔ office km) × ₹{rate} a km.</p>

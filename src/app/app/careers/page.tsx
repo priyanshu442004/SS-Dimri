@@ -122,11 +122,13 @@ export default async function CareersPage({ searchParams }: { searchParams: Prom
             action={!filtered && open.length ? <LinkButton href="/app/careers" variant="secondary"><BriefcaseBusiness className="size-4" aria-hidden /> See open positions</LinkButton> : undefined}>
             {filtered ? "Try other filters." : open.length ? "Resumes are uploaded from a position: open one, upload the candidate's resume there, and it shows here." : "Resumes are uploaded from an open position. There is none open right now."}
           </EmptyState>
-        ) : tab === "all" ? (
+        ) : tab === "all" ? (<>
+          <Pagination top page={f.page} pageSize={PAGE_SIZE} total={list.total} hrefFor={(p) => qs({ page: p })} />
           <AllTable rows={list.rows} tz={tz} openHref={(id) => qs({ view: id })} openId={viewId} now={new Date().getTime()} />
-        ) : (
+        </>) : (<>
+          <Pagination top page={f.page} pageSize={PAGE_SIZE} total={list.total} hrefFor={(p) => qs({ page: p })} />
           <MineList rows={list.rows} tz={tz} admin={admin} openHref={(id) => qs({ view: id })} />
-        )}
+        </>)}
         <Pagination page={f.page} pageSize={PAGE_SIZE} total={list.total} hrefFor={(p) => qs({ page: p })} />
         </>}
       </div>
@@ -207,7 +209,7 @@ function AllTable({ rows, tz, openHref, openId, now }: { rows: Row[]; tz: string
       ))}
     </ul>
     <div className="hidden md:block">
-    <Table minWidth={860}>
+    <Table minWidth={860} paginate={false}>
       <thead><tr><Th>Uploaded</Th><Th>Candidate & position</Th><Th>Referred / uploaded by</Th><Th>Email & reply</Th><Th>Status</Th></tr></thead>
       <tbody>
         {rows.map((r, i) => (

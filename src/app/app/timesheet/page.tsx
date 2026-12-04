@@ -313,20 +313,13 @@ export default async function TimesheetPage({ searchParams }: PageProps<"/app/ti
     const reviewers = await timesheetReviewers(ctx.organization.id, entries);
     const penalty = (await prisma.organization.findUniqueOrThrow({ where: { id: ctx.organization.id }, select: { timesheetPenaltyRupees: true } })).timesheetPenaltyRupees;
     const mayDelete = canDelete(ctx, "timesheet");
-    const totals = new Map<string, number>();
-    for (const e of entries) totals.set(nameOf(e.employee), (totals.get(nameOf(e.employee)) ?? 0) + (e.approxMinutes ?? 0));
     return (
       <div className="space-y-4">
         <Filters tabKey="log" from={from} to={to} />
-        {totals.size > 0 && (
-          <div className="flex flex-wrap gap-2 text-xs">
-            {[...totals.entries()].map(([n, m]) => <Badge key={n} tone="brand">{n}: {minutesToHhmm(m)}</Badge>)}
-          </div>
-        )}
         {entries.length === 0 ? <EmptyState kind="calendar" title="No entries for this period" /> : (
           <ReviewForm action={reviewTimesheetAction}>
-            <Table minWidth={1720}>
-              <thead><tr>{canReview && <Th><span className="sr-only">Select</span></Th>}<Th>Date</Th><Th>Team member</Th><Th>Client</Th><Th>Resource type</Th><Th>Nature of work</Th><Th>AY</Th><Th>Location</Th><Th>Period</Th><Th>Start – end</Th><Th>Hours</Th><Th>Description</Th><Th>Submitted on</Th><Th>Reviewer (auto)</Th><Th>Review status</Th><Th>Reviewed by</Th><Th>SLA</Th><Th>Escalate to</Th><Th>Logged after the day</Th><Th>Late review</Th>{mayDelete && <Th />}</tr></thead>
+            <Table minWidth={1640}>
+              <thead><tr>{canReview && <Th><span className="sr-only">Select</span></Th>}<Th>Date</Th><Th>Team member</Th><Th>Client</Th><Th>Resource type</Th><Th>Nature of work</Th><Th>AY</Th><Th>Location</Th><Th>Period</Th><Th>Start – end</Th><Th>Description</Th><Th>Submitted on</Th><Th>Reviewer (auto)</Th><Th>Review status</Th><Th>Reviewed by</Th><Th>SLA</Th><Th>Escalate to</Th><Th>Logged after the day</Th><Th>Late review</Th>{mayDelete && <Th />}</tr></thead>
               <tbody>
                 {entries.map((e) => (
                   <tr key={e.id}>
@@ -340,7 +333,6 @@ export default async function TimesheetPage({ searchParams }: PageProps<"/app/ti
                     <Td className="text-xs">{e.placeOfWork ?? "—"}</Td>
                     <Td className="text-xs">{e.periodFrom ? `${formatDate(e.periodFrom)} – ${formatDate(e.periodTo)}` : "—"}</Td>
                     <Td className="whitespace-nowrap text-xs">{e.startTime && e.endTime ? `${e.startTime} – ${e.endTime}` : "—"}</Td>
-                    <Td>{e.approxMinutes ? minutesToHhmm(e.approxMinutes) : "—"}{sessionsText(e.sessions) && <div className="text-[11px] text-muted" title="Start – pause sessions">{sessionsText(e.sessions)}</div>}</Td>
                     <Td className="max-w-xs text-xs">{e.workDetails}{e.whatsappMessage && <div className="text-muted">WhatsApp: {e.whatsappMessage}</div>}{e.reviewNote && <div className="text-muted">Reviewer: {e.reviewNote}</div>}</Td>
                     <Td className="whitespace-nowrap text-xs">{formatDateTime(e.createdAt, tz)}</Td>
                     <Td className="text-xs">{reviewers.get(e.id)?.reviewer ?? "Not mapped"}</Td>

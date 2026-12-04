@@ -95,7 +95,7 @@ test("everyone reads the rules (all 11 sections) and accepts the declaration", a
   const asha = await as(browser, mail("asha"));
   await expect(asha.getByText(/read and accept the/)).toBeVisible(); // dashboard banner
   await asha.goto("/app/rules");
-  for (const h of ["1. Attendance", "2. Daily ERP updates", "3. Reporting on time", "4. Team Lead reporting", "5. Office timings", "6. Late arrival", "7. Lunch", "8. Leaving early and staying late", "9. Overtime (starts from 6:46 PM)", "10. Leave", "11. Declaration"]) {
+  for (const h of ["1. Attendance", "2. Daily ERP updates", "3. Reporting on time", "4. Team Lead reporting", "5. Office timings", "6. Late arrival", "7. Lunch", "8. Leaving early and staying late", "9. Overtime (starts from 6:46 PM)", "10. Leave", "11. Driver – duty and overtime", "12. Declaration"]) {
     await expect(asha.getByRole("heading", { name: h })).toBeVisible();
   }
   await expect(asha.getByText(/No human intervention is allowed/)).toBeVisible();
