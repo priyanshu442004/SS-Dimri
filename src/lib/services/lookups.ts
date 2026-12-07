@@ -5,10 +5,18 @@ import type { AppContext } from "@/lib/session";
 import { clientScope } from "./clients";
 import { lineIds, seesFirm } from "@/lib/hierarchy";
 
-/** Approved, non-exited employees for pickers. */
-export async function employeeOptions(organizationId: string) {
+type Who = string | Pick<AppContext, "organization" | "hiddenEmployeeIds" | "hiddenClientIds">;
+const orgOf = (who: Who) => (typeof who === "string" ? who : who.organization.id);
+/** Staff members / clients an administrator hid from this person (access restrictions). */
+const hiddenEmployees = (who: Who) => (typeof who === "string" ? [] : who.hiddenEmployeeIds ?? []);
+const hiddenClients = (who: Who) => (typeof who === "string" ? [] : who.hiddenClientIds ?? []);
+
+/** Approved, non-exited employees for pickers (pass the context to leave out people hidden from the viewer). */
+export async function employeeOptions(who: Who) {
+  const organizationId = orgOf(who);
+  const hide = hiddenEmployees(who);
   const rows = await prisma.employee.findMany({
-    where: { organizationId, approvalStatus: "APPROVED", employmentStatus: { not: "EXITED" } },
+    where: { organizationId, approvalStatus: "APPROVED", employmentStatus: { not: "EXITED" }, ...(hide.length ? { id: { notIn: hide } } : {}) },
     orderBy: { firstName: "asc" },
     select: { id: true, firstName: true, lastName: true, designation: { select: { name: true, seniorityLevel: true } } },
   });
@@ -20,9 +28,10 @@ export async function employeeOptions(organizationId: string) {
 }
 
 /** Pickers for tasks: leaves out people whose module access does not include tasks (e.g. a peon). */
-export async function taskEmployeeOptions(organizationId: string) {
+export async function taskEmployeeOptions(who: Who) {
+  const organizationId = orgOf(who);
   const [options, restricted] = await Promise.all([
-    employeeOptions(organizationId),
+    employeeOptions(who),
     prisma.organizationMembership.findMany({
       where: { organizationId, moduleRestricted: true, NOT: { allowedModules: { has: "tasks" } }, employeeId: { not: null } },
       select: { employeeId: true },
@@ -32,9 +41,11 @@ export async function taskEmployeeOptions(organizationId: string) {
   return options.filter((o) => !without.has(o.value));
 }
 
-export async function activeClientOptions(organizationId: string) {
+export async function activeClientOptions(who: Who) {
+  const organizationId = orgOf(who);
+  const hide = hiddenClients(who);
   const rows = await prisma.client.findMany({
-    where: { organizationId, status: { in: ["ACTIVE", "ON_HOLD"] } },
+    where: { organizationId, status: { in: ["ACTIVE", "ON_HOLD"] }, ...(hide.length ? { id: { notIn: hide } } : {}) },
     orderBy: { tradeName: "asc" },
     select: { id: true, tradeName: true },
   });
@@ -78,7 +89,7 @@ export async function ownWorkClientIds(organizationId: string, employeeId: strin
  * clients allocated to them on that day, plus "Office / Other". Owner and administrators see all.
  */
 export async function ownWorkClientOptions(ctx: AppContext, day: Date) {
-  if (can(ctx, "org.manage") || !ctx.employee) return activeClientOptions(ctx.organization.id);
+  if (can(ctx, "org.manage") || !ctx.employee) return activeClientOptions(ctx);
   const ids = await ownWorkClientIds(ctx.organization.id, ctx.employee.id, day);
   if (!ids.size) return [];
   const rows = await prisma.client.findMany({ where: { id: { in: [...ids] }, organizationId: ctx.organization.id }, orderBy: { tradeName: "asc" }, select: { id: true, tradeName: true } });
@@ -93,7 +104,7 @@ export async function mayLogWorkFor(ctx: AppContext, clientId: string, day: Date
 
 /** Client pickers elsewhere (new task, pending items, client visits): those the person can see in Clients. */
 export async function visibleClientOptions(ctx: AppContext) {
-  if (seesFirm(ctx, "clients.view_all")) return activeClientOptions(ctx.organization.id);
+  if (seesFirm(ctx, "clients.view_all")) return activeClientOptions(ctx);
   const rows = await prisma.client.findMany({
     where: { AND: [clientScope(ctx), { status: { in: ["ACTIVE", "ON_HOLD"] } }] },
     orderBy: { tradeName: "asc" },
@@ -108,7 +119,7 @@ export async function visibleClientOptions(ctx: AppContext) {
  * line (client, 4 Dec 2026: "only the team members attached to them").
  */
 export async function lineEmployeeOptions(ctx: AppContext) {
-  const all = await employeeOptions(ctx.organization.id);
+  const all = await employeeOptions(ctx);
   if (seesFirm(ctx, "employees.view")) return all;
   const line = new Set(await lineIds(ctx));
   return all.filter((e) => line.has(e.value));

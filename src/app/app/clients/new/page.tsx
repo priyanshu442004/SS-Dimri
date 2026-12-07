@@ -20,7 +20,7 @@ export default async function NewClientPage() {
       select: { id: true, name: true, description: true, department: { select: { name: true } } },
     }),
     complianceChoices(ctx.organization.id),
-    employeeOptions(ctx.organization.id),
+    employeeOptions(ctx),
   ]);
   return (
     <>

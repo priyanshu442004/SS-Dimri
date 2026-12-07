@@ -264,7 +264,7 @@ export default async function TimesheetPage({ searchParams }: PageProps<"/app/ti
 
   async function TeamMemberSelect() {
     // A lead picks only from their own line; owners / administrators from the whole firm.
-    const all = await employeeOptions(ctx.organization.id);
+    const all = await employeeOptions(ctx);
     const line = seesFirm(ctx, "timesheet.view_all") ? null : new Set(await lineIds(ctx));
     const employees = line ? all.filter((e) => line.has(e.value)) : all;
     return (
@@ -388,7 +388,7 @@ export default async function TimesheetPage({ searchParams }: PageProps<"/app/ti
     }
     for (const e of returned) row(e.employee.id, nameOf(e.employee)).returned++;
     if (workPending.length) {
-      const names = new Map((await employeeOptions(ctx.organization.id)).map((o) => [o.value, o.label]));
+      const names = new Map((await employeeOptions(ctx)).map((o) => [o.value, o.label]));
       for (const g of workPending) row(g.employeeId, (names.get(g.employeeId) ?? "—").split(" — ")[0]).workPending = g._count._all;
     }
     const summary = [...rows.values()].sort((a, b) => b.overdue - a.overdue || b.awaiting - a.awaiting || a.name.localeCompare(b.name));
@@ -495,7 +495,7 @@ export default async function TimesheetPage({ searchParams }: PageProps<"/app/ti
         take: 10_000,
       }),
       prisma.timesheetEntry.groupBy({ by: ["employeeId"], where: scope, _max: { workDate: true } }),
-      employeeOptions(ctx.organization.id),
+      employeeOptions(ctx),
     ]);
     const lastByEmployee = new Map(lastEntry.map((g) => [g.employeeId, g._max.workDate]));
     const minutes = entries.reduce((s, e) => s + (e.approxMinutes ?? 0), 0);

@@ -52,9 +52,9 @@ export default async function TimesheetEntryPage({ params }: PageProps<"/app/tim
     ? await Promise.all([
         own && !can(ctx, "org.manage")
           ? ownWorkClientOptions(ctx, e.workDate).then((l) => (e.clientId && !l.some((c) => c.value === e.clientId) ? [{ value: e.clientId, label: e.clientNameText ?? "Current client" }, ...l] : l))
-          : activeClientOptions(ctx.organization.id),
+          : activeClientOptions(ctx),
         prisma.workType.findMany({ where: { organizationId: ctx.organization.id, OR: [{ isActive: true }, ...(e.workTypeId ? [{ id: e.workTypeId }] : [])] }, orderBy: { sortOrder: "asc" } }),
-        employeeOptions(ctx.organization.id),
+        employeeOptions(ctx),
         prisma.trackerLine.findMany({
           where: { organizationId: ctx.organization.id, OR: [{ makerEmployeeId: e.employeeId }, { checkerEmployeeId: e.employeeId }, ...(e.trackerLineId ? [{ id: e.trackerLineId }] : [])] },
           orderBy: { refNo: "asc" }, take: 300, select: { id: true, refNo: true, clientName: true, typeOfWork: true },

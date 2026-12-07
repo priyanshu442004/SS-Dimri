@@ -6,29 +6,41 @@ import { capacityFromPolicy, describeHours, spanHours } from "@/lib/domain/alloc
 import { ALLOCATION_ROLES } from "@/lib/domain/allocation-import";
 import { describeSchedule } from "@/lib/domain/allocation-schedule";
 import { getPolicy } from "./office-rules";
+import { appendList, isUuid, listParam } from "@/lib/list-params";
+
+const statusWhere = (f: ReportFilters): Prisma.ClientWhereInput => (f.status.length ? { status: { in: f.status as Prisma.EnumClientStatusFilter["in"] } } : {});
+const notHiddenClient = (hide: ReportHide): Prisma.ClientWhereInput => (hide.clientIds?.length ? { id: { notIn: [...hide.clientIds] } } : {});
 
 // Allocation reports (tracker S.No. 80 and 81, 21 Nov 2026): which clients are allocated and which are
 // not (client-wise), and which clients each person has (team-wise) with role, days and hours. "Allocated"
 // = an active or planned allocation that has not ended by today. Shared by the page and its Excel export.
 
-export type ReportFilters = { tab: "clients" | "team"; allocated: "" | "yes" | "no"; status: string; q: string; member: string };
-const UUID = /^[0-9a-f-]{36}$/i;
+/** Multi-value filters (7 Dec 2026): status [] = any status (not given = active clients); allocated [] = both. */
+export type ReportFilters = { tab: "clients" | "team"; allocated: ("yes" | "no")[]; status: string[]; q: string; member: string[] };
+export const REPORT_CLIENT_STATUSES = { ACTIVE: "Active", ON_HOLD: "On hold", PENDING_APPROVAL: "Pending approval", INACTIVE: "Discontinued" } as const;
+/** Staff and clients hidden from the viewer (access restrictions). */
+export type ReportHide = { clientIds?: readonly string[]; employeeIds?: readonly string[] };
 const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
 
 export function parseReportFilters(sp: Record<string, unknown>): ReportFilters {
-  const allocated = str(sp.allocated);
-  const status = str(sp.status);
+  const q = sp as Record<string, string | string[] | undefined>;
+  const status = listParam(q.status);
+  const allocated = listParam(q.allocated, (a) => a === "yes" || a === "no") as ("yes" | "no")[];
   return {
     tab: sp.tab === "team" ? "team" : "clients",
-    allocated: allocated === "yes" || allocated === "no" ? allocated : "",
-    status: ["ACTIVE", "ON_HOLD", "PENDING_APPROVAL", "INACTIVE", "all"].includes(status) ? status : "ACTIVE",
+    allocated: allocated.length === 2 ? [] : allocated,
+    status: !status.length ? ["ACTIVE"] : status.includes("all") ? [] : status.filter((s) => s in REPORT_CLIENT_STATUSES),
     q: str(sp.q).slice(0, 80),
-    member: UUID.test(str(sp.member)) ? str(sp.member) : "",
+    member: listParam(q.member, isUuid),
   };
 }
 
 export function reportQuery(f: ReportFilters, extra: Record<string, string> = {}) {
-  const p = new URLSearchParams({ tab: f.tab, ...(f.allocated && { allocated: f.allocated }), ...(f.status !== "ACTIVE" && { status: f.status }), ...(f.q && { q: f.q }), ...(f.member && { member: f.member }), ...extra });
+  const p = new URLSearchParams({ tab: f.tab, ...(f.q && { q: f.q }), ...extra });
+  appendList(p, "allocated", f.allocated);
+  if (!f.status.length) p.set("status", "all");
+  else if (!(f.status.length === 1 && f.status[0] === "ACTIVE")) appendList(p, "status", f.status);
+  appendList(p, "member", f.member);
   return `?${p}`;
 }
 
@@ -42,16 +54,18 @@ function liveAllocation(today: Date): Prisma.TeamAllocationWhereInput {
  * Client-wise: every client with its team (or none). `line` = a Team Leader's people (hierarchy rule):
  * then only the clients they handle, with only their people, and no firm-wide "not allocated" count.
  */
-export async function clientAllocationReport(organizationId: string, f: ReportFilters, todayIso: string, line: string[] | null = null) {
+export async function clientAllocationReport(organizationId: string, f: ReportFilters, todayIso: string, line: string[] | null = null, hide: ReportHide = {}) {
   const today = dateOnly(todayIso);
-  const live: Prisma.TeamAllocationWhereInput = line ? { ...liveAllocation(today), employeeId: { in: line } } : liveAllocation(today);
+  const hiddenPeople: Prisma.TeamAllocationWhereInput = hide.employeeIds?.length ? { employeeId: { notIn: [...hide.employeeIds] } } : {};
+  const live: Prisma.TeamAllocationWhereInput = line ? { ...liveAllocation(today), AND: [{ employeeId: { in: line } }, hiddenPeople] } : { ...liveAllocation(today), ...hiddenPeople };
   const clients = await prisma.client.findMany({
     where: {
       organizationId,
+      ...notHiddenClient(hide),
       ...(line ? { teamAllocations: { some: live } } : {}),
-      ...(f.status === "all" ? {} : { status: f.status as Prisma.EnumClientStatusFilter["equals"] }),
+      ...statusWhere(f),
       ...(f.q ? { OR: [{ tradeName: { contains: f.q, mode: "insensitive" } }, { clientCode: { contains: f.q, mode: "insensitive" } }] } : {}),
-      ...(f.allocated === "yes" ? { teamAllocations: { some: live } } : f.allocated === "no" ? { teamAllocations: { none: live } } : {}),
+      ...(f.allocated.length === 1 ? (f.allocated[0] === "yes" ? { teamAllocations: { some: live } } : { teamAllocations: { none: live } }) : {}),
     },
     orderBy: { tradeName: "asc" },
     take: 5000,
@@ -70,20 +84,26 @@ export async function clientAllocationReport(organizationId: string, f: ReportFi
   }));
   if (line) return { rows, allocatedCount: rows.length, notAllocated: 0, total: rows.length };
   const [allocatedCount, total] = await Promise.all([
-    prisma.client.count({ where: { organizationId, ...(f.status === "all" ? {} : { status: f.status as Prisma.EnumClientStatusFilter["equals"] }), teamAllocations: { some: live } } }),
-    prisma.client.count({ where: { organizationId, ...(f.status === "all" ? {} : { status: f.status as Prisma.EnumClientStatusFilter["equals"] }) } }),
+    prisma.client.count({ where: { organizationId, ...notHiddenClient(hide), ...statusWhere(f), teamAllocations: { some: live } } }),
+    prisma.client.count({ where: { organizationId, ...notHiddenClient(hide), ...statusWhere(f) } }),
   ]);
   return { rows, allocatedCount, notAllocated: total - allocatedCount, total };
 }
 
 /** Team-wise: each person's clients with role, days and hours. */
-export async function teamAllocationReport(organizationId: string, f: ReportFilters, todayIso: string, line: string[] | null = null) {
+export async function teamAllocationReport(organizationId: string, f: ReportFilters, todayIso: string, line: string[] | null = null, hide: ReportHide = {}) {
+  const hideE = hide.employeeIds?.length ? [...hide.employeeIds] : null;
   const today = dateOnly(todayIso);
   const cap = capacityFromPolicy((await getPolicy(organizationId)).row);
   const allocations = await prisma.teamAllocation.findMany({
     where: {
       organizationId, ...liveAllocation(today),
-      ...(f.member ? { employeeId: f.member } : line ? { employeeId: { in: line } } : {}),
+      AND: [
+        f.member.length ? { employeeId: { in: f.member } } : {},
+        line ? { employeeId: { in: line } } : {},
+        hideE ? { employeeId: { notIn: hideE } } : {},
+        hide.clientIds?.length ? { clientId: { notIn: [...hide.clientIds] } } : {},
+      ],
       ...(f.q ? { client: { tradeName: { contains: f.q, mode: "insensitive" } } } : {}),
     },
     orderBy: [{ employee: { firstName: "asc" } }, { client: { tradeName: "asc" } }],
@@ -109,12 +129,12 @@ export async function teamAllocationReport(organizationId: string, f: ReportFilt
     };
   });
   const people = await prisma.employee.findMany({
-    where: { organizationId, approvalStatus: "APPROVED", employmentStatus: { not: "EXITED" }, ...(line ? { id: { in: line } } : {}) },
+    where: { organizationId, approvalStatus: "APPROVED", employmentStatus: { not: "EXITED" }, AND: [line ? { id: { in: line } } : {}, hideE ? { id: { notIn: hideE } } : {}] },
     orderBy: { firstName: "asc" },
     select: { id: true, firstName: true, lastName: true, designation: { select: { name: true } } },
   });
   const byMember = new Map<string, number>();
   for (const r of rows) byMember.set(r.employeeId, (byMember.get(r.employeeId) ?? 0) + 1);
-  const withoutClients = f.member || f.q ? [] : people.filter((p) => !byMember.has(p.id)).map((p) => ({ member: person(p), designation: p.designation?.name ?? "" }));
+  const withoutClients = f.member.length || f.q ? [] : people.filter((p) => !byMember.has(p.id)).map((p) => ({ member: person(p), designation: p.designation?.name ?? "" }));
   return { rows, members: byMember.size, people: people.map((p) => ({ value: p.id, label: person(p) })), withoutClients };
 }

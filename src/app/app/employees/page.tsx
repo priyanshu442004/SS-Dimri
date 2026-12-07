@@ -1,3 +1,5 @@
+import { MultiSelect } from "@/components/multi-select";
+import { isUuid, listParam } from "@/lib/list-params";
 import { employeeScope, seesFirm } from "@/lib/hierarchy";
 import Link from "next/link";
 import type { Prisma } from "@/generated/prisma/client";
@@ -39,13 +41,13 @@ export default async function EmployeesPage({ searchParams }: PageProps<"/app/em
   const requested = typeof sp.status === "string" ? ALIASES[sp.status] ?? sp.status : "all";
   const filter = requested in FILTERS ? requested : "all";
   const q = typeof sp.q === "string" ? sp.q.trim() : "";
-  const department = typeof sp.department === "string" && /^[0-9a-f-]{36}$/i.test(sp.department) ? sp.department : "";
+  const department = listParam(sp.department, isUuid);
   const staffDepartments = await prisma.department.findMany({ where: { organizationId: org, forStaff: true }, orderBy: [{ code: "asc" }, { name: "asc" }], select: { id: true, name: true } });
   const where: Prisma.EmployeeWhereInput = {
     AND: [
       employeeScope(ctx),
       FILTERS[filter].where,
-      department ? { departmentId: department } : {},
+      department.length ? { departmentId: { in: department } } : {},
       q
         ? {
             OR: [
@@ -96,7 +98,10 @@ export default async function EmployeesPage({ searchParams }: PageProps<"/app/em
       <PageHeader icon={<IdCard />}
         title="Employees"
         description={seesFirm(ctx, "employees.view") ? "Invite staff by email, review their details, and approve, hold or reject them." : `Your team only: you and the ${Math.max(all.length - 1, 0)} people who report to you (directly or through others). Administrators see everyone.`}
-        actions={invite && <LinkButton href="/app/employees/new">Invite staff member</LinkButton>}
+        actions={<>
+          {can(ctx, "access.manage") && <LinkButton href="/app/access" variant="secondary">Client &amp; team access</LinkButton>}
+          {invite && <LinkButton href="/app/employees/new">Invite staff member</LinkButton>}
+        </>}
       />
       {all.length > 0 && (
         <div className="mb-6 grid gap-4 lg:grid-cols-[1fr_2fr]">
@@ -114,10 +119,7 @@ export default async function EmployeesPage({ searchParams }: PageProps<"/app/em
       />
       <form className="mb-4 flex gap-2" role="search">
         {filter !== "all" && <input type="hidden" name="status" value={filter} />}
-        <select name="department" defaultValue={department} aria-label="Department" className="h-10 max-w-52 rounded-md border border-line bg-surface px-2 text-sm">
-          <option value="">All departments</option>
-          {staffDepartments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-        </select>
+        <MultiSelect name="department" label="Department" allLabel="All departments" defaultValue={department} options={staffDepartments.map((d) => ({ value: d.id, label: d.name }))} className="w-52 shrink-0" />
         <input name="q" defaultValue={q} placeholder="Search name, email, mobile or employee ID" aria-label="Search employees" className="h-10 w-full max-w-sm rounded-md border border-line bg-surface px-3 text-sm" />
         <button className="h-10 rounded-md border border-line bg-surface px-4 text-sm hover:bg-subtle">Search</button>
       </form>

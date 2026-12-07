@@ -102,7 +102,7 @@ export default async function UtilityBillsPage({ searchParams }: { searchParams:
   }
 
   async function Add() {
-    const people = await employeeOptions(ctx.organization.id);
+    const people = await employeeOptions(ctx);
     return (
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
         <Card title="Add a bill">

@@ -1,3 +1,4 @@
+import { queryRecord } from "@/lib/list-params";
 import { GST_TYPES, isGstType } from "@/lib/domain/gst-type";
 import { NextResponse } from "next/server";
 import { can } from "@/lib/permissions";
@@ -14,7 +15,7 @@ export async function GET(request: Request) {
   if (!ctx || ctx.role === "CLIENT" || ctx.mustChangePassword || ctx.access.state === "locked" || !can(ctx, "clients.view_all")) {
     return new NextResponse("Not found", { status: 404 });
   }
-  const f = parseClientFilters(Object.fromEntries(new URL(request.url).searchParams));
+  const f = parseClientFilters(queryRecord(request.url));
   const clients = await prisma.client.findMany({
     where: clientListWhere(ctx, f),
     orderBy: clientListOrder(f.sort),

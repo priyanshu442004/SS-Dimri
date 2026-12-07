@@ -6,6 +6,7 @@ import { dateOnly, formatDateTime, isoDateInTz } from "@/lib/dates";
 import { xlsxResponse, type Cell } from "@/lib/xlsx";
 import { POSITION_STATUSES, salaryText } from "@/lib/domain/job-openings";
 import { CAREER_STATUSES, MAIL_STATUSES } from "@/lib/services/careers";
+import { PROFILE_HEADERS, profileCells } from "@/lib/careers/profile-shape";
 
 /**
  * One position's candidates as Excel, for administrators (client, 4 Dec 2026): a Summary sheet (the
@@ -14,7 +15,7 @@ import { CAREER_STATUSES, MAIL_STATUSES } from "@/lib/services/careers";
  */
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const ctx = await getContext();
-  if (!ctx || ctx.role === "CLIENT" || ctx.mustChangePassword || ctx.access.state === "locked" || !can(ctx, "careers.manage")) {
+  if (!ctx || ctx.role === "CLIENT" || ctx.mustChangePassword || ctx.access.state === "locked" || !can(ctx, "careers.export")) {
     return new NextResponse("Not found", { status: 404 });
   }
   const { id } = await params;
@@ -25,7 +26,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   const only = status in CAREER_STATUSES ? status : "";
 
   const rows = await prisma.resumeSubmission.findMany({
-    where: { organizationId: ctx.organization.id, positionId: p.id, ...(only ? { status: only } : {}) },
+    // Someone given "Download data" who is not an administrator gets only the resumes they uploaded.
+    where: { organizationId: ctx.organization.id, positionId: p.id, ...(can(ctx, "careers.manage") ? {} : { uploadedById: ctx.user.id }), ...(only ? { status: only } : {}) },
     orderBy: { createdAt: "asc" },
     take: 5000,
     include: { uploadedBy: { select: { name: true } }, file: { select: { originalFileName: true, deletedAt: true } } },
@@ -51,10 +53,10 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   ];
 
   const candidates: Cell[][] = [
-    ["S.No.", "Uploaded on", "Ref", "Candidate", "Email", "Phone", "Current location", "Current CTC", "Expected CTC", "Notice period", "Interview slots",
+    ["S.No.", "Uploaded on", "Ref", "Candidate", "Email", "Phone", ...PROFILE_HEADERS, "Current location", "Current CTC", "Expected CTC", "Notice period", "Interview slots",
       "Status", "Email to candidate", "Emailed on", "Replies", "Last reply", "Referred by", "Self / other", "Referrer mobile", "Referrer address", "Uploaded by", "Resume file", "Admin note"],
     ...rows.map((r, i): Cell[] => [
-      i + 1, day(r.createdAt), r.ref, r.candidateName, r.candidateEmail, r.candidatePhone ?? "", r.currentLocation ?? "", r.currentCtc ?? "", r.expectedCtc ?? "",
+      i + 1, day(r.createdAt), r.ref, r.candidateName, r.candidateEmail, r.candidatePhone ?? "", ...profileCells(r.profile), r.currentLocation ?? "", r.currentCtc ?? "", r.expectedCtc ?? "",
       r.noticePeriod ?? "", r.interviewSlots ?? "", label(CAREER_STATUSES, r.status), label(MAIL_STATUSES, r.mailStatus), day(r.mailedAt), r.replyCount,
       r.lastReplyAt ? formatDateTime(r.lastReplyAt, tz) : "", r.referrerName, r.referredBy === "SELF" ? "Self" : "Other", r.referrerPhone ?? "", r.referrerAddress ?? "",
       r.uploadedBy?.name ?? "", r.file && !r.file.deletedAt ? r.file.originalFileName : "", r.adminNote ?? "",
@@ -65,7 +67,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   const subtitle = `${p.designation} · ${rows.length} candidate${rows.length === 1 ? "" : "s"}${only ? ` (${label(CAREER_STATUSES, only)} only)` : ""} · exported ${today}`;
   return xlsxResponse(`${slug}-candidates-${today}.xlsx`, [
     { name: "Candidates", title: `${ctx.organization.tradeName} – ${p.title}`, subtitle, banded: true, rows: candidates,
-      widths: [7, 13, 12, 24, 28, 15, 18, 16, 16, 15, 26, 14, 16, 13, 9, 18, 22, 11, 15, 28, 20, 30, 34] },
+      widths: [7, 13, 12, 24, 28, 15, 40, 30, 34, 40, 30, 30, 18, 34, 18, 16, 16, 15, 26, 14, 16, 13, 9, 18, 22, 11, 15, 28, 20, 30, 34] },
     { name: "Summary", title: `${p.title} – summary`, subtitle: `Exported ${today}`, banded: true, rows: summary, widths: [30, 44] },
   ]);
 }

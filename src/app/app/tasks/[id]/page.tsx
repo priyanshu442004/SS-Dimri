@@ -51,7 +51,7 @@ export default async function TaskDetailPage({ params, searchParams }: PageProps
   const canAssign = can(ctx, "tasks.review") || (can(ctx, "tasks.create") && t.createdById === ctx.user.id);
   const voiceNotes = t.attachments.filter((a) => a.kind === "AUDIO");
   const files = t.attachments.filter((a) => a.kind !== "AUDIO");
-  const employees = canAssign ? await taskEmployeeOptions(ctx.organization.id) : [];
+  const employees = canAssign ? await taskEmployeeOptions(ctx) : [];
   const nameOf = new Map(employees.map((e) => [e.value, e.label.split(" — ")[0]]));
   const person = (p: { firstName: string; lastName: string | null } | null) => (p ? `${p.firstName} ${p.lastName ?? ""}`.trim() : "—");
   const editable = mayEditTask(ctx, t);

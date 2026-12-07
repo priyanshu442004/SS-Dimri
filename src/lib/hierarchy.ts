@@ -22,10 +22,16 @@ export function underMe(me: string, depth = DEPTH): Prisma.EmployeeWhereInput {
   return { reportsTo: { some: depth > 1 ? { OR: [{ managerId: me }, { manager: underMe(me, depth - 1) }] } : { managerId: me } } };
 }
 
-/** `me` and everyone in my line. */
+/** Staff members an administrator hid from this person (access restrictions, 7 Dec 2026); never themselves. */
+export function notHidden(ctx: Pick<AppContext, "hiddenEmployeeIds">): Prisma.EmployeeWhereInput {
+  const hide = ctx.hiddenEmployeeIds ?? [];
+  return hide.length ? { id: { notIn: hide } } : {};
+}
+
+/** `me` and everyone in my line (less anyone hidden from me). */
 export function inLine(ctx: AppContext): Prisma.EmployeeWhereInput {
   const me = ctx.employee?.id ?? NOBODY;
-  return { OR: [{ id: me }, underMe(me)] };
+  return { OR: [{ id: me }, underMe(me)], ...notHidden(ctx) };
 }
 
 /** Ids of my line (me included). */
@@ -41,6 +47,6 @@ export async function lineIds(ctx: AppContext): Promise<string[]> {
  * only themselves and their own line (everyone reporting to them, all levels).
  */
 export function employeeScope(ctx: AppContext): Prisma.EmployeeWhereInput {
-  if (seesFirm(ctx, "employees.view")) return { organizationId: ctx.organization.id };
+  if (seesFirm(ctx, "employees.view")) return { organizationId: ctx.organization.id, ...notHidden(ctx) };
   return { organizationId: ctx.organization.id, ...inLine(ctx) };
 }

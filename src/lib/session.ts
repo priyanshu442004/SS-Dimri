@@ -7,6 +7,7 @@ import { prisma } from "@/lib/db";
 import { can, landingPath, liveGrants, moduleOf, type Capability, type Role } from "@/lib/permissions";
 import { isoDateInTz } from "@/lib/dates";
 import { clientAccess, staffAccess, type AccessInfo } from "@/lib/domain/approval-access";
+import { hiddenFor } from "@/lib/domain/access-restrictions";
 
 export type AppContext = {
   user: { id: string; name: string; email: string; username: string | null };
@@ -16,6 +17,11 @@ export type AppContext = {
   /** true = only `allowedModules` are usable. */
   moduleRestricted: boolean;
   allowedModules: string[];
+  /** Rights of the role an administrator switched off for this person (e.g. careers.upload). */
+  revokedCapabilities?: string[];
+  /** Staff members and clients an administrator hid from this person (access restrictions, 7 Dec 2026). */
+  hiddenEmployeeIds?: string[];
+  hiddenClientIds?: string[];
   membershipId: string;
   mustChangePassword: boolean;
   tempPasswordExpiresAt: Date | null;
@@ -50,13 +56,14 @@ export const getContext = cache(async (): Promise<AppContext | null> => {
       role: true,
       grantedCapabilities: true,
       grantExpiries: true,
+      revokedCapabilities: true,
       moduleRestricted: true,
       allowedModules: true,
       mustChangePassword: true,
       tempPasswordExpiresAt: true,
       organization: { select: { id: true, tradeName: true, timezone: true, pendingDaysBasis: true, approvalGraceDays: true } },
       employee: {
-        select: { id: true, firstName: true, lastName: true, approvalStatus: true, onboardingSubmittedAt: true, createdAt: true },
+        select: { id: true, firstName: true, lastName: true, approvalStatus: true, onboardingSubmittedAt: true, createdAt: true, departmentId: true },
       },
       client: { select: { id: true, tradeName: true, status: true, createdAt: true } },
     },
@@ -72,6 +79,21 @@ export const getContext = cache(async (): Promise<AppContext | null> => {
       : e
         ? staffAccess(e, membership.role)
         : { state: "full", graceEndsAt: null }; // owner/admin logins without an employee record
+  const limited = membership.role !== "OWNER" && membership.role !== "ADMIN" && membership.role !== "CLIENT";
+  const rules = limited
+    ? await prisma.accessRestriction.findMany({
+        where: {
+          organizationId: organization.id,
+          OR: [
+            { scopeKind: "ROLE", scopeKey: membership.role },
+            { scopeKind: "MEMBER", scopeKey: membership.id },
+            ...(e?.departmentId ? [{ scopeKind: "DEPARTMENT", scopeKey: e.departmentId }] : []),
+          ],
+        },
+        select: { scopeKind: true, scopeKey: true, hiddenEmployeeIds: true, hiddenClientIds: true },
+      })
+    : [];
+  const hidden = hiddenFor(rules, { role: membership.role, departmentId: e?.departmentId ?? null, membershipId: membership.id, employeeId: e?.id ?? null });
   return {
     user: { id: u.id, name: u.name, email: u.email, username: u.username ?? null },
     role: membership.role as Role,
@@ -79,6 +101,9 @@ export const getContext = cache(async (): Promise<AppContext | null> => {
     grantedCapabilities: liveGrants(membership.grantedCapabilities, membership.grantExpiries, isoDateInTz(new Date(), organization.timezone)),
     moduleRestricted: membership.moduleRestricted,
     allowedModules: membership.allowedModules,
+    revokedCapabilities: membership.revokedCapabilities,
+    hiddenEmployeeIds: hidden.employeeIds,
+    hiddenClientIds: hidden.clientIds,
     membershipId: membership.id,
     mustChangePassword: membership.mustChangePassword,
     tempPasswordExpiresAt: membership.tempPasswordExpiresAt,

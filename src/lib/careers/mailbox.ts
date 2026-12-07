@@ -263,7 +263,7 @@ async function applyDetails(replyId: string, fullText: string, body: string) {
 
 async function notifyAdmins(tx: Prisma.TransactionClient, sub: { id: string; organizationId: string; positionId: string | null }, note: { type: string; title: string; body: string }) {
   const admins = await tx.organizationMembership.findMany({ where: { organizationId: sub.organizationId, status: "ACTIVE", role: { in: ["OWNER", "ADMIN"] } }, select: { userId: true } });
-  await notifyUsers(tx, sub.organizationId, admins.map((a) => a.userId), { ...note, link: sub.positionId ? `/app/careers/positions/${sub.positionId}?view=${sub.id}` : `/app/careers?view=${sub.id}` });
+  await notifyUsers(tx, sub.organizationId, admins.map((a) => a.userId), { ...note, link: `/app/careers/candidates/${sub.id}` });
 }
 
 /** Replies whose details could not be read (the AI was down): tried again, up to three times. */

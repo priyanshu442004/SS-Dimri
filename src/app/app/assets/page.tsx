@@ -56,7 +56,7 @@ export default async function AssetsPage({ searchParams }: { searchParams: Promi
 
   /** Who holds which asset, person by person, with the issue form alongside (tracker S.No. 112). */
   async function Allocation() {
-    const [rows, employees] = await Promise.all([assetRegister(ctx.organization.id, parseAssetFilters({})), employeeOptions(ctx.organization.id)]);
+    const [rows, employees] = await Promise.all([assetRegister(ctx.organization.id, parseAssetFilters({})), employeeOptions(ctx)]);
     const issued = rows.flatMap((a) => a.issues.filter((i) => !i.returnedOn).map((i) => ({ asset: a, issue: i })));
     const byPerson = new Map<string, { name: string; items: typeof issued }>();
     for (const x of issued) {
@@ -110,7 +110,7 @@ export default async function AssetsPage({ searchParams }: { searchParams: Promi
 
   async function Register() {
     const f = parseAssetFilters(sp);
-    const [rows, employees] = await Promise.all([assetRegister(ctx.organization.id, f), employeeOptions(ctx.organization.id)]);
+    const [rows, employees] = await Promise.all([assetRegister(ctx.organization.id, f), employeeOptions(ctx)]);
     const open = typeof sp.asset === "string" ? rows.find((r) => r.id === sp.asset) : undefined;
     const count = (s: string) => rows.filter((r) => r.status === s).length;
     return (

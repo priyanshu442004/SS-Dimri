@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
+import { MultiSelect } from "@/components/multi-select";
 import Link from "next/link";
 import { ClipboardList } from "lucide-react";
 import { requireCapability } from "@/lib/session";
 import { formatDate, isoDateInTz } from "@/lib/dates";
-import { clientAllocationReport, parseReportFilters, reportQuery, teamAllocationReport } from "@/lib/services/allocation-report";
+import { clientAllocationReport, parseReportFilters, REPORT_CLIENT_STATUSES, reportQuery, teamAllocationReport } from "@/lib/services/allocation-report";
 import { allocationScope } from "@/lib/services/allocation-views";
 import { Badge, DownloadButton, EmptyState, PageHeader, Stat, StatusBadge, TabNav, Table, Td, Th } from "@/components/ui";
 
@@ -31,29 +32,19 @@ export default async function AllocationReportPage({ searchParams }: { searchPar
   );
 
   async function Clients() {
-    const r = await clientAllocationReport(ctx.organization.id, f, today, line);
+    const r = await clientAllocationReport(ctx.organization.id, f, today, line, { clientIds: ctx.hiddenClientIds, employeeIds: ctx.hiddenEmployeeIds });
     return (
       <div className="space-y-4">
         <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
-          <Stat label="Clients" value={r.total} hint={f.status === "all" ? "Any status" : `Status: ${f.status.toLowerCase().replace("_", " ")}`} />
-          <Stat label="Allocated" value={r.allocatedCount} tone="ok" href={`/app/allocations/report${reportQuery({ ...f, allocated: "yes" })}`} />
-          {!line && <Stat label="Not allocated to anyone" value={r.notAllocated} tone={r.notAllocated ? "warn" : "ok"} href={`/app/allocations/report${reportQuery({ ...f, allocated: "no" })}`} />}
+          <Stat label="Clients" value={r.total} hint={!f.status.length ? "Any status" : `Status: ${f.status.map((s) => REPORT_CLIENT_STATUSES[s as keyof typeof REPORT_CLIENT_STATUSES].toLowerCase()).join(", ")}`} />
+          <Stat label="Allocated" value={r.allocatedCount} tone="ok" href={`/app/allocations/report${reportQuery({ ...f, allocated: ["yes"] })}`} />
+          {!line && <Stat label="Not allocated to anyone" value={r.notAllocated} tone={r.notAllocated ? "warn" : "ok"} href={`/app/allocations/report${reportQuery({ ...f, allocated: ["no"] })}`} />}
         </div>
         <form className="flex flex-wrap items-end gap-2" role="search">
           <input type="hidden" name="tab" value="clients" />
           <input name="q" defaultValue={f.q} placeholder="Client name or code" className={`${selectCls} w-56`} aria-label="Search clients" />
-          <select name="allocated" defaultValue={f.allocated} className={selectCls} aria-label="Allocation">
-            <option value="">Allocated and not allocated</option>
-            <option value="yes">Allocated only</option>
-            <option value="no">Not allocated only</option>
-          </select>
-          <select name="status" defaultValue={f.status} className={selectCls} aria-label="Client status">
-            <option value="ACTIVE">Active clients</option>
-            <option value="ON_HOLD">On hold</option>
-            <option value="PENDING_APPROVAL">Pending approval</option>
-            <option value="INACTIVE">Discontinued</option>
-            <option value="all">Any status</option>
-          </select>
+          <MultiSelect name="allocated" label="Allocation" allLabel="Allocated and not allocated" defaultValue={f.allocated} options={[{ value: "yes", label: "Allocated" }, { value: "no", label: "Not allocated" }]} className="w-56" />
+          <MultiSelect name="status" label="Client status" allLabel="Any status" noneValue="all" defaultValue={f.status} options={Object.entries(REPORT_CLIENT_STATUSES).map(([value, label]) => ({ value, label }))} className="w-44" />
           <button className="h-10 rounded-md border border-line bg-surface px-4 text-sm hover:bg-subtle">Apply</button>
         </form>
         {r.rows.length === 0 ? <EmptyState kind="clients" title="No clients match">Change the filters.</EmptyState> : (
@@ -77,7 +68,7 @@ export default async function AllocationReportPage({ searchParams }: { searchPar
   }
 
   async function Team() {
-    const r = await teamAllocationReport(ctx.organization.id, f, today, line);
+    const r = await teamAllocationReport(ctx.organization.id, f, today, line, { clientIds: ctx.hiddenClientIds, employeeIds: ctx.hiddenEmployeeIds });
     const groups = new Map<string, typeof r.rows>();
     for (const row of r.rows) groups.set(row.employeeId, [...(groups.get(row.employeeId) ?? []), row]);
     return (
@@ -89,10 +80,7 @@ export default async function AllocationReportPage({ searchParams }: { searchPar
         </div>
         <form className="flex flex-wrap items-end gap-2" role="search">
           <input type="hidden" name="tab" value="team" />
-          <select name="member" defaultValue={f.member} className={selectCls} aria-label="Team member">
-            <option value="">Everyone</option>
-            {r.people.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
-          </select>
+          <MultiSelect name="member" label="Team member" allLabel="Everyone" defaultValue={f.member} options={r.people} className="w-56" />
           <input name="q" defaultValue={f.q} placeholder="Client name" className={`${selectCls} w-56`} aria-label="Search clients" />
           <button className="h-10 rounded-md border border-line bg-surface px-4 text-sm hover:bg-subtle">Apply</button>
         </form>

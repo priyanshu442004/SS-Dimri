@@ -30,6 +30,12 @@ import { createPasswordLink } from "./password-links";
  * registered themselves; a team member only the clients allocated to them or with their tasks.
  */
 export function clientScope(ctx: AppContext): Prisma.ClientWhereInput {
+  const hide = ctx.hiddenClientIds ?? [];
+  const scope = clientScopeBase(ctx);
+  return hide.length ? { AND: [scope, { id: { notIn: hide } }] } : scope;
+}
+
+function clientScopeBase(ctx: AppContext): Prisma.ClientWhereInput {
   if (seesFirm(ctx, "clients.view_all")) return { organizationId: ctx.organization.id };
   const me = ctx.employee?.id ?? "00000000-0000-0000-0000-000000000000";
   if (can(ctx, "clients.view_all")) {

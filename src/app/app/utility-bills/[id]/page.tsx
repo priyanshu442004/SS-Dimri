@@ -25,7 +25,7 @@ export default async function UtilityBillPage({ params }: { params: Promise<{ id
   const me = ctx.employee?.id;
   const myRoles = [bill.makerId === me && "Maker", bill.checkerId === me && "Checker", bill.ownerId === me && "Owner"].filter(Boolean).join(", ");
   const today = isoDateInTz(new Date(), ctx.organization.timezone);
-  const people = manage ? await employeeOptions(ctx.organization.id) : [];
+  const people = manage ? await employeeOptions(ctx) : [];
   const canVerify = (manage || bill.checkerId === me);
 
   return (

@@ -216,6 +216,7 @@ export async function submitResume(ctx: AppContext, files: File[], v: z.infer<ty
         referredBy: v.referredBy, referrerName, uploadedById: ctx.user.id, positionId: position.id,
         referrerPhone: other ? (v.referrerPhone ?? null) : null, referrerAddress: other ? (v.referrerAddress ?? null) : null, referrerOther: other ? (v.referrerOther ?? null) : null,
         mailStatus: recentlyMailed ? "SKIPPED" : "PENDING",
+        profileStatus: "PENDING",
         mailError: recentlyMailed ? `Already emailed on ${formatDate(earlier!.mailedAt!)}; not sent again.` : null,
       },
     });
@@ -223,12 +224,13 @@ export async function submitResume(ctx: AppContext, files: File[], v: z.infer<ty
     const admins = await tx.organizationMembership.findMany({ where: { organizationId: ctx.organization.id, status: "ACTIVE", role: { in: ["OWNER", "ADMIN"] }, userId: { not: ctx.user.id } }, select: { userId: true } });
     await notifyUsers(tx, ctx.organization.id, admins.map((a) => a.userId), {
       type: "careers.resume", title: `New resume: ${v.candidateName} for ${position.title}`,
-      body: `Uploaded by ${fullName(ctx)}${other ? `, shared by ${referrerName}${v.referrerPhone ? ` (${v.referrerPhone})` : ""}` : ""}.`, link: `/app/careers/positions/${position.id}?view=${s.id}`,
+      body: `Uploaded by ${fullName(ctx)}${other ? `, shared by ${referrerName}${v.referrerPhone ? ` (${v.referrerPhone})` : ""}` : ""}.`, link: `/app/careers/candidates/${s.id}`,
     });
     return s;
   });
   const mail = recentlyMailed ? null : await sendAck(sub.id);
-  return { id: sub.id, email, mail, skipped: !!recentlyMailed, earlier: earlier ? formatDate(earlier.createdAt) : null };
+  // The text already read is handed back so the AI profile can be read after the reply (see actions).
+  return { id: sub.id, email, mail, skipped: !!recentlyMailed, earlier: earlier ? formatDate(earlier.createdAt) : null, resume: text };
 }
 
 /** Send (or send again) the careers email for one resume; records the result on it. */
@@ -455,10 +457,11 @@ export async function careerStats(ctx: AppContext) {
   return { total, month, replied, failed, fresh };
 }
 
+/** One resume: administrators see everything; the team member who uploaded it sees their own (no replies or mail log). */
 export async function resumeDetail(ctx: AppContext, id: string) {
-  mustManage(ctx);
+  const admin = canManageCareers(ctx);
   const s = await prisma.resumeSubmission.findFirst({
-    where: { id, organizationId: ctx.organization.id },
+    where: { id, organizationId: ctx.organization.id, ...(admin ? {} : { uploadedById: ctx.user.id }) },
     include: {
       uploadedBy: { select: { name: true, email: true } },
       file: { select: { id: true, originalFileName: true, sizeBytes: true, deletedAt: true } },
@@ -468,12 +471,13 @@ export async function resumeDetail(ctx: AppContext, id: string) {
     },
   });
   if (!s) return null;
+  if (!admin) return { ...s, replies: [], admin, attempts: [], email: resumeAckEmail({ name: s.candidateName, firm: firmDisplayName(s.organization.tradeName), ref: s.ref, position: s.position?.title }), replyTo: null };
   const attempts = await prisma.emailOutbox.findMany({
     where: { organizationId: ctx.organization.id, template: { in: ["careers.resume_ack", "careers.follow_up"] }, toEmail: { in: [...new Set([s.candidateEmail, s.mailTo ?? s.candidateEmail])], mode: "insensitive" }, createdAt: { gte: s.createdAt } },
     orderBy: { createdAt: "desc" }, take: 20, select: { id: true, template: true, toEmail: true, status: true, error: true, createdAt: true },
   });
   const email = resumeAckEmail({ name: s.candidateName, firm: firmDisplayName(s.organization.tradeName), ref: s.ref, position: s.position?.title });
-  return { ...s, attempts, email, replyTo: careersMailbox()?.address ?? null };
+  return { ...s, admin, attempts, email, replyTo: careersMailbox()?.address ?? null };
 }
 
 /**

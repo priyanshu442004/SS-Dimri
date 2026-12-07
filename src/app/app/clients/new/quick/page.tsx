@@ -19,7 +19,7 @@ export default async function QuickClientPage() {
       select: { id: true, name: true, department: { select: { name: true } } },
     }),
     complianceChoices(ctx.organization.id),
-    employeeOptions(ctx.organization.id),
+    employeeOptions(ctx),
   ]);
   return (
     <>

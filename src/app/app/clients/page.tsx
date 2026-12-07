@@ -1,3 +1,4 @@
+import { MultiSelect } from "@/components/multi-select";
 import Link from "next/link";
 import { prisma } from "@/lib/db";
 import { can } from "@/lib/permissions";
@@ -45,12 +46,12 @@ export default async function ClientsPage({ searchParams }: PageProps<"/app/clie
     prisma.constitution.findMany({ orderBy: { sortOrder: "asc" }, select: { id: true, name: true } }),
     prisma.client.findMany({ where: { organizationId: ctx.organization.id, state: { not: null } }, distinct: ["state"], orderBy: { state: "asc" }, select: { state: true } }),
     complianceChoices(ctx.organization.id).then((c) => c.departments),
-    viewAll ? employeeOptions(ctx.organization.id).then(async (all) => (firm ? all : all.filter((e) => line.has(e.value)))) : Promise.resolve([]),
+    viewAll ? employeeOptions(ctx).then(async (all) => (firm ? all : all.filter((e) => line.has(e.value)))) : Promise.resolve([]),
     prisma.clientGroup.findMany({ where: { organizationId: ctx.organization.id, clients: { some: clientScope(ctx) } }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
   ]);
 
   const qs = (extra: Record<string, string | number>) => `/app/clients${clientFiltersQuery(f, extra)}`;
-  const narrowed = !!(f.q || f.service || f.department || f.constitution || f.state || f.team || f.gstType || f.group);
+  const narrowed = !!(f.q || f.service.length || f.department.length || f.constitution.length || f.state.length || f.team.length || f.gstType.length || f.group.length);
 
   return (
     <>
@@ -82,42 +83,13 @@ export default async function ClientsPage({ searchParams }: PageProps<"/app/clie
       <form className="mb-4 flex flex-wrap gap-2" role="search">
         {f.status !== "all" && <input type="hidden" name="status" value={f.status} />}
         <input name="q" defaultValue={f.q} placeholder="Search name, code, PAN, GSTIN, contact" aria-label="Search clients" className="h-10 w-full max-w-xs rounded-md border border-line bg-surface px-3 text-sm" />
-        <select name="dept" defaultValue={f.department} aria-label="Filter by department" className={selectCls}>
-          <option value="">All departments</option>
-          {departments.map((d) => <option key={d} value={d}>{d}</option>)}
-        </select>
-        <select name="service" defaultValue={f.service} aria-label="Filter by service" className={selectCls}>
-          <option value="">All services</option>
-          {services.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-        </select>
-        <select name="gst" defaultValue={f.gstType} aria-label="Filter by GST registration type" className={selectCls}>
-          <option value="">Any GST type</option>
-          {GST_TYPE_KEYS.map((k) => <option key={k} value={k}>{GST_TYPES[k]}</option>)}
-          <option value="none">GST type not set</option>
-        </select>
-        <select name="con" defaultValue={f.constitution} aria-label="Filter by constitution" className={selectCls}>
-          <option value="">Any constitution</option>
-          {constitutions.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-        </select>
-        {states.length > 1 && (
-          <select name="state" defaultValue={f.state} aria-label="Filter by state" className={selectCls}>
-            <option value="">All states</option>
-            {states.map((s) => <option key={s.state} value={s.state!}>{s.state}</option>)}
-          </select>
-        )}
-        {viewAll && (
-          <select name="team" defaultValue={f.team} aria-label="Filter by team member" className={`${selectCls} max-w-[14rem]`}>
-            <option value="">Any team</option>
-            <option value="none">No team allocated</option>
-            {team.map((e) => <option key={e.value} value={e.value}>{e.label}</option>)}
-          </select>
-        )}
-        {groups.length > 0 && (
-          <select name="group" defaultValue={f.group} aria-label="Filter by client group" className={`${selectCls} max-w-[14rem]`}>
-            <option value="">Any group</option>
-            {groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
-          </select>
-        )}
+        <MultiSelect name="dept" label="Department" allLabel="All departments" defaultValue={f.department} options={departments.map((d) => ({ value: d, label: d }))} className="w-44" />
+        <MultiSelect name="service" label="Service" allLabel="All services" defaultValue={f.service} options={services.map((s) => ({ value: s.id, label: s.name }))} className="w-44" />
+        <MultiSelect name="gst" label="GST type" allLabel="Any GST type" defaultValue={f.gstType} options={[...GST_TYPE_KEYS.map((k) => ({ value: k, label: GST_TYPES[k] })), { value: "none", label: "GST type not set" }]} className="w-40" />
+        <MultiSelect name="con" label="Constitution" allLabel="Any constitution" defaultValue={f.constitution} options={constitutions.map((c) => ({ value: c.id, label: c.name }))} className="w-44" />
+        {states.length > 1 && <MultiSelect name="state" label="State" allLabel="All states" defaultValue={f.state} options={states.map((s) => ({ value: s.state!, label: s.state! }))} className="w-40" />}
+        {viewAll && <MultiSelect name="team" label="Team member" allLabel="Any team" defaultValue={f.team} options={[{ value: "none", label: "No team allocated" }, ...team.map((e) => ({ value: e.value, label: e.label }))]} className="w-52" />}
+        {groups.length > 0 && <MultiSelect name="group" label="Client group" allLabel="Any group" defaultValue={f.group} options={groups.map((g) => ({ value: g.id, label: g.name }))} className="w-44" />}
         <select name="sort" defaultValue={f.sort} aria-label="Sort clients" className={selectCls}>
           {Object.entries(CLIENT_SORTS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
         </select>

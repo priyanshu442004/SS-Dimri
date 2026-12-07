@@ -29,7 +29,7 @@ export default async function BulkAllocationPage({ searchParams }: { searchParam
   const today = isoDateInTz(new Date(), ctx.organization.timezone);
   await refreshAllocationStatuses(ctx.organization.id, today);
   const scope = await allocationScope(ctx);
-  const everyone = await employeeOptions(ctx.organization.id);
+  const everyone = await employeeOptions(ctx);
   const employees = scope.firm ? everyone : everyone.filter((e) => (scope.line ?? []).includes(e.value));
   const capacity = capacityFromPolicy((await getPolicy(ctx.organization.id)).row);
 

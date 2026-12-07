@@ -11,7 +11,7 @@ export default async function NewTaskPage({ searchParams }: PageProps<"/app/task
   const ctx = await requireCapability("tasks.create");
   const sp = await searchParams;
   const [employees, clients, items, workTypes] = await Promise.all([
-    taskEmployeeOptions(ctx.organization.id), visibleClientOptions(ctx),
+    taskEmployeeOptions(ctx), visibleClientOptions(ctx),
     prisma.complianceItem.findMany({ orderBy: { sortOrder: "asc" }, select: { department: true, name: true } }),
     prisma.workType.findMany({ where: { organizationId: ctx.organization.id, isActive: true }, orderBy: { sortOrder: "asc" }, select: { name: true } }),
   ]);

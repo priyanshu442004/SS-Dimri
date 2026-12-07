@@ -1,3 +1,4 @@
+import { MultiSelect } from "@/components/multi-select";
 import Link from "next/link";
 import { clsx } from "clsx";
 import { prisma } from "@/lib/db";
@@ -9,7 +10,7 @@ import { ALLOCATION_RESOURCE_TYPES, ALLOCATION_ROLES } from "@/lib/domain/alloca
 import { describeSchedule, FREQUENCIES, isPlannedOn, plannedDates } from "@/lib/domain/allocation-schedule";
 import { getPolicy } from "@/lib/services/attendance";
 import { refreshAllocationStatuses } from "@/lib/services/allocations";
-import { allocatableClientWhere, allocationScope, allocationWhere, ALLOCATION_STATUS_FILTERS, filtersQuery, parseAllocationFilters } from "@/lib/services/allocation-views";
+import { allocatableClientWhere, allocationScope, allocationWhere, ALLOCATION_STATUS_FILTERS, filtersQuery, isCurrentStatus, parseAllocationFilters } from "@/lib/services/allocation-views";
 import { DeleteButton } from "@/components/delete-dialog";
 import { canDelete } from "@/lib/services/deletions";
 import { activeClientOptions, employeeOptions } from "@/lib/services/lookups";
@@ -21,7 +22,6 @@ import { Users } from "lucide-react";
 
 const DAYS = 14;
 const VIEWS = ["client", "person", "free"] as const;
-const selectCls = "h-10 rounded-md border border-line bg-surface px-2 text-sm";
 
 export default async function AllocationsPage({ searchParams }: PageProps<"/app/allocations">) {
   const ctx = await requireCapability("allocations.use");
@@ -106,7 +106,7 @@ export default async function AllocationsPage({ searchParams }: PageProps<"/app/
       weekDays: s.weekDays, frequency: s.frequency, visitDays: s.visitDays, clientName: s.client.tradeName,
     }));
 
-  const [allEmployees, allClients] = manage || viewAll ? await Promise.all([employeeOptions(ctx.organization.id), activeClientOptions(ctx.organization.id)]) : [[], []];
+  const [allEmployees, allClients] = manage || viewAll ? await Promise.all([employeeOptions(ctx), activeClientOptions(ctx)]) : [[], []];
   // Pickers follow the same line: a lead allocates and filters their own people (any active client can be allocated).
   const employees = scope.firm ? allEmployees : allEmployees.filter((e) => inLine(e.value));
   // A lead allocates the clients of their line and the ones nobody has yet (client, 4 Dec 2026).
@@ -114,14 +114,15 @@ export default async function AllocationsPage({ searchParams }: PageProps<"/app/
     ? new Set((await prisma.client.findMany({ where: allocatableClientWhere(ctx), select: { id: true } })).map((c) => c.id))
     : null;
   const clients = scope.firm ? allClients : allocatable ? allClients.filter((c) => allocatable.has(c.value) || allocations.some((a) => a.client.id === c.value)) : allClients.filter((c) => allocations.some((a) => a.client.id === c.value));
-  const clientName = filters.client ? clients.find((c) => c.value === filters.client)?.label ?? allocations[0]?.client.tradeName : null;
+  const oneClient = filters.client.length === 1 ? filters.client[0] : "";
+  const clientName = oneClient ? clients.find((c) => c.value === oneClient)?.label ?? allocations[0]?.client.tradeName : null;
   const resourceTypes = [...new Set([...ALLOCATION_RESOURCE_TYPES, ...(await prisma.teamAllocation.findMany({ where: { organizationId: ctx.organization.id, resourceType: { not: null } }, distinct: ["resourceType"], select: { resourceType: true } })).map((r) => r.resourceType!)])];
 
   const byClient = new Map<string, typeof allocations>();
   for (const a of allocations) byClient.set(a.client.id, [...(byClient.get(a.client.id) ?? []), a]);
   const byPerson = new Map<string, typeof allocations>();
   for (const a of [...allocations].sort((x, y) => x.employee.firstName.localeCompare(y.employee.firstName))) byPerson.set(a.employee.id, [...(byPerson.get(a.employee.id) ?? []), a]);
-  const filtered = !!(filters.client || filters.person || filters.type || filters.frequency || filters.q || filters.status !== "current");
+  const filtered = !!(filters.client.length || filters.person.length || filters.type.length || filters.frequency.length || filters.q || !isCurrentStatus(filters.status));
 
   const rowCells = (a: (typeof allocations)[number], showClient: boolean) => {
     const s = spanOf(a);
@@ -190,27 +191,13 @@ export default async function AllocationsPage({ searchParams }: PageProps<"/app/
           <input name="q" defaultValue={filters.q} placeholder="Search client, person or remark" aria-label="Search allocations" className="h-10 w-full max-w-xs rounded-md border border-line bg-surface px-3 text-sm" />
           {viewAll && (
             <>
-              <select name="client" defaultValue={filters.client} aria-label="Client" className={clsx(selectCls, "max-w-[14rem]")}>
-                <option value="">All clients</option>
-                {clients.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
-              </select>
-              <select name="person" defaultValue={filters.person} aria-label="Team member" className={clsx(selectCls, "max-w-[14rem]")}>
-                <option value="">All team members</option>
-                {employees.map((e) => <option key={e.value} value={e.value}>{e.label}</option>)}
-              </select>
-              <select name="type" defaultValue={filters.type} aria-label="Resource type" className={selectCls}>
-                <option value="">All resource types</option>
-                {resourceTypes.map((t) => <option key={t} value={t}>{t}</option>)}
-              </select>
-              <select name="freq" defaultValue={filters.frequency} aria-label="Frequency" className={selectCls}>
-                <option value="">Any frequency</option>
-                {Object.entries(FREQUENCIES).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-              </select>
+              <MultiSelect name="client" label="Client" allLabel="All clients" defaultValue={filters.client} options={clients} className="w-52" />
+              <MultiSelect name="person" label="Team member" allLabel="All team members" defaultValue={filters.person} options={employees.map((e) => ({ value: e.value, label: e.label }))} className="w-52" />
+              <MultiSelect name="type" label="Resource type" allLabel="All resource types" defaultValue={filters.type} options={resourceTypes.map((t) => ({ value: t, label: t }))} className="w-44" />
+              <MultiSelect name="freq" label="Frequency" allLabel="Any frequency" defaultValue={filters.frequency} options={Object.entries(FREQUENCIES).map(([value, label]) => ({ value, label }))} className="w-40" />
             </>
           )}
-          <select name="status" defaultValue={filters.status} aria-label="Status" className={selectCls}>
-            {Object.entries(ALLOCATION_STATUS_FILTERS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-          </select>
+          <MultiSelect name="status" label="Status" allLabel="Any status" noneValue="all" defaultValue={filters.status} options={Object.entries(ALLOCATION_STATUS_FILTERS).map(([value, label]) => ({ value, label }))} className="w-40" />
           <button className="h-10 rounded-md border border-line bg-surface px-4 text-sm hover:bg-subtle">Apply</button>
           {filtered && <Link href={`/app/allocations${view !== "client" ? `?view=${view}` : ""}`} className="flex h-10 items-center px-2 text-sm text-muted hover:text-ink">Clear</Link>}
         </form>
@@ -368,7 +355,7 @@ export default async function AllocationsPage({ searchParams }: PageProps<"/app/
                   <Card
                     key={c.id}
                     title={<Link href={`/app/clients/${c.id}`} className="hover:underline">{c.tradeName}</Link>}
-                    actions={viewAll && !filters.client ? <Link href={`/app/allocations?client=${c.id}`} className="text-xs text-muted hover:text-ink">Only this client</Link> : undefined}
+                    actions={viewAll && filters.client.length !== 1 ? <Link href={`/app/allocations?client=${c.id}`} className="text-xs text-muted hover:text-ink">Only this client</Link> : undefined}
                   >
                     <div className="mb-3 grid gap-2 text-xs text-muted sm:grid-cols-3">
                       <p><span className="font-medium text-ink">Services:</span> {c.services.map((s) => `${s.service.name}${s.engagementNature ? ` (${humanize(s.engagementNature)})` : ""}`).join(", ") || "—"}</p>
@@ -409,7 +396,7 @@ export default async function AllocationsPage({ searchParams }: PageProps<"/app/
           </div>
           {manage && view === "client" && (
             <Card title="Allocate a team member" className="h-fit">
-              <AllocationForm action={createAllocationAction} employees={employees} clients={clients} defaultClient={filters.client} today={today} capacity={capacity} />
+              <AllocationForm action={createAllocationAction} employees={employees} clients={clients} defaultClient={oneClient} today={today} capacity={capacity} />
             </Card>
           )}
         </div>

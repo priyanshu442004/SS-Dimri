@@ -122,6 +122,10 @@ export const CAPABILITIES = {
   "utilities.manage": ADMINS,
   /** Careers: upload a resume (one at a time) and see the ones you uploaded (client request 28 Nov 2026). */
   "careers.use": EVERYONE,
+  /** Careers: upload resumes. On for every staff member; an administrator can switch it off per person (7 Dec 2026). */
+  "careers.upload": EVERYONE,
+  /** Careers: download the resume Excel sheets (only the resumes the person can see). Admins by default; given per person. */
+  "careers.export": ADMINS,
   /** Careers: every resume, who uploaded / referred it, the emails sent and the candidates' replies. */
   "careers.manage": ADMINS,
   /** Client portal: own business profile, requests, permitted work updates, dues. */
@@ -215,6 +219,7 @@ export const GRANTABLE_RIGHTS: { capability: Capability; label: string; group: s
   { capability: "assets.manage", label: "Manage the fixed assets register (issue / return)", group: "Other" },
   { capability: "utilities.manage", label: "Manage the utility bill tracker (add, import, see all bills)", group: "Other" },
   { capability: "careers.manage", label: "See all resumes and candidates' replies (Careers)", group: "Other" },
+  { capability: "careers.export", label: "Download resume data to Excel (Careers)", group: "Other" },
   { capability: "reports.client", label: "Client reports", group: "Other" },
   { capability: "dues.manage", label: "Fees & dues", group: "Other" },
   { capability: "observations.manage", label: "Manage client observations", group: "Other" },
@@ -248,6 +253,8 @@ export type Member = {
   grantedCapabilities?: readonly string[];
   moduleRestricted?: boolean;
   allowedModules?: readonly string[];
+  /** Rights of the role an administrator switched off for this person (only REVOCABLE_RIGHTS count). */
+  revokedCapabilities?: readonly string[];
   /** The signed-in login; used for features released to named accounts only. */
   user?: { email: string };
 };
@@ -259,6 +266,9 @@ export const AI_REPORTING_EMAILS: readonly string[] = ["demo@gmail.com"];
 export const AI_PRODUCTS_EMAILS: readonly string[] = ["demo@gmail.com"];
 
 const isUnrestrictable = (role: Role) => role === "OWNER" || role === "ADMIN";
+
+/** Rights every staff member has by role that an administrator may switch off for one person. */
+export const REVOCABLE_RIGHTS: readonly Capability[] = ["careers.upload"];
 
 /** Is this module open to the member? Owners and administrators can never be locked out. */
 export function canUseModule(member: Member, module: ModuleKey): boolean {
@@ -273,6 +283,7 @@ export function can(who: Role | Member, capability: Capability): boolean {
   if (capability === "ai_products.use" && !AI_PRODUCTS_EMAILS.includes(member.user?.email?.toLowerCase() ?? "")) return false;
   const mod = moduleOf(capability);
   if (mod && member.role !== "CLIENT" && !canUseModule(member, mod)) return false;
+  if (!isUnrestrictable(member.role) && member.revokedCapabilities?.includes(capability) && REVOCABLE_RIGHTS.includes(capability)) return false;
   if ((CAPABILITIES[capability] as readonly Role[]).includes(member.role)) return true;
   return member.role !== "CLIENT" && !!member.grantedCapabilities?.includes(capability) && GRANTABLE.has(capability);
 }

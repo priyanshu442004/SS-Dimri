@@ -1,19 +1,20 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { clsx } from "clsx";
-import { ArrowUpRight, BriefcaseBusiness, FileText, Inbox, IndianRupee, PencilLine, Send, Tag, UserCheck, Users } from "lucide-react";
+import { ArrowUpRight, BriefcaseBusiness, FileText, Inbox, IndianRupee, Lock, PencilLine, Send, Tag, UserCheck, Users } from "lucide-react";
 import { prisma } from "@/lib/db";
 import { requireCapability } from "@/lib/session";
-import { dateOnly, formatDate, formatDateTime, isoDateInTz } from "@/lib/dates";
+import { can } from "@/lib/permissions";
+import { dateOnly, formatDate, isoDateInTz } from "@/lib/dates";
 import { ActionButton } from "@/components/action-button";
-import { Avatar, Badge, Card, DownloadButton, EmptyState, LinkButton, Notice, PageHeader, Stat, Table, Td, Th } from "@/components/ui";
+import { Badge, Card, DownloadButton, EmptyState, LinkButton, Notice, PageHeader, Stat } from "@/components/ui";
 import { POSITION_STATUSES, salaryText } from "@/lib/domain/job-openings";
 import { positionDetail } from "@/lib/services/job-openings";
-import { CAREER_STATUSES, canManageCareers, careersVersion, resumeDetail } from "@/lib/services/careers";
+import { CAREER_STATUSES, canManageCareers, careersVersion } from "@/lib/services/careers";
 import { UploadForm } from "../../upload-form";
 import { CareersLive } from "../../live";
-import { Detail, MailBadge, ReplyCell, StatusBadge } from "../../candidate";
+import { CandidateTable, candidateHref } from "../../candidate-table";
 import { deletePositionAction, setPositionStatusAction } from "../actions";
 
 export const metadata: Metadata = { title: "Position" };
@@ -32,29 +33,30 @@ export default async function PositionPage({ params, searchParams }: { params: P
   if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
   const p = await positionDetail(ctx, id);
   if (!p) notFound();
+  // Old links opened a resume in a side panel (?view=…): it has its own page now.
+  if (typeof sp.view === "string" && /^[0-9a-f-]{36}$/i.test(sp.view)) redirect(candidateHref(sp.view));
   const admin = canManageCareers(ctx);
+  const mayUpload = can(ctx, "careers.upload");
+  const mayExport = can(ctx, "careers.export");
   const tz = ctx.organization.timezone;
   const selfName = ctx.employee ? `${ctx.employee.firstName} ${ctx.employee.lastName ?? ""}`.trim() : ctx.user.name;
   const status = admin && typeof sp.status === "string" && sp.status in CAREER_STATUSES ? sp.status : "";
-  const viewId = admin && typeof sp.view === "string" && /^[0-9a-f-]{36}$/i.test(sp.view) ? sp.view : null;
   const mine = admin ? {} : { uploadedById: ctx.user.id };
 
-  const [resumes, byStatus, replied, team, version, detail, allPositions] = await Promise.all([
+  const [resumes, byStatus, replied, team, version] = await Promise.all([
     prisma.resumeSubmission.findMany({
       where: { organizationId: ctx.organization.id, positionId: p.id, ...mine, ...(status ? { status } : {}) },
       orderBy: { createdAt: "desc" }, take: 300,
       select: {
         id: true, ref: true, candidateName: true, candidateEmail: true, candidatePhone: true, referredBy: true, referrerName: true, referrerPhone: true, status: true,
         mailStatus: true, mailedAt: true, createdAt: true, replyCount: true, lastReplyAt: true, currentCtc: true, expectedCtc: true, noticePeriod: true, interviewSlots: true, currentLocation: true,
-        uploadedBy: { select: { name: true } },
+        profile: true, profileStatus: true, uploadedBy: { select: { name: true } },
       },
     }),
     prisma.resumeSubmission.groupBy({ by: ["status"], where: { organizationId: ctx.organization.id, positionId: p.id, ...mine }, _count: { _all: true } }),
     admin ? prisma.resumeSubmission.count({ where: { organizationId: ctx.organization.id, positionId: p.id, replyCount: { gt: 0 } } }) : 0,
-    p.status === "OPEN" ? prisma.employee.findMany({ where: { organizationId: ctx.organization.id, approvalStatus: "APPROVED", employmentStatus: { not: "EXITED" } }, orderBy: { firstName: "asc" }, select: { firstName: true, lastName: true } }) : [],
+    p.status === "OPEN" && mayUpload ? prisma.employee.findMany({ where: { organizationId: ctx.organization.id, approvalStatus: "APPROVED", employmentStatus: { not: "EXITED" } }, orderBy: { firstName: "asc" }, select: { firstName: true, lastName: true } }) : [],
     careersVersion(ctx),
-    viewId ? resumeDetail(ctx, viewId) : null,
-    admin && viewId ? prisma.jobOpening.findMany({ where: { organizationId: ctx.organization.id }, orderBy: { createdAt: "desc" }, select: { id: true, title: true, status: true } }) : [],
   ]);
   const count = Object.fromEntries(byStatus.map((g) => [g.status, g._count._all])) as Record<string, number>;
   const total = byStatus.reduce((n, g) => n + g._count._all, 0);
@@ -74,8 +76,8 @@ export default async function PositionPage({ params, searchParams }: { params: P
         description={<>{p.designation} · {salaryText(p.salaryMin, p.salaryMax, p.salaryPeriod)}</>}
         actions={<>
           <CareersLive initialVersion={version} admin={admin} />
+          {mayExport && resumes.length > 0 && <DownloadButton href={`/app/careers/positions/${p.id}/export${status ? `?status=${status}` : ""}`}>Export to Excel</DownloadButton>}
           {admin && <>
-            {total > 0 && <DownloadButton href={`/app/careers/positions/${p.id}/export${status ? `?status=${status}` : ""}`}>Export to Excel</DownloadButton>}
             <LinkButton href={`/app/careers/positions/${p.id}/edit`} variant="secondary"><PencilLine className="size-4" aria-hidden /> Edit</LinkButton>
             {p.status === "DRAFT" && <ActionButton variant="primary" size="md" action={setPositionStatusAction.bind(null, p.id, "OPEN")}
               confirm={`Publish “${p.title}”? Every team member sees it in Careers, gets a notification and can upload resumes for it.`}>Publish</ActionButton>}
@@ -109,56 +111,10 @@ export default async function PositionPage({ params, searchParams }: { params: P
         </div>
       )}
 
+      {/* Administrators come for the candidates (shown first); the team for the role and the upload form. */}
+      <div className="flex flex-col gap-6">
       <div className={clsx("grid grid-cols-1 gap-6", p.status === "OPEN" && "xl:grid-cols-[minmax(0,1fr)_minmax(0,25rem)]")}>
         <div className="min-w-0 space-y-6">
-          <Card title={admin ? "Candidates for this position" : "Resumes you uploaded for it"} icon={<Users />} padded={resumes.length === 0 && !admin}
-            actions={admin && total > 0 ? <Link href={`/app/careers?tab=all&position=${p.id}`} className="text-sm font-medium text-brand-700 hover:underline">Open in All resumes</Link> : undefined}>
-            {admin && total > 0 && (
-              <nav aria-label="Filter by status" className="flex flex-wrap gap-1.5 border-b border-line px-4 py-3">
-                <Chip href={here({ status: null })} active={!status} label="All" n={total} />
-                {Object.entries(CAREER_STATUSES).map(([k, v]) => <Chip key={k} href={here({ status: k })} active={status === k} label={v} n={count[k] ?? 0} />)}
-              </nav>
-            )}
-            {resumes.length === 0 ? (
-              <div className={admin ? "p-4" : undefined}>
-                <EmptyState title={status ? `No ${CAREER_STATUSES[status as keyof typeof CAREER_STATUSES].toLowerCase()} candidates` : "No resumes yet"}>
-                  {status ? "Choose another status above." : p.status === "OPEN" ? "Upload a candidate's resume with the form — it shows here." : p.status === "DRAFT" ? "Resumes can be uploaded once the position is published." : "No resumes were uploaded for this position."}
-                </EmptyState>
-              </div>
-            ) : (
-              <Table minWidth={720}>
-                <thead><tr><Th>Candidate</Th><Th>Referred by</Th>{admin && <Th>Uploaded by</Th>}<Th>Email & reply</Th>{admin && <Th>Status</Th>}</tr></thead>
-                <tbody>
-                  {resumes.map((r) => (
-                    <tr key={r.id} className={clsx(r.id === viewId && "bg-paper")}>
-                      <Td>
-                        <div className="flex items-center gap-2.5">
-                          <Avatar name={r.candidateName} size="sm" />
-                          <span className="min-w-0">
-                            {admin ? <Link href={here({ view: r.id })} scroll={false} className="block font-medium text-ink hover:underline">{r.candidateName}</Link> : <span className="block font-medium text-ink">{r.candidateName}</span>}
-                            <span className="block break-all text-xs text-muted">{r.candidateEmail}</span>
-                            <span className="block text-[11px] text-muted">{formatDateTime(r.createdAt, tz)} · <span className="font-mono">{r.ref}</span></span>
-                          </span>
-                        </div>
-                      </Td>
-                      <Td className="text-sm">{r.referrerName}<span className="block text-[11px] text-muted">{r.referredBy === "SELF" ? "Team member" : `Shared by someone else${r.referrerPhone ? ` · ${r.referrerPhone}` : ""}`}</span></Td>
-                      {admin && <Td className="text-sm">{r.uploadedBy?.name ?? "—"}</Td>}
-                      <Td><div className="space-y-1.5"><MailBadge status={r.mailStatus} at={r.mailedAt} tz={tz} />{admin && <ReplyCell r={r} now={now} />}</div></Td>
-                      {admin && (
-                        <Td>
-                          <div className="flex flex-col items-start gap-1.5">
-                            <StatusBadge status={r.status} />
-                            <Link href={here({ view: r.id })} scroll={false} className="inline-flex items-center gap-1 whitespace-nowrap text-sm font-medium text-brand-700 hover:underline">Open <ArrowUpRight className="size-3.5" aria-hidden /></Link>
-                          </div>
-                        </Td>
-                      )}
-                    </tr>
-                  ))}
-                </tbody>
-              </Table>
-            )}
-          </Card>
-
           <Card title="About the role" icon={<FileText />} actions={admin ? <Badge tone={TONE[p.status as keyof typeof TONE] ?? "neutral"}>{POSITION_STATUSES[p.status as keyof typeof POSITION_STATUSES] ?? p.status}</Badge> : undefined}>
             <dl className="grid grid-cols-1 gap-x-6 gap-y-3 text-sm sm:grid-cols-3">
               <div><dt className="text-xs text-muted">Designation</dt><dd className="font-medium text-ink">{p.designation}</dd></div>
@@ -188,14 +144,36 @@ export default async function PositionPage({ params, searchParams }: { params: P
         {p.status === "OPEN" && (
           <div className="order-first xl:order-none xl:sticky xl:top-20 xl:self-start">
             <Card title="Upload candidate resume" icon={<Send />}>
-              <UploadForm selfName={selfName} team={team.map((e) => `${e.firstName} ${e.lastName ?? ""}`.trim())} position={{ id: p.id, title: p.title, designation: p.designation }} />
+              {mayUpload
+                ? <UploadForm selfName={selfName} team={team.map((e) => `${e.firstName} ${e.lastName ?? ""}`.trim())} position={{ id: p.id, title: p.title, designation: p.designation }} />
+                : <p className="flex items-start gap-2 text-sm text-muted"><Lock className="mt-0.5 size-4 shrink-0" aria-hidden />Uploading resumes is switched off for you. Ask an administrator if you need to upload one.</p>}
             </Card>
-            <p className="mt-3 px-1 text-xs leading-relaxed text-muted">The details are read from the resume and shown to you before anything is sent. The candidate is emailed at once and asked for their CTC, notice period, interview slots and location.</p>
+            {mayUpload && <p className="mt-3 px-1 text-xs leading-relaxed text-muted">The details are read from the resume and shown to you before anything is sent. The candidate is emailed at once and asked for their CTC, notice period, interview slots and location; AI then reads the profile (education, skills, experience…) into the table.</p>}
           </div>
         )}
       </div>
 
-      {detail && <Detail d={detail} tz={tz} closeHref={here({ view: null })} positions={allPositions} />}
+      <div className={clsx("min-w-0", admin && "order-first")}>
+        <Card title={admin ? "Candidates for this position" : "Resumes you uploaded for it"} icon={<Users />} padded={resumes.length === 0 && !admin}
+          actions={admin && total > 0 ? <Link href={`/app/careers?tab=all&position=${p.id}`} className="text-sm font-medium text-brand-700 hover:underline">Open in All resumes</Link> : undefined}>
+          {admin && total > 0 && (
+            <nav aria-label="Filter by status" className="flex flex-wrap gap-1.5 border-b border-line px-4 py-3">
+              <Chip href={here({ status: null })} active={!status} label="All" n={total} />
+              {Object.entries(CAREER_STATUSES).map(([k, v]) => <Chip key={k} href={here({ status: k })} active={status === k} label={v} n={count[k] ?? 0} />)}
+            </nav>
+          )}
+          {resumes.length === 0 ? (
+            <div className={admin ? "p-4" : undefined}>
+              <EmptyState title={status ? `No ${CAREER_STATUSES[status as keyof typeof CAREER_STATUSES].toLowerCase()} candidates` : "No resumes yet"}>
+                {status ? "Choose another status above." : p.status === "OPEN" ? "Upload a candidate's resume with the form — it shows here." : p.status === "DRAFT" ? "Resumes can be uploaded once the position is published." : "No resumes were uploaded for this position."}
+              </EmptyState>
+            </div>
+          ) : (
+            <CandidateTable rows={resumes} tz={tz} admin={admin} now={now} />
+          )}
+        </Card>
+      </div>
+      </div>
     </>
   );
 }

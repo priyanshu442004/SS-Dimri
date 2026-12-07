@@ -53,7 +53,7 @@ export default async function PendingPage({ searchParams }: PageProps<"/app/pend
     }),
     prisma.pendingItem.groupBy({ by: ["pendingWith"], where: { AND: [pendingScope(ctx), { category, status: { not: "CLOSED" } }] }, _count: true }),
     visibleClientOptions(ctx),
-    employeeOptions(ctx.organization.id),
+    employeeOptions(ctx),
   ]);
   const countFor = (w: string) => openCounts.find((c) => c.pendingWith === w)?._count ?? 0;
   const qs = (extra: Record<string, string>) => {

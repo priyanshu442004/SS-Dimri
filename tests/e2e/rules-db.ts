@@ -9,7 +9,7 @@ loadEnvConfig(process.cwd());
 applyLocalNeonProxy();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 
-export type Person = { key: string; name: string; email: string; role: "MANAGER" | "SENIOR" | "STAFF"; reportsTo?: string; restricted?: boolean; salary: number };
+export type Person = { key: string; name: string; email: string; role: "ADMIN" | "MANAGER" | "SENIOR" | "STAFF"; reportsTo?: string; restricted?: boolean; salary: number };
 
 async function orgOf(ownerEmail: string) {
   if (!ownerEmail.endsWith("@e2e.invalid")) throw new Error("Refusing to modify an organization outside the e2e suite.");

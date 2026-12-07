@@ -1,3 +1,4 @@
+import { queryRecord } from "@/lib/list-params";
 import { NextResponse } from "next/server";
 import { can } from "@/lib/permissions";
 import { prisma } from "@/lib/db";
@@ -13,7 +14,7 @@ export async function GET(request: Request) {
   if (!ctx || ctx.role === "CLIENT" || ctx.mustChangePassword || ctx.access.state === "locked" || !can(ctx, "allocations.view_all")) {
     return new NextResponse("Not found", { status: 404 });
   }
-  const filters = parseAllocationFilters(Object.fromEntries(new URL(request.url).searchParams));
+  const filters = parseAllocationFilters(queryRecord(request.url));
   const rows = await prisma.teamAllocation.findMany({
     where: allocationWhere(ctx.organization.id, filters, (await allocationScope(ctx)).where),
     orderBy: [{ client: { tradeName: "asc" } }, { startDate: "asc" }],

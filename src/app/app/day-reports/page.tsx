@@ -37,7 +37,7 @@ export default async function DayReportsPage({ searchParams }: PageProps<"/app/d
     const [existing, managers, employees, suggestion] = await Promise.all([
       prisma.dayReport.findFirst({ where: { reportingEmployeeId: me, reportDate: dateOnly(date) }, include: { recipients: true } }),
       prisma.employeeReportingRelationship.findMany({ where: { employeeId: me }, select: { managerId: true } }),
-      employeeOptions(ctx.organization.id),
+      employeeOptions(ctx),
       dayReportSuggestion(ctx, date),
     ]);
     form =

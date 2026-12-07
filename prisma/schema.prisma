@@ -779,6 +779,7 @@ model Organization {
   aiFiles                AiGeneratedFile[]
   reportingTimeOverrides ReportingTimeOverride[]
   officeRuleSections     OfficeRuleSection[]
+  accessRestrictions     AccessRestriction[]
   utilityBills           UtilityBill[]
   utilityBillPayments    UtilityBillPayment[]
 
@@ -827,6 +828,9 @@ model OrganizationMembership {
   allowedModules        String[]         @default([]) @map("allowed_modules")
   /// Temporary rights: { capability: "YYYY-MM-DD" } = the right lapses after that day (firm's timezone).
   grantExpiries         Json             @default("{}") @map("grant_expiries")
+  /// Rights an administrator switched off for this person although the role has them
+  /// (feedback 7 Dec 2026: careers.upload / careers.export per staff member).
+  revokedCapabilities   String[]         @default([]) @map("revoked_capabilities")
   createdAt             DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt             DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -3616,6 +3620,12 @@ model ResumeSubmission {
   detailsAt       DateTime? @map("details_at") @db.Timestamptz(3)
   replyCount      Int       @default(0) @map("reply_count")
   lastReplyAt     DateTime? @map("last_reply_at") @db.Timestamptz(3)
+  /// Details read from the resume by AI (feedback 7 Dec 2026): summary, education, skills, experience,
+  /// projects, certificates, location, LinkedIn. See src/lib/careers/profile.ts.
+  profile         Json?
+  /// PENDING, DONE, FAILED or NONE (no readable text).
+  profileStatus   String?   @map("profile_status") @db.VarChar(8)
+  profileAt       DateTime? @map("profile_at") @db.Timestamptz(3)
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -3827,4 +3837,24 @@ model OfficeRuleSection {
 
   @@unique([organizationId, key])
   @@map("office_rule_sections")
+}
+
+/// Feedback 7 Dec 2026: an administrator hides chosen staff members and clients from everyone of a
+/// role, of a team (staff department) or from one person. Owners and administrators are never limited.
+model AccessRestriction {
+  id                String   @id @default(uuid(7)) @db.Uuid
+  organizationId    String   @map("organization_id") @db.Uuid
+  /// ROLE (scopeKey = MembershipRole), DEPARTMENT (scopeKey = department id) or MEMBER (scopeKey = membership id).
+  scopeKind         String   @map("scope_kind") @db.VarChar(10)
+  scopeKey          String   @map("scope_key") @db.VarChar(40)
+  hiddenEmployeeIds String[] @default([]) @map("hidden_employee_ids")
+  hiddenClientIds   String[] @default([]) @map("hidden_client_ids")
+  updatedById       String?  @map("updated_by_id") @db.Uuid
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, scopeKind, scopeKey])
+  @@map("access_restrictions")
 }

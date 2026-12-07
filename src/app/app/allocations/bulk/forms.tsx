@@ -65,10 +65,12 @@ function ClientChecklist({ clients, selected, setSelected, ofPerson, setOfPerson
           {people.map((p) => <option key={p.value} value={p.value}>Clients of {p.label}</option>)}
         </select>
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search client or code" aria-label="Search clients" className={`${inputCls} w-56`} />
-        <button type="button" className={buttonClass("secondary", "sm")} onClick={() => { const s = new Set(selected); for (const c of shown) if (allShown) s.delete(c.id); else s.add(c.id); setSelected(s); }}>
-          {allShown ? `Untick the ${shown.length} shown` : `Tick all ${shown.length} shown`}
+        <button type="button" disabled={allShown} className={buttonClass("secondary", "sm")} onClick={() => { const s = new Set(selected); for (const c of shown) s.add(c.id); setSelected(s); }}>
+          Select all{shown.length !== clients.length ? ` ${shown.length} shown` : ""}
         </button>
-        {selected.size > 0 && <button type="button" className={buttonClass("ghost", "sm")} onClick={() => setSelected(new Set())}>Clear</button>}
+        <button type="button" disabled={selected.size === 0} className={buttonClass("ghost", "sm")} onClick={() => { const s = new Set(selected); for (const c of shown) s.delete(c.id); setSelected(s); }}>
+          Unselect all{shown.length !== clients.length ? " shown" : ""}
+        </button>
       </div>
       <ul className="max-h-80 divide-y divide-line overflow-y-auto text-sm">
         {shown.length === 0 && <li className="p-3 text-muted">No client matches.</li>}
@@ -147,8 +149,9 @@ export function BulkTransferForm({ action, employees, from, rows, today }: { act
         {rows.length === 0 ? <p className="text-sm text-muted">This person has no current or planned allocation.</p> : (
           <fieldset className="rounded-lg border border-line">
             <legend className="ml-3 px-1 text-sm font-medium">Their clients <span className="font-normal text-muted">· {selected.size} of {rows.length} ticked</span></legend>
-            <div className="border-b border-line p-2">
-              <button type="button" className={buttonClass("secondary", "sm")} onClick={() => setSelected(all ? new Set() : new Set(rows.map((r) => r.id)))}>{all ? "Untick all" : "Tick all"}</button>
+            <div className="flex gap-2 border-b border-line p-2">
+              <button type="button" disabled={all} className={buttonClass("secondary", "sm")} onClick={() => setSelected(new Set(rows.map((r) => r.id)))}>Select all</button>
+              <button type="button" disabled={selected.size === 0} className={buttonClass("ghost", "sm")} onClick={() => setSelected(new Set())}>Unselect all</button>
             </div>
             <ul className="max-h-96 divide-y divide-line overflow-y-auto text-sm">
               {rows.map((r) => (
