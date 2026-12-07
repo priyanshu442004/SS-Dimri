@@ -82,13 +82,9 @@ test.afterAll(async () => {
 
 test("setup: owner, a Team Leader with two staff in two teams, three clients, one open position", async ({ browser }) => {
   mkdirSync(SHOTS, { recursive: true });
-  if (process.env.LIVE_RUN) {
-    org = (await pool.query(`SELECT m.organization_id FROM organization_memberships m JOIN users u ON u.id = m.user_id WHERE u.email = $1`, [owner.email])).rows[0].organization_id;
-    const emp = await pool.query<{ id: string; email: string }>(`SELECT id, email FROM employees WHERE email = ANY($1)`, [["lead", "sita", "ravi"].map(mail)]);
-    for (const k of ["lead", "sita", "ravi"]) ids[k] = emp.rows.find((r) => r.email === mail(k))!.id;
-    const cl = await pool.query<{ id: string; trade_name: string }>(`SELECT id, trade_name FROM clients WHERE organization_id = $1`, [org]);
-    for (const [k, n] of Object.entries(C)) client[k] = cl.rows.find((r) => r.trade_name === n)!.id;
-    positionId = (await pool.query(`SELECT id FROM job_openings WHERE organization_id = $1 ORDER BY created_at LIMIT 1`, [org])).rows[0]?.id ?? "";
+  const existing = (await pool.query(`SELECT m.organization_id FROM organization_memberships m JOIN users u ON u.id = m.user_id WHERE u.email = $1`, [owner.email])).rows[0];
+  if (existing) {
+    org = existing.organization_id;
   } else {
     const page = watch(await (await browser.newContext()).newPage(), "register");
     await page.goto("/register/firm");
@@ -102,25 +98,35 @@ test("setup: owner, a Team Leader with two staff in two teams, three clients, on
     await page.getByRole("button", { name: "Create account" }).click();
     await page.waitForURL(/\/app\/admin/);
     await page.context().close();
-    await pool.query(`UPDATE organizations SET licensed_user_limit = 10 WHERE id = (SELECT m.organization_id FROM organization_memberships m JOIN users u ON u.id = m.user_id WHERE u.email = $1)`, [owner.email]);
-    const team = await seedTeam(owner.email, [
+    org = (await pool.query(`SELECT m.organization_id FROM organization_memberships m JOIN users u ON u.id = m.user_id WHERE u.email = $1`, [owner.email])).rows[0].organization_id;
+  }
+  await pool.query(`UPDATE organizations SET licensed_user_limit = 10 WHERE id = $1`, [org]);
+  // Whatever is missing (a run cut short is picked up again with the same LIVE_RUN).
+  const emp = await pool.query<{ id: string; email: string }>(`SELECT id, email FROM employees WHERE email = ANY($1)`, [["lead", "sita", "ravi"].map(mail)]);
+  if (emp.rows.length < 3) {
+    ids = (await seedTeam(owner.email, [
       { key: "lead", name: "Kiran Lead", email: mail("lead"), role: "MANAGER", salary: 45000 },
       { key: "sita", name: "Sita Staff", email: mail("sita"), role: "STAFF", reportsTo: "lead", salary: 30000 },
       { key: "ravi", name: "Ravi Staff", email: mail("ravi"), role: "STAFF", reportsTo: "lead", salary: 30000 },
-    ]);
-    org = team.org;
-    ids = team.ids;
-    for (const [k, n] of [["backend", "Backend Team"], ["audit", "Audit Team"]] as const) {
-      const d = (await pool.query(`INSERT INTO departments (id, organization_id, name, for_staff, created_at, updated_at) VALUES (gen_random_uuid(), $1, $2, true, now(), now()) RETURNING id`, [org, n])).rows[0].id;
-      await pool.query(`UPDATE employees SET department_id = $1 WHERE id = $2`, [d, k === "backend" ? ids.sita : ids.ravi]);
-    }
-    client.alpha = await seedClient(org, C.alpha);
-    client.beta = await seedClient(org, C.beta);
-    client.gamma = await seedClient(org, C.gamma);
-    await allocate(org, client.alpha, ids.sita, ist(-10));
-    await allocate(org, client.beta, ids.sita, ist(-10));
-    await allocate(org, client.gamma, ids.ravi, ist(-10));
+    ])).ids;
+  } else {
+    for (const k of ["lead", "sita", "ravi"]) ids[k] = emp.rows.find((r) => r.email === mail(k))!.id;
   }
+  for (const [k, n] of [["sita", "Backend Team"], ["ravi", "Audit Team"]] as const) {
+    const d = (await pool.query(
+      `INSERT INTO departments (id, organization_id, name, for_staff, created_at, updated_at) VALUES (gen_random_uuid(), $1, $2, true, now(), now())
+       ON CONFLICT (organization_id, name) DO UPDATE SET for_staff = true RETURNING id`, [org, n])).rows[0].id;
+    await pool.query(`UPDATE employees SET department_id = $1 WHERE id = $2`, [d, ids[k]]);
+  }
+  const cl = await pool.query<{ id: string; trade_name: string }>(`SELECT id, trade_name FROM clients WHERE organization_id = $1`, [org]);
+  for (const [k, n] of Object.entries(C)) {
+    client[k] = cl.rows.find((r) => r.trade_name === n)?.id ?? "";
+    if (!client[k]) {
+      client[k] = await seedClient(org, n);
+      await allocate(org, client[k], k === "gamma" ? ids.ravi : ids.sita, ist(-10));
+    }
+  }
+  positionId = (await pool.query(`SELECT id FROM job_openings WHERE organization_id = $1 ORDER BY created_at LIMIT 1`, [org])).rows[0]?.id ?? "";
   pages.owner = await signedIn(browser, "owner", owner.email, owner.password);
   if (!positionId) {
     const page = pages.owner;
@@ -148,9 +154,9 @@ test("1 · Careers → Staff permissions: switch off Sita's upload, give Ravi do
   await expect(upload("Sita Staff")).toBeChecked();
   await expect(download("Ravi Staff")).not.toBeChecked();
   const uploadHead = page.locator("th").filter({ hasText: "Upload resumes" });
-  await uploadHead.getByRole("button", { name: "Unselect all" }).click();
+  await uploadHead.getByRole("button", { name: "Unselect all", exact: true }).click();
   await expect(upload("Ravi Staff")).not.toBeChecked();
-  await uploadHead.getByRole("button", { name: "Select all" }).click();
+  await uploadHead.getByRole("button", { name: "Select all", exact: true }).click();
   await expect(upload("Ravi Staff")).toBeChecked();
   await upload("Sita Staff").uncheck();
   await download("Ravi Staff").check();
@@ -221,8 +227,9 @@ test("3 · AI reads the resume: profile columns first, Referred / Uploaded by la
   await expect(pages.ravi.getByRole("heading", { name: "Key skills" })).toBeVisible();
   await expect(pages.ravi.getByRole("heading", { name: "Review", exact: true })).toHaveCount(0);
   // Sita cannot open someone else's candidate.
-  const r = await pages.sita.request.get(pages.ravi.url());
-  expect(r.status()).toBe(404);
+  await pages.sita.goto(pages.ravi.url());
+  await expect(pages.sita.getByText("Page not found").first()).toBeVisible();
+  await expect(pages.sita.getByText("Neha Gupta")).toHaveCount(0);
 });
 
 test("4 · Client & team access: rule for one person (Team Leader) hides Ravi and Beta", async () => {
@@ -263,9 +270,9 @@ test("5 · rules by role and by team add up; the person never loses themselves",
   await page.goto(`/app/access?kind=DEPARTMENT&key=${audit}`);
   // Clients list: Unselect all, then Select all back except Gamma.
   const clients = page.locator("fieldset").filter({ has: page.getByRole("heading", { name: "Clients" }) });
-  await clients.getByRole("button", { name: "Unselect all" }).click();
+  await clients.getByRole("button", { name: "Unselect all", exact: true }).click();
   await expect(clients.getByText(/^0 of \d+ visible$/)).toBeVisible();
-  await clients.getByRole("button", { name: "Select all" }).click();
+  await clients.getByRole("button", { name: "Select all", exact: true }).click();
   await clients.getByRole("checkbox", { name: C.gamma, exact: true }).uncheck();
   await page.getByRole("button", { name: "Save access" }).click();
   await toast(page, /0 staff members and 1 client hidden/);
@@ -289,17 +296,17 @@ test("6 · multi-select filters with Select all / Unselect all: clients, employe
   const page = pages.owner;
   await page.goto("/app/clients");
   await page.getByRole("button", { name: /^Team member:/ }).click();
-  await page.getByRole("button", { name: "Unselect all" }).click();
+  await page.getByRole("button", { name: "Unselect all", exact: true }).click();
   await page.getByRole("checkbox", { name: /^Sita Staff/ }).check();
   await page.getByRole("checkbox", { name: /^Ravi Staff/ }).check();
-  await page.getByRole("button", { name: "Done" }).click();
-  await page.getByRole("button", { name: "Apply" }).click();
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await page.getByRole("button", { name: "Apply", exact: true }).click();
   await page.waitForURL(/team=.*team=/);
   for (const n of Object.values(C)) await expect(page.getByRole("link", { name: n }).filter({ visible: true })).toBeVisible();
   await page.getByRole("button", { name: /^Team member:/ }).click();
   await page.getByRole("checkbox", { name: /^Ravi Staff/ }).uncheck();
-  await page.getByRole("button", { name: "Done" }).click();
-  await page.getByRole("button", { name: "Apply" }).click();
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await page.getByRole("button", { name: "Apply", exact: true }).click();
   await expect(page.getByRole("link", { name: C.gamma }).filter({ visible: true })).toHaveCount(0);
   await expect(page.getByRole("link", { name: C.alpha }).filter({ visible: true })).toBeVisible();
   await shot(page, "6-clients-multi");
@@ -309,19 +316,19 @@ test("6 · multi-select filters with Select all / Unselect all: clients, employe
   await page.goto("/app/employees");
   await page.getByRole("button", { name: /^Department:/ }).click();
   await page.getByRole("checkbox", { name: "Backend Team" }).check();
-  await page.getByRole("button", { name: "Done" }).click();
-  await page.getByRole("button", { name: "Search" }).click();
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await page.getByRole("button", { name: "Search", exact: true }).click();
   await expect(visible(page, "Sita Staff").first()).toBeVisible();
   await expect(visible(page, "Ravi Staff")).toHaveCount(0);
 
   await page.goto("/app/allocations");
   await page.getByRole("button", { name: /^Team member:/ }).click();
   await page.getByRole("checkbox", { name: /^Ravi Staff/ }).check();
-  await page.getByRole("button", { name: "Done" }).click();
+  await page.getByRole("button", { name: "Done", exact: true }).click();
   await page.getByRole("button", { name: /^Status:/ }).click();
-  await page.getByRole("button", { name: "Select all" }).click();
-  await page.getByRole("button", { name: "Done" }).click();
-  await page.getByRole("button", { name: "Apply" }).click();
+  await page.getByRole("button", { name: "Select all", exact: true }).click();
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await page.getByRole("button", { name: "Apply", exact: true }).click();
   await page.waitForURL(/person=/);
   expect(page.url()).toContain("status=all");
   await expect(page.getByText(C.gamma).filter({ visible: true }).first()).toBeVisible();
@@ -331,15 +338,15 @@ test("6 · multi-select filters with Select all / Unselect all: clients, employe
   await page.goto("/app/allocations/report?tab=team");
   await page.getByRole("button", { name: /^Team member:/ }).click();
   await page.getByRole("checkbox", { name: "Sita Staff" }).check();
-  await page.getByRole("button", { name: "Done" }).click();
-  await page.getByRole("button", { name: "Apply" }).click();
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await page.getByRole("button", { name: "Apply", exact: true }).click();
   await expect(page.getByText(C.alpha).filter({ visible: true }).first()).toBeVisible();
   await expect(page.getByText(C.gamma).filter({ visible: true })).toHaveCount(0);
   await page.goto("/app/allocations/report");
   await page.getByRole("button", { name: /^Client status:/ }).click();
-  await page.getByRole("button", { name: "Unselect all" }).click();
-  await page.getByRole("button", { name: "Done" }).click();
-  await page.getByRole("button", { name: "Apply" }).click();
+  await page.getByRole("button", { name: "Unselect all", exact: true }).click();
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await page.getByRole("button", { name: "Apply", exact: true }).click();
   await page.waitForURL(/status=all/);
   await expect(page.getByText("Any status").first()).toBeVisible();
 

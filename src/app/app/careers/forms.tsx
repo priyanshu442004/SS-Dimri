@@ -7,7 +7,7 @@ type Act = (p: FormState, fd: FormData) => Promise<FormState>;
 export function StatusForm({ action, statuses, status, note }: { action: Act; statuses: { value: string; label: string }[]; status: string; note: string }) {
   return (
     <ActionForm action={action}>
-      <div className="grid gap-3 sm:grid-cols-[12rem_minmax(0,1fr)]">
+      <div className="grid gap-3">
         <SelectField label="Status" name="status" defaultValue={status} options={statuses} placeholder={null} />
         <TextArea label="Note (only administrators see it)" name="adminNote" rows={2} defaultValue={note} placeholder="e.g. Call on Monday; strong in GST" />
       </div>

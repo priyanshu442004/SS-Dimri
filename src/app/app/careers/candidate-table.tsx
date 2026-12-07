@@ -86,7 +86,7 @@ export function CandidateTable({ rows, tz, admin, showPosition = false, now }: {
         })}
       </ul>
       <div className="hidden md:block">
-        <Table minWidth={1480} paginate={false}>
+        <Table minWidth={1900} paginate={false}>
           <thead>
             <tr>
               <Th className="w-56">Candidate</Th><Th className="w-72">Profile</Th><Th className="w-48">Education</Th><Th className="w-60">Key skills</Th>
@@ -100,7 +100,7 @@ export function CandidateTable({ rows, tz, admin, showPosition = false, now }: {
               const loc = locationOf(p, r);
               return (
                 <RowLink key={r.id} href={candidateHref(r.id)} label={`Open ${r.candidateName}`} className="app-rise" style={{ "--d": `${Math.min(i, 12) * 20}ms` } as CSSProperties}>
-                  <Td className="max-w-56 py-2">
+                  <Td className="min-w-52 max-w-56 py-2">
                     <span className="flex items-center gap-2">
                       <Avatar name={r.candidateName} size="sm" />
                       <span className="min-w-0">
@@ -111,18 +111,18 @@ export function CandidateTable({ rows, tz, admin, showPosition = false, now }: {
                       </span>
                     </span>
                   </Td>
-                  <Td className="max-w-72 py-2">{p ? (p.summary ? <span className="line-clamp-2 text-ink" title={p.summary}>{p.summary}</span> : none) : <Pending status={r.profileStatus} />}</Td>
-                  <Td className="max-w-48 py-2">{p ? (topEducation(p) ? <span className={cut} title={p.education.map((e) => [e.degree, e.institute, e.year].filter(Boolean).join(" · ")).join("\n")}>{topEducation(p)}</span> : none) : none}</Td>
-                  <Td className="max-w-60 py-2">{p ? <Skills skills={p.skills} /> : none}</Td>
-                  <Td className="max-w-52 py-2">{p && experienceLine(p) ? <span className={cut} title={p.experience.map((e) => [e.role, e.company, e.period].filter(Boolean).join(" · ")).join("\n")}>{experienceLine(p)}</span> : none}</Td>
-                  <Td className="max-w-40 py-2">{p ? <Listed items={p.projects.map((x) => x.name)} /> : none}</Td>
-                  <Td className="max-w-40 py-2">{p ? <Listed items={p.certificates} /> : none}</Td>
-                  <Td className="max-w-32 py-2">{loc ? <span className={cut} title={loc}><MapPin className="mr-0.5 inline size-3 text-muted" aria-hidden />{loc}</span> : none}</Td>
+                  <Td className="min-w-64 max-w-72 py-2">{p ? (p.summary ? <span className="line-clamp-2 text-ink" title={p.summary}>{p.summary}</span> : none) : <Pending status={r.profileStatus} />}</Td>
+                  <Td className="min-w-44 max-w-52 py-2">{p ? (topEducation(p) ? <span className={cut} title={p.education.map((e) => [e.degree, e.institute, e.year].filter(Boolean).join(" · ")).join("\n")}>{topEducation(p)}</span> : none) : none}</Td>
+                  <Td className="min-w-56 max-w-64 py-2">{p ? <Skills skills={p.skills} /> : none}</Td>
+                  <Td className="min-w-48 max-w-56 py-2">{p && experienceLine(p) ? <span className={cut} title={p.experience.map((e) => [e.role, e.company, e.period].filter(Boolean).join(" · ")).join("\n")}>{experienceLine(p)}</span> : none}</Td>
+                  <Td className="min-w-36 max-w-44 py-2">{p ? <Listed items={p.projects.map((x) => x.name)} /> : none}</Td>
+                  <Td className="min-w-36 max-w-44 py-2">{p ? <Listed items={p.certificates} /> : none}</Td>
+                  <Td className="min-w-28 max-w-36 py-2">{loc ? <span className={cut} title={loc}><MapPin className="mr-0.5 inline size-3 text-muted" aria-hidden />{loc}</span> : none}</Td>
                   <Td className="py-2"><LinkedInLink url={p?.linkedin} compact /></Td>
                   {admin && <Td className="py-2"><StatusBadge status={r.status} /></Td>}
                   <Td className="py-2"><div className="space-y-1"><MailBadge status={r.mailStatus} tz={tz} />{admin && <ReplyCell r={r} now={now} />}</div></Td>
-                  <Td className="max-w-40 py-2"><span className={cut}>{r.referrerName}</span><span className={`${cut} text-[11px] text-muted`}>{r.referredBy === "SELF" ? "Team member (self)" : `Shared by someone else${r.referrerPhone ? ` · ${r.referrerPhone}` : ""}`}</span></Td>
-                  <Td className="max-w-36 py-2"><span className={cut}>{r.uploadedBy?.name ?? "—"}</span></Td>
+                  <Td className="min-w-36 max-w-44 py-2"><span className={cut}>{r.referrerName}</span><span className={`${cut} text-[11px] text-muted`}>{r.referredBy === "SELF" ? "Team member (self)" : `Shared by someone else${r.referrerPhone ? ` · ${r.referrerPhone}` : ""}`}</span></Td>
+                  <Td className="min-w-32 max-w-40 py-2"><span className={cut}>{r.uploadedBy?.name ?? "—"}</span></Td>
                 </RowLink>
               );
             })}

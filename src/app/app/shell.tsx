@@ -28,7 +28,7 @@ const SEGMENT_LABELS: Record<string, string> = {
   attendance: "Attendance", timesheet: "Timesheet", "day-reports": "Day reports", pending: "Pending tracker", reports: "Reports",
   services: "Services & departments", compliances: "Compliance", payroll: "Payroll", import: "Import from Excel", settings: "Settings", notifications: "Notifications",
   onboarding: "My employee record", profile: "My profile", observations: "Client observations", dues: "Fees & dues", search: "Search", "no-access": "No access", assistant: "AI assistant", reporting: "AI reporting",
-  "ai-products": "Workflow automation", report: "Allocation reports", reminders: "Reminders", assets: "Assets", careers: "Careers", bulk: "Bulk allocate / transfer", groups: "Client groups",
+  "ai-products": "Workflow automation", report: "Allocation reports", reminders: "Reminders", assets: "Assets", careers: "Careers", access: "Client & team access", bulk: "Bulk allocate / transfer", groups: "Client groups",
   ...Object.fromEntries(AI_PRODUCTS.map((p) => [p.slug, p.short])),
 };
 
@@ -54,8 +54,8 @@ function Breadcrumbs({ pathname }: { pathname: string }) {
     const href = "/" + parts.slice(0, i + 1).join("/");
     return { href, label: href === "/app/reports/clients" ? "Client reports" : SEGMENT_LABELS[p] ?? "Details" };
   });
-  // "/app/reports" has no page of its own.
-  const visible = crumbs.filter((c) => c.href !== "/app/reports");
+  // "/app/reports", "/app/careers/positions" and "/app/careers/candidates" have no page of their own.
+  const visible = crumbs.filter((c) => c.href !== "/app/reports" && c.href !== "/app/careers/positions" && c.href !== "/app/careers/candidates");
   return (
     <nav aria-label="Breadcrumb" className="min-w-0">
       <ol className="flex items-center gap-1 truncate text-sm text-muted">
