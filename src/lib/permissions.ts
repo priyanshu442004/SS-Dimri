@@ -109,6 +109,11 @@ export const CAPABILITIES = {
    * still limited by the person's other rights (salaries only with payroll rights, and so on).
    */
   "assistant.use": LEADS,
+  /**
+   * The AI assistant chat (/app/assistant): firm owners and administrators, plus the AI_REPORTING_EMAILS
+   * logins (7 Dec 2026). Never given to anyone else, not even as a per-person right.
+   */
+  "assistant.chat": ADMINS,
   /** AI products (invoice, bank, GST, TDS, ledgers, trial balance, …): released to AI_PRODUCTS_EMAILS only. */
   "ai_products.use": EVERYONE,
   /** Fixed Assets Register: add assets, issue them to staff and take them back (tracker S.No. 89, 90). */
@@ -263,6 +268,7 @@ export function canUseModule(member: Member, module: ModuleKey): boolean {
 
 export function can(who: Role | Member, capability: Capability): boolean {
   const member: Member = typeof who === "string" ? { role: who } : who;
+  if (capability === "assistant.chat") return member.role === "OWNER" || member.role === "ADMIN" || (member.role !== "CLIENT" && AI_REPORTING_EMAILS.includes(member.user?.email?.toLowerCase() ?? ""));
   if (capability === "assistant.use" && !AI_REPORTING_EMAILS.includes(member.user?.email?.toLowerCase() ?? "")) return false;
   if (capability === "ai_products.use" && !AI_PRODUCTS_EMAILS.includes(member.user?.email?.toLowerCase() ?? "")) return false;
   const mod = moduleOf(capability);

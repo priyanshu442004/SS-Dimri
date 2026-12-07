@@ -9,7 +9,7 @@ import { toView } from "./view";
 export const metadata: Metadata = { title: "AI assistant" };
 
 export default async function AssistantPage({ searchParams }: PageProps<"/app/assistant">) {
-  const ctx = await requireCapability("assistant.use");
+  const ctx = await requireCapability("assistant.chat");
   const sp = await searchParams;
   const wanted = typeof sp.c === "string" && /^[0-9a-f-]{36}$/i.test(sp.c) ? sp.c : null;
   const owner = { userId: ctx.user.id, organizationId: ctx.organization.id };

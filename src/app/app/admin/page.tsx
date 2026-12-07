@@ -22,7 +22,7 @@ export default async function AdminDashboard({ searchParams }: PageProps<"/app/a
   return (
     <>
       <Greeting ctx={ctx} subtitle={`${ctx.role === "OWNER" ? "Firm owner" : "Administrator"} dashboard · ${ctx.organization.tradeName}`} />
-      <MyStrip ctx={ctx}><AiAssistant chat /></MyStrip>
+      <MyStrip ctx={ctx}><AiAssistant chat reporting /></MyStrip>
       <DueCalendarSection ctx={ctx} month={sp.cal} />
       <WorkSteps ctx={ctx} flow={typeof sp.steps === "string" ? sp.steps : undefined} hrefFor={(k) => `/app/admin?steps=${k}`} />
       <BusinessDashboard initial={data} today={isoDateInTz(new Date(), ctx.organization.timezone)} />

@@ -11,7 +11,8 @@ The model is DeepSeek (`deepseek-v4-pro`, OpenAI-compatible API).
 
 | | Owner / Admin | Manager | Senior | Staff |
 |---|---|---|---|---|
-| Assistant (`assistant.use`) — **released only to demo@gmail.com for now** (`AI_REPORTING_EMAILS` in permissions.ts) | yes | yes | yes | only if granted |
+| Assistant chat (`assistant.chat`) — **owners, administrators and demo@gmail.com only** (7 Dec 2026); never grantable | yes | — | — | — |
+| AI reporting (`assistant.use`) — demo@gmail.com only (`AI_REPORTING_EMAILS` in permissions.ts) | demo only | — | — | — |
 | Attendance, tasks, clients, timesheets | yes | yes | yes | — |
 | Payroll for everyone (`payroll_month`) | yes | — | — | — |
 | Salaries (`salary_overview`) | everyone | their team | — | — |

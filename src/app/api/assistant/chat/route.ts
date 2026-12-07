@@ -30,7 +30,7 @@ const json = (status: number, message: string) => Response.json({ error: message
 export async function POST(request: Request) {
   let ctx;
   try {
-    ctx = await actionContext("assistant.use");
+    ctx = await actionContext("assistant.chat");
   } catch (e) {
     return json(e instanceof AuthorizationError ? 403 : 401, e instanceof Error ? e.message : "Not allowed.");
   }

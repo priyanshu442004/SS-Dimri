@@ -6,7 +6,7 @@ export type NavItem = { href: string; label: string; icon: string; section: stri
 const ITEMS: (NavItem & { cap?: Capability })[] = [
   { href: "/app", label: "Dashboard", icon: "home", section: "Overview", cap: "dashboard.use" },
   { href: "/app/reporting", label: "AI reporting", icon: "chart", section: "Overview", cap: "assistant.use" },
-  { href: "/app/assistant", label: "AI assistant", icon: "sparkles", section: "Overview", cap: "assistant.use" },
+  { href: "/app/assistant", label: "AI assistant", icon: "sparkles", section: "Overview", cap: "assistant.chat" },
   { href: "/app/notifications", label: "Notifications", icon: "bell", section: "Overview" },
   { href: "/app/compliances/due", label: "Compliance due dates", icon: "calendar", section: "Overview", cap: "compliance.use" },
   { href: "/app/reminders", label: "Reminders", icon: "calendar", section: "Overview", cap: "compliance.use" },

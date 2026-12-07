@@ -29,7 +29,7 @@ export async function ClassicDashboard({ ctx, month, steps }: { ctx: AppContext;
   return (
     <>
       {<Greeting ctx={ctx} subtitle={`${ctx.role === "OWNER" ? "Firm owner" : "Administrator"} dashboard · ${ctx.organization.tradeName}`} />}
-      <MyStrip ctx={ctx}><AiAssistant chat={can(ctx, "assistant.use")} /></MyStrip>
+      <MyStrip ctx={ctx}><AiAssistant chat={can(ctx, "assistant.chat")} reporting={can(ctx, "assistant.use")} /></MyStrip>
       <DueCalendarSection ctx={ctx} month={month} />
       <WorkSteps ctx={ctx} flow={typeof steps === "string" ? steps : undefined} hrefFor={(k) => `/app/admin?steps=${k}`} />
       {section("Needs attention")}
