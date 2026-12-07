@@ -106,7 +106,7 @@ export function CandidateTable({ rows, tz, admin, showPosition = false, now }: {
                       <span className="min-w-0">
                         <Link href={candidateHref(r.id)} className={`${cut} text-sm font-medium text-ink hover:underline`}>{r.candidateName}</Link>
                         <span className={`${cut} text-[11px] text-muted`} title={r.candidateEmail}>{r.candidateEmail}</span>
-                        {showPosition && r.position && <span className={`${cut} text-[11px] text-brand-700`}><BriefcaseBusiness className="mr-0.5 inline size-3" aria-hidden />{r.position.title}</span>}
+                        {showPosition && r.position && <Link href={`/app/careers/positions/${r.position.id}`} className={`${cut} text-[11px] text-brand-700 hover:underline`}><BriefcaseBusiness className="mr-0.5 inline size-3" aria-hidden />{r.position.title}</Link>}
                         <span className="block text-[10.5px] text-muted">{formatDateTime(r.createdAt, tz)}</span>
                       </span>
                     </span>

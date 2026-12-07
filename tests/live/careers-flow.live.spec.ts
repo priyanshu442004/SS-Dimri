@@ -159,14 +159,13 @@ test("4 · admin reviews in the position: counts, panel, status chips, notificat
   const page = pages.owner;
   await page.goto("/app/notifications");
   await page.getByText("New resume: Ravi Kumar for GST Executive").first().click();
-  await page.waitForURL(new RegExp(`/positions/${gstId}\\?view=`));
-  const panel = page.getByRole("dialog", { name: "Ravi Kumar" });
-  await expect(panel.getByText(/For GST Executive/)).toBeVisible();
-  await panel.getByLabel("Status").selectOption({ label: "Shortlisted" });
-  await panel.getByRole("button", { name: "Save", exact: true }).click();
+  // 7 Dec 2026: a candidate opens on their own page.
+  await page.waitForURL(/\/app\/careers\/candidates\/[0-9a-f-]{36}/);
+  await expect(page.getByText(/For GST Executive/)).toBeVisible();
+  await page.getByLabel("Status").selectOption({ label: "Shortlisted" });
+  await page.getByRole("button", { name: "Save", exact: true }).click();
   await toast(page, /Saved\./);
-  await page.keyboard.press("Escape");
-  await page.waitForURL((u) => !u.search.includes("view="));
+  await page.goto(`/app/careers/positions/${gstId}`);
   await expect(page.getByRole("link", { name: /Shortlisted\s*1/ })).toBeVisible();
   await page.getByRole("link", { name: /Shortlisted\s*1/ }).click();
   await expect(page.locator("tr").filter({ hasText: "Ravi Kumar" })).toBeVisible();
@@ -197,7 +196,7 @@ test("5 · a position with resumes cannot be removed; closing hides it from the 
   await pages.a.goto("/app/careers");
   await expect(pages.a.getByText("No open positions right now")).toBeVisible();
   await pages.a.goto("/app/careers?tab=mine");
-  await pages.a.getByRole("link", { name: "GST Executive" }).click();
+  await pages.a.getByRole("link", { name: "GST Executive" }).filter({ visible: true }).first().click();
   await expect(pages.a.getByText(/This position was closed/)).toBeVisible();
   await expect(pages.a.locator("#resume")).toHaveCount(0);
   await expect(pages.a.getByRole("cell", { name: /Ravi Kumar/ })).toBeVisible();
@@ -207,9 +206,9 @@ test("5 · a position with resumes cannot be removed; closing hides it from the 
   await expect(page.getByRole("region", { name: "Closed positions" })).toContainText("GST Executive");
   // A closed position's candidates can still be reviewed.
   await page.goto(`/app/careers/positions/${gstId}`);
-  await page.locator("tr").filter({ hasText: "Ravi Kumar" }).getByRole("link", { name: /Open/ }).click();
-  await expect(page.getByRole("dialog", { name: "Ravi Kumar" }).getByLabel("Status")).toBeVisible();
-  await page.keyboard.press("Escape");
+  await page.locator("tr").filter({ hasText: "Ravi Kumar" }).click();
+  await page.waitForURL(/\/app\/careers\/candidates\//);
+  await expect(page.getByLabel("Status")).toBeVisible();
 });
 
 test("6 · open again: the team is told, sees it and can upload once more", async ({ browser }) => {
@@ -230,10 +229,10 @@ test("7 · move a resume to another position; give an older resume without a pos
   const page = pages.owner;
   auditId = await createPosition(page, "Audit Assistant", true);
   await page.goto(`/app/careers/positions/${gstId}`);
-  await page.locator("tr").filter({ hasText: "Neha Verma" }).getByRole("link", { name: /Open/ }).click();
-  const panel = page.getByRole("dialog", { name: "Neha Verma" });
-  await panel.getByLabel("This resume is for").selectOption({ label: "Audit Assistant" });
-  await panel.getByRole("button", { name: "Move", exact: true }).click();
+  await page.locator("tr").filter({ hasText: "Neha Verma" }).click();
+  await page.waitForURL(/\/app\/careers\/candidates\//);
+  await page.getByLabel("This resume is for").selectOption({ label: "Audit Assistant" });
+  await page.getByRole("button", { name: "Move", exact: true }).click();
   await toast(page, /Moved to “Audit Assistant”/);
   await page.goto(`/app/careers/positions/${auditId}`);
   await expect(page.getByRole("cell", { name: /Neha Verma/ })).toBeVisible();
@@ -246,9 +245,9 @@ test("7 · move a resume to another position; give an older resume without a pos
   await expect(page.getByText(/1 older resume is not under a position/)).toBeVisible();
   await page.getByRole("link", { name: "Show them" }).click();
   await page.locator("tr").filter({ hasText: "Old Candidate" }).getByRole("link", { name: /Old Candidate/ }).click();
-  const old = page.getByRole("dialog", { name: "Old Candidate" });
-  await old.getByLabel("Which position is this resume for?").selectOption({ label: "GST Executive" });
-  await old.getByRole("button", { name: "Save", exact: true }).last().click();
+  await page.waitForURL(/\/app\/careers\/candidates\//);
+  await page.getByLabel("Which position is this resume for?").selectOption({ label: "GST Executive" });
+  await page.getByRole("button", { name: "Save", exact: true }).last().click();
   await toast(page, /Moved to “GST Executive”/);
   await page.goto("/app/careers?tab=all");
   await expect(page.getByText(/older resume/)).toHaveCount(0);
