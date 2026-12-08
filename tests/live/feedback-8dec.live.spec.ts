@@ -55,7 +55,8 @@ async function signedIn(browser: Browser, who: string, email: string, password: 
 }
 const shot = (page: Page, name: string) => page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true });
 const toast = (page: Page, text: RegExp) => expect(page.getByText(text).first()).toBeVisible({ timeout: 20_000 });
-const todoLine = (page: Page, text: string) => page.locator("li").filter({ hasText: text }).filter({ has: page.locator("summary, button") }).first();
+/** A line of the To-do list card (not the plan editor below it). */
+const todoLine = (page: Page, text: string) => page.locator("section").filter({ has: page.getByRole("heading", { name: "To-do list" }) }).locator("li").filter({ hasText: text }).first();
 
 test.afterAll(async () => {
   await disconnectRules();
@@ -134,6 +135,9 @@ test("setup: owner, a Team Lead with two staff, a client with a compliance task,
 
 test("1 · Morning plan: the compliance task and both bills are on Sita's to-do list by themselves", async () => {
   const page = pages.sita;
+  // A re-run (same LIVE_RUN) starts from step 0 with the line open again.
+  await pool.query(`UPDATE tasks SET stage_no = 0 WHERE id = $1`, [taskId]);
+  await pool.query(`UPDATE daily_plan_items SET status = NULL WHERE task_id = $1`, [taskId]);
   await page.goto("/app/timesheet?tab=plan");
   await expect(page.getByRole("heading", { name: "To-do list" })).toBeVisible();
   const task = todoLine(page, "GSTR-3B · Nov 2026");
@@ -142,7 +146,7 @@ test("1 · Morning plan: the compliance task and both bills are on Sita's to-do 
   for (const b of [BILL.paid, BILL.nil]) {
     const line = todoLine(page, `Pay utility bill: ${b}`);
     await expect(line.getByText("Utility bill", { exact: true })).toBeVisible();
-    await expect(line.getByText("Mark paid", { exact: true })).toBeVisible();
+    await expect(line.locator("summary", { hasText: "Mark paid" })).toBeVisible();
   }
   const rows = await pool.query(`SELECT task_id, utility_bill_id FROM daily_plan_items i JOIN daily_plans p ON p.id = i.plan_id WHERE p.employee_id = $1 AND p.plan_date = $2::date`, [ids.sita, ist(0)]);
   expect(rows.rows.filter((r) => r.task_id === taskId)).toHaveLength(1);
@@ -157,7 +161,7 @@ test("1 · Morning plan: the compliance task and both bills are on Sita's to-do 
 test("2 · Compliance status updated from the morning plan goes into the Trackers (Compliance category)", async () => {
   const page = pages.sita;
   const task = todoLine(page, "GSTR-3B · Nov 2026");
-  await task.getByText("Update status (work step)").click();
+  await task.locator("summary", { hasText: "Update status (work step)" }).click();
   await task.getByLabel("Step reached").selectOption("3");
   await task.getByLabel("Evidence / note").fill("Tax summary shared");
   await task.getByRole("button", { name: "Update step" }).click();
@@ -167,8 +171,10 @@ test("2 · Compliance status updated from the morning plan goes into the Tracker
 
   const own = pages.owner;
   await own.goto("/app/trackers");
-  await expect(own.getByRole("link", { name: "Compliance", exact: true })).toBeVisible();
-  await expect(own.locator('[aria-current="page"]').filter({ hasText: "Compliance" }).first()).toBeVisible();
+  // The Compliance category is the first tab and opens by default.
+  const tab = own.locator('a[href="/app/trackers?tab=compliance"]').first();
+  await expect(tab).toBeVisible();
+  await expect(tab).toHaveAttribute("aria-current", "page");
   const row = own.locator("tr").filter({ hasText: CLIENT });
   await expect(row.getByText(/Step 3 of 9/)).toBeVisible();
   await expect(row.getByText("In progress")).toBeVisible();
@@ -181,8 +187,9 @@ test("2 · Compliance status updated from the morning plan goes into the Tracker
 
 test("3 · Return filed (step 8) from the plan: the line is done and the tracker shows it filed", async () => {
   const page = pages.sita;
+  await page.goto("/app/timesheet?tab=plan");
   const task = todoLine(page, "GSTR-3B · Nov 2026");
-  await task.getByText("Update status (work step)").click();
+  await task.locator("summary", { hasText: "Update status (work step)" }).click();
   await task.getByLabel("Step reached").selectOption("8");
   await task.getByLabel("Evidence / note").fill(`ARN AA07${run}`);
   await task.getByRole("button", { name: "Update step" }).click();
@@ -201,8 +208,9 @@ test("3 · Return filed (step 8) from the plan: the line is done and the tracker
 
 test("4 · Utility bill marked paid from the morning plan: line Paid, cycle moved on", async () => {
   const page = pages.sita;
+  await page.goto("/app/timesheet?tab=plan");
   const line = todoLine(page, `Pay utility bill: ${BILL.paid}`);
-  await line.getByText("Mark paid", { exact: true }).click();
+  await line.locator("summary", { hasText: "Mark paid" }).click();
   await expect(line.getByLabel("Amount paid (₹)")).toHaveValue("1500");
   await line.getByLabel("Payment ref / UTR").fill(`UTR${run}`);
   await shot(page, "4-pay-from-plan");
