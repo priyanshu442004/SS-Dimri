@@ -292,6 +292,9 @@ function titleCase(s: string) {
 }
 
 /** A line that reads like a person's name, cleaned ("NAME: PRIYANSHU SHARMA" → "Priyanshu Sharma"), else null. */
+/** A saved "name" that is plainly a resume heading or skill (e.g. "Accounting Software"), to be corrected. */
+export const notAName = (s: string) => NOT_A_NAME.test(s);
+
 export function nameLike(line: string): string | null {
   const v = cleanText(line).replace(/^\s*(?:full\s+)?name\s*[:\-–]\s*/i, "")
     // "Ritika Chauhan (रितिका चौहान)": drop a bracketed part and other scripts.

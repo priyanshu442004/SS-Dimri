@@ -6,7 +6,7 @@ import { checkFence, distanceM, distanceText, outsideMessage, parseCoordinates, 
 import { availableFor, utilisation } from "@/lib/domain/hours-utilisation";
 import { grantedFor } from "@/lib/domain/access-restrictions";
 import { candidateFieldsFrom, profileSchema } from "@/lib/careers/profile-shape";
-import { nameLike } from "@/lib/careers/email-extract";
+import { nameLike, notAName } from "@/lib/careers/email-extract";
 
 // Client feedback 8 Dec 2026 (second round): hours, geofence, access grants, candidate fields.
 
@@ -99,5 +99,7 @@ describe("candidate fields (S.No. 166)", () => {
     expect(nameLike("Accounting Software")).toBeNull();
     expect(nameLike("Tally Prime")).toBeNull();
     expect(nameLike("Rahul Sharma")).toBe("Rahul Sharma");
+    expect(notAName("Accounting Software")).toBe(true);
+    expect(notAName("Nihal Rao")).toBe(false);
   });
 });

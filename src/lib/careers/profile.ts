@@ -4,7 +4,7 @@ import { aiConfig } from "@/lib/ai/config";
 import { readObject } from "@/lib/storage/s3";
 import { readResume, type ResumeText } from "./resume-text";
 import { candidateFieldsFrom, findLinkedIn, profileSchema, type ResumeProfile } from "./profile-shape";
-import { nameLike } from "./email-extract";
+import { nameLike, notAName } from "./email-extract";
 
 // AI reads the candidate profile from a resume (client feedback 7 Dec 2026). It runs after the upload
 // has been saved and the candidate emailed, so it never slows the upload or stops it. The resume text
@@ -123,7 +123,8 @@ async function save(id: string, r: ProfileResult) {
     if (cur) {
       for (const [k, v] of Object.entries(candidateFieldsFrom(r.profile))) if (v && !cur[k as keyof typeof cur]) fill[k] = v.slice(0, k === "workExperience" ? 4000 : k === "address" ? 500 : 200);
       const ai = r.profile.name ? nameLike(r.profile.name) ?? null : null;
-      if (cur.nameFromResume && ai && ai.toLowerCase() !== cur.candidateName.toLowerCase()) name = ai;
+      // Also a wrong name saved before 8 Dec (e.g. "Accounting Software"), which carries no flag.
+      if ((cur.nameFromResume || notAName(cur.candidateName)) && ai && ai.toLowerCase() !== cur.candidateName.toLowerCase()) name = ai;
     }
   }
   await prisma.resumeSubmission.update({
