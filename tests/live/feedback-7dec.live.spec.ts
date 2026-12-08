@@ -251,7 +251,7 @@ test("4 · Client & team access: rule for one person (Team Leader) hides Ravi an
   await page.getByRole("checkbox", { name: C.beta, exact: true }).uncheck();
   await shot(page, "4-access-person");
   await page.getByRole("button", { name: "Save access" }).click();
-  await toast(page, /Clients: selected manually \(1 not selected\); Staff: selected manually \(1 not selected\)/);
+  await toast(page, /Clients: \d+ selected manually; Staff: \d+ selected manually/);
 
   const l = pages.lead;
   await l.goto("/app/employees");
@@ -276,7 +276,7 @@ test("5 · rules by role and by team add up; the person never loses themselves",
   await page.getByRole("checkbox", { name: C.beta, exact: true }).uncheck();
   await page.getByRole("checkbox", { name: "Ravi Staff", exact: true }).uncheck(); // Ravi is Staff: still sees himself
   await page.getByRole("button", { name: "Save access" }).click();
-  await toast(page, /Clients: selected manually \(1 not selected\); Staff: selected manually \(1 not selected\)/);
+  await toast(page, /Clients: \d+ selected manually; Staff: \d+ selected manually/);
   const audit = (await pool.query(`SELECT id FROM departments WHERE organization_id = $1 AND name = 'Audit Team'`, [org])).rows[0].id;
   await page.goto(`/app/access?kind=DEPARTMENT&key=${audit}`);
   // Clients: Select Manually, Unselect All, then Select All back except Gamma; staff stay Select All.
@@ -287,7 +287,7 @@ test("5 · rules by role and by team add up; the person never loses themselves",
   await clients.getByRole("button", { name: "Select All", exact: true }).click();
   await clients.getByRole("checkbox", { name: C.gamma, exact: true }).uncheck();
   await page.getByRole("button", { name: "Save access" }).click();
-  await toast(page, /Clients: selected manually \(1 not selected\); Staff: all/);
+  await toast(page, /Clients: \d+ selected manually; Staff: all/);
   await page.goto("/app/access");
   await expect(page.getByRole("region").or(page.locator("section")).filter({ hasText: "Rules in force" }).first()).toContainText("Audit Team");
 

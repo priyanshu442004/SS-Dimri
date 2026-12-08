@@ -14,10 +14,9 @@ type Mode = "ALL" | "MANUAL";
  * Select Manually. Only Select Manually opens the full list, where each one is ticked by hand, with
  * Search and Select All / Unselect All. Nothing is ticked for them by default.
  */
-function Picker({ title, noun, modeName, hideName, items, initialHidden, initialManual }: {
-  title: string; noun: string; modeName: string; hideName: string; items: Item[]; initialHidden: string[]; initialManual: boolean;
+function Picker({ title, noun, modeName, showName, items, initialHidden, initialManual, note }: {
+  title: string; noun: string; modeName: string; showName: string; items: Item[]; initialHidden: string[]; initialManual: boolean; note?: string;
 }) {
-  const known = new Set(items.map((i) => i.id));
   const [mode, setMode] = useState<Mode>(initialManual ? "MANUAL" : "ALL");
   // Ticked = may see it. A manual selection already saved opens as it was; a new one starts empty.
   const [picked, setPicked] = useState<Set<string>>(() => (initialManual ? new Set(items.filter((i) => !initialHidden.includes(i.id)).map((i) => i.id)) : new Set()));
@@ -25,8 +24,8 @@ function Picker({ title, noun, modeName, hideName, items, initialHidden, initial
   const needle = q.trim().toLowerCase();
   const shown = items.filter((i) => !needle || i.label.toLowerCase().includes(needle) || i.hint.toLowerCase().includes(needle));
   const update = (fn: (s: Set<string>) => void) => { const s = new Set(picked); fn(s); setPicked(s); };
-  // Saved hidden ids no longer listed (e.g. a closed client) stay hidden.
-  const hide = mode === "MANUAL" ? [...items.filter((i) => !picked.has(i.id)).map((i) => i.id), ...initialHidden.filter((id) => !known.has(id))] : [];
+  // Only the ticked ones are sent; everything else in the firm is hidden from them.
+  const show = mode === "MANUAL" ? [...picked] : [];
   const group = `${modeName}-choice`;
 
   return (
@@ -52,6 +51,7 @@ function Picker({ title, noun, modeName, hideName, items, initialHidden, initial
       <input type="hidden" name={modeName} value={mode} />
       {mode === "MANUAL" && (
         <>
+          {note && <p className="border-t border-line px-3 pt-2 text-[11px] text-muted">{note}</p>}
           <div className="flex flex-wrap items-center gap-2 border-y border-line p-2.5">
             <div className="relative min-w-40 flex-1">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted" aria-hidden />
@@ -77,23 +77,25 @@ function Picker({ title, noun, modeName, hideName, items, initialHidden, initial
           {picked.size === 0 && <p className="border-t border-line px-3 py-2 text-xs text-warn">Nothing ticked: they will see no {noun}{noun === "staff members" ? " (except themselves)" : ""}.</p>}
         </>
       )}
-      {hide.map((id) => <input key={id} type="hidden" name={hideName} value={id} />)}
+      {show.map((id) => <input key={id} type="hidden" name={showName} value={id} />)}
     </fieldset>
   );
 }
 
-export function AccessForm({ action, kind, scopeKey, employees, clients, hiddenEmployeeIds, hiddenClientIds, manualEmployees, manualClients, stacked = false }: {
+export function AccessForm({ action, kind, scopeKey, employees, clients, hiddenEmployeeIds, hiddenClientIds, manualEmployees, manualClients, stacked = false, person }: {
   action: Act; kind: string; scopeKey: string; employees: Item[]; clients: Item[]; hiddenEmployeeIds: string[]; hiddenClientIds: string[]; manualEmployees: boolean; manualClients: boolean;
   /** One list under the other (narrow column on the employee page). */
   stacked?: boolean;
+  /** First name when the form is for one person: the lists hold only what their role and line let them see. */
+  person?: string;
 }) {
   return (
     <ActionForm action={action} className="space-y-3">
       <input type="hidden" name="kind" value={kind} />
       <input type="hidden" name="key" value={scopeKey} />
       <div className={clsx("grid gap-4", !stacked && "lg:grid-cols-2")}>
-        <Picker title="Select Clients" noun="clients" modeName="clientMode" hideName="hideClient" items={clients} initialHidden={hiddenClientIds} initialManual={manualClients} />
-        <Picker title="Select Staff" noun="staff members" modeName="staffMode" hideName="hideEmployee" items={employees} initialHidden={hiddenEmployeeIds} initialManual={manualEmployees} />
+        <Picker title="Select Clients" noun="clients" modeName="clientMode" showName="showClient" items={clients} initialHidden={hiddenClientIds} initialManual={manualClients} note={person ? `Listed: the ${clients.length} clients ${person} can see under their role and team line. For another client, allot it in Team allocation first.` : undefined} />
+        <Picker title="Select Staff" noun="staff members" modeName="staffMode" showName="showEmployee" items={employees} initialHidden={hiddenEmployeeIds} initialManual={manualEmployees} note={person ? `Listed: the ${employees.length} staff members in ${person}’s line (or the whole firm if their role sees everyone).` : undefined} />
       </div>
       <div className="flex flex-wrap items-center justify-end gap-3">
         <span className="text-xs text-muted">With Select Manually, a client or staff member added later stays unticked until you tick it here.</span>

@@ -1,7 +1,11 @@
 import "server-only";
 import { prisma } from "@/lib/db";
 import { BusinessRuleError } from "@/lib/actions";
-import { can } from "@/lib/permissions";
+import { can, liveGrants, type Role } from "@/lib/permissions";
+import { isoDateInTz } from "@/lib/dates";
+import { employeeScope } from "@/lib/hierarchy";
+import type { Prisma } from "@/generated/prisma/client";
+import { clientScope } from "./clients";
 import type { AppContext } from "@/lib/session";
 import { RESTRICTABLE_ROLES, type ScopeKind } from "@/lib/domain/access-restrictions";
 import { audit } from "./audit";
@@ -47,18 +51,47 @@ export async function accessScopes(ctx: AppContext) {
 }
 
 /** The staff members and clients the form lists, and what this scope hides now. */
+/**
+ * What one person could see by their role and line, before any access rule (8 Dec 2026): the employee page
+ * lists only these, so every client or staff member ticked there is one they really get to see.
+ * Null for anyone who sees the whole firm, or when the person is not found.
+ */
+async function reachOf(ctx: AppContext, membershipId: string): Promise<{ employees: Prisma.EmployeeWhereInput; clients: Prisma.ClientWhereInput } | null> {
+  const m = await prisma.organizationMembership.findFirst({
+    where: { id: membershipId, organizationId: ctx.organization.id },
+    select: { role: true, userId: true, grantedCapabilities: true, grantExpiries: true, revokedCapabilities: true, moduleRestricted: true, allowedModules: true, user: { select: { name: true, email: true } }, employee: { select: { id: true, firstName: true, lastName: true, approvalStatus: true, onboardingSubmittedAt: true } } },
+  });
+  if (!m) return null;
+  const as = {
+    ...ctx,
+    user: { id: m.userId, name: m.user.name, email: m.user.email, username: null },
+    role: m.role as Role,
+    grantedCapabilities: liveGrants(m.grantedCapabilities, m.grantExpiries, isoDateInTz(new Date(), ctx.organization.timezone)),
+    revokedCapabilities: m.revokedCapabilities,
+    moduleRestricted: m.moduleRestricted,
+    allowedModules: m.allowedModules,
+    membershipId,
+    employee: m.employee,
+    hiddenEmployeeIds: [],
+    hiddenClientIds: [],
+  } as AppContext;
+  return { employees: employeeScope(as), clients: clientScope(as) };
+}
+
+/** The staff members and clients the form lists, and what this scope hides now. */
 export async function accessRule(ctx: AppContext, kind: ScopeKind, key: string) {
   mustManage(ctx);
   const org = ctx.organization.id;
+  const reach = kind === "MEMBER" ? await reachOf(ctx, key) : null;
   const [rule, employees, clients] = await Promise.all([
     prisma.accessRestriction.findUnique({ where: { organizationId_scopeKind_scopeKey: { organizationId: org, scopeKind: kind, scopeKey: key } } }),
     prisma.employee.findMany({
-      where: { organizationId: org, employmentStatus: { not: "EXITED" }, approvalStatus: { not: "REJECTED" } },
+      where: { AND: [{ organizationId: org, employmentStatus: { not: "EXITED" }, approvalStatus: { not: "REJECTED" } }, reach?.employees ?? {}] },
       orderBy: [{ firstName: "asc" }, { lastName: "asc" }],
       select: { id: true, firstName: true, lastName: true, department: { select: { name: true } }, designation: { select: { name: true } } },
     }),
     prisma.client.findMany({
-      where: { organizationId: org, status: { in: ["ACTIVE", "ON_HOLD", "PENDING_APPROVAL"] } },
+      where: { AND: [{ organizationId: org, status: { in: ["ACTIVE", "ON_HOLD", "PENDING_APPROVAL"] } }, reach?.clients ?? {}] },
       orderBy: { tradeName: "asc" },
       select: { id: true, tradeName: true, clientCode: true, status: true },
     }),
@@ -82,33 +115,34 @@ async function scopeExists(org: string, kind: ScopeKind, key: string) {
   return !!(await prisma.organizationMembership.findFirst({ where: { id: key, organizationId: org, role: { in: [...RESTRICTABLE_ROLES] } }, select: { id: true } }));
 }
 
-export type AccessChoice = { employees: string[]; clients: string[]; manualEmployees: boolean; manualClients: boolean };
+export type AccessChoice = { showEmployees: string[]; showClients: string[]; manualEmployees: boolean; manualClients: boolean };
 
 /**
- * Saves a scope's rule. "Select all" (not manual) hides nothing from that list; "Select manually" hides
- * everything not ticked, and keeps hiding staff members / clients added later (hideFromManualRules).
+ * Saves a scope's rule. "Select All" hides nothing from that list; "Select Manually" hides every staff
+ * member / client of the firm that is not ticked (also ones not listed), and keeps hiding ones added later
+ * (hideFromManualRules).
  */
 export async function saveAccessRule(ctx: AppContext, kind: ScopeKind, key: string, v: AccessChoice) {
   mustManage(ctx);
   const org = ctx.organization.id;
   if (!(await scopeExists(org, kind, key))) throw new BusinessRuleError("Choose a role, team or person first.");
-  const hideE = v.manualEmployees ? v.employees : [];
-  const hideC = v.manualClients ? v.clients : [];
-  // Keep only ids of this firm.
+  const showE = new Set(v.showEmployees);
+  const showC = new Set(v.showClients);
   const [emps, clients] = await Promise.all([
-    hideE.length ? prisma.employee.findMany({ where: { organizationId: org, id: { in: hideE } }, select: { id: true } }) : [],
-    hideC.length ? prisma.client.findMany({ where: { organizationId: org, id: { in: hideC } }, select: { id: true } }) : [],
+    v.manualEmployees ? prisma.employee.findMany({ where: { organizationId: org }, select: { id: true } }) : [],
+    v.manualClients ? prisma.client.findMany({ where: { organizationId: org }, select: { id: true } }) : [],
   ]);
-  const hiddenEmployeeIds = emps.map((e) => e.id);
-  const hiddenClientIds = clients.map((c) => c.id);
+  const hiddenEmployeeIds = emps.map((e) => e.id).filter((id) => !showE.has(id));
+  const hiddenClientIds = clients.map((c) => c.id).filter((id) => !showC.has(id));
+  const shown = { employees: emps.length - hiddenEmployeeIds.length, clients: clients.length - hiddenClientIds.length };
   const data = { hiddenEmployeeIds, hiddenClientIds, manualEmployees: v.manualEmployees, manualClients: v.manualClients, updatedById: ctx.user.id };
   const where = { organizationId_scopeKind_scopeKey: { organizationId: org, scopeKind: kind, scopeKey: key } };
   await prisma.$transaction(async (tx) => {
-    if (!hiddenEmployeeIds.length && !hiddenClientIds.length && !v.manualEmployees && !v.manualClients) await tx.accessRestriction.deleteMany({ where: { organizationId: org, scopeKind: kind, scopeKey: key } });
+    if (!v.manualEmployees && !v.manualClients) await tx.accessRestriction.deleteMany({ where: { organizationId: org, scopeKind: kind, scopeKey: key } });
     else await tx.accessRestriction.upsert({ where, create: { organizationId: org, scopeKind: kind, scopeKey: key, ...data }, update: data });
-    await audit(tx, ctx, "access.restriction_saved", "access_restriction", null, { kind, key, manualEmployees: v.manualEmployees, manualClients: v.manualClients, hiddenEmployees: hiddenEmployeeIds.length, hiddenClients: hiddenClientIds.length });
+    await audit(tx, ctx, "access.restriction_saved", "access_restriction", null, { kind, key, manualEmployees: v.manualEmployees, manualClients: v.manualClients, shownEmployees: shown.employees, shownClients: shown.clients });
   });
-  return { hiddenEmployees: hiddenEmployeeIds.length, hiddenClients: hiddenClientIds.length, manualEmployees: v.manualEmployees, manualClients: v.manualClients };
+  return { ...shown, manualEmployees: v.manualEmployees, manualClients: v.manualClients };
 }
 
 type Tx = Pick<typeof prisma, "accessRestriction">;

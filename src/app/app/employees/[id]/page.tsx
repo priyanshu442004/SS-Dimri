@@ -222,7 +222,7 @@ export default async function EmployeeDetailPage({ params, searchParams }: PageP
                   <PersonAccessForm action={saveAccessRuleAction} kind="MEMBER" scopeKey={e.membership.id}
                     employees={accessRule.employees.filter((x) => x.id !== e.id)} clients={accessRule.clients}
                     hiddenEmployeeIds={accessRule.hiddenEmployeeIds} hiddenClientIds={accessRule.hiddenClientIds}
-                    manualEmployees={accessRule.manualEmployees} manualClients={accessRule.manualClients} stacked />
+                    manualEmployees={accessRule.manualEmployees} manualClients={accessRule.manualClients} stacked person={e.firstName} />
                 </Card>
               )}
               {manage && e.membership && e.membership.role !== "OWNER" && e.employmentStatus !== "EXITED" && (

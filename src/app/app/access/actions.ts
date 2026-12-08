@@ -16,9 +16,9 @@ export async function saveAccessRuleAction(_p: ActionState, fd: FormData): Promi
     const ids = (k: string) => [...new Set(fd.getAll(k).map(String).filter(isId))];
     const manualEmployees = fd.get("staffMode") === "MANUAL";
     const manualClients = fd.get("clientMode") === "MANUAL";
-    const r = await saveAccessRule(ctx, scope.kind, scope.key, { employees: ids("hideEmployee"), clients: ids("hideClient"), manualEmployees, manualClients });
+    const r = await saveAccessRule(ctx, scope.kind, scope.key, { showEmployees: ids("showEmployee"), showClients: ids("showClient"), manualEmployees, manualClients });
     revalidatePath("/app", "layout");
-    const part = (manual: boolean, hidden: number, word: string) => (manual ? `${word}: selected manually (${hidden} not selected)` : `${word}: all`);
-    return { ok: true, message: `Saved — ${part(r.manualClients, r.hiddenClients, "Clients")}; ${part(r.manualEmployees, r.hiddenEmployees, "Staff")}.` };
+    const part = (manual: boolean, n: number, word: string) => `${word}: ${manual ? `${n} selected manually` : "all"}`;
+    return { ok: true, message: `Saved — ${part(r.manualClients, r.clients, "Clients")}; ${part(r.manualEmployees, r.employees, "Staff")}.` };
   });
 }

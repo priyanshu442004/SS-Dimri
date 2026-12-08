@@ -14,6 +14,8 @@ const mail = (k: string) => `acc08-${k}-${run}@e2e.invalid`;
 const SHOTS = "test-results/visual/access08";
 const ist = (days = 0) => new Date(Date.now() + 5.5 * 3600_000 + days * 86_400_000).toISOString().slice(0, 10);
 const C = { alpha: `Alpha Traders ${run}`, beta: `Beta Foods ${run}`, gamma: `Gamma Steel ${run}` };
+/** A client nobody in the Manager's line works on: never listed for them on the employee page. */
+const OUTSIDE = `Delta Outside ${run}`;
 
 test.describe.configure({ mode: "serial" });
 loadEnvConfig(process.cwd());
@@ -96,6 +98,7 @@ test("setup: owner, a Manager with two staff, three clients allotted to the staf
       await allocate(org, client[k], k === "gamma" ? ids.ravi : ids.sita, ist(-30));
     }
   }
+  client.delta = (await pool.query(`SELECT id FROM clients WHERE organization_id = $1 AND trade_name = $2`, [org, OUTSIDE])).rows[0]?.id ?? (await seedClient(org, OUTSIDE));
   await pool.query(`DELETE FROM access_restrictions WHERE organization_id = $1`, [org]);
   pages.owner = await signedIn(browser, "owner", owner.email, owner.password);
   pages.lead = await signedIn(browser, "lead", mail("lead"), owner.password);
@@ -124,6 +127,9 @@ test("2 · Select Manually opens the full list, nothing ticked; Select All / Uns
   await cl.getByRole("radio", { name: /Select Manually/ }).check();
   for (const n of Object.values(C)) await expect(cl.getByRole("checkbox", { name: n, exact: true })).not.toBeChecked();
   await expect(cl.getByText("0 of 3 selected")).toBeVisible();
+  // Only what the Manager can be given: the client outside their line is not offered here.
+  await expect(cl.getByRole("checkbox", { name: OUTSIDE, exact: true })).toHaveCount(0);
+  await expect(cl.getByText(/Listed: the 3 clients Kiran can see/)).toBeVisible();
   await cl.getByRole("button", { name: "Select All", exact: true }).click();
   await expect(cl.getByText("3 of 3 selected")).toBeVisible();
   for (const n of Object.values(C)) await expect(cl.getByRole("checkbox", { name: n, exact: true })).toBeChecked();
@@ -139,7 +145,7 @@ test("2 · Select Manually opens the full list, nothing ticked; Select All / Uns
   await st.getByRole("checkbox", { name: "Sita Staff", exact: true }).check();
   await shot(page, "2-manual");
   await page.getByRole("button", { name: "Save access" }).click();
-  await toast(page, /Saved — Clients: selected manually \(2 not selected\); Staff: selected manually/);
+  await toast(page, /Saved — Clients: 1 selected manually; Staff: 1 selected manually/);
 
   // Re-opened: Select Manually kept, Alpha and Sita ticked, the rest not.
   await page.goto(`/app/employees/${ids.lead}`);
@@ -150,7 +156,7 @@ test("2 · Select Manually opens the full list, nothing ticked; Select All / Uns
   await expect(picker(page, "staffMode").getByRole("checkbox", { name: "Ravi Staff", exact: true })).not.toBeChecked();
   const r = (await pool.query(`SELECT manual_clients, manual_employees, hidden_client_ids, hidden_employee_ids FROM access_restrictions WHERE organization_id = $1 AND scope_kind = 'MEMBER'`, [org])).rows[0];
   expect(r.manual_clients && r.manual_employees).toBe(true);
-  expect(new Set(r.hidden_client_ids)).toEqual(new Set([client.beta, client.gamma]));
+  expect(new Set(r.hidden_client_ids)).toEqual(new Set([client.beta, client.gamma, client.delta]));
   expect(r.hidden_employee_ids).toContain(ids.ravi);
 });
 
@@ -173,6 +179,9 @@ test("4 · same pickers on Client & team access; back to Select All shows everyt
   await expect(picker(page, "clientMode").getByRole("radio", { name: /Select Manually/ })).toBeChecked();
   await page.goto("/app/access?kind=ROLE&key=STAFF");
   await expect(picker(page, "clientMode").getByRole("heading", { name: "Select Clients" })).toBeVisible();
+  await picker(page, "clientMode").getByRole("radio", { name: /Select Manually/ }).check();
+  await expect(picker(page, "clientMode").getByRole("checkbox", { name: OUTSIDE, exact: true })).toHaveCount(1); // role page lists the whole firm
+  await expect(picker(page, "clientMode").getByText(/^Listed:/)).toHaveCount(0);
   await expect(picker(page, "clientMode").getByRole("radio", { name: /Select All/ })).toBeChecked();
 
   await page.goto(`/app/employees/${ids.lead}`);
