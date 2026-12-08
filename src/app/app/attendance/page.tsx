@@ -15,7 +15,8 @@ import { CalendarCheck2, CalendarOff, Camera, CircleCheck, CircleSlash, Clock4, 
 import { allowedWorkLocations, daySchedule, hhmm, isClientPlace, noLeaveBonusDays, noticeDays, scheduleAtMarkOut, TEAM_WORDS, teamHoursText, teamOf, TEAMS } from "@/lib/domain/attendance-policy";
 import { leaveUsedThisMonth, parseTeamFilters, teamAttendanceRows, todayIso, type AttendanceFilter } from "@/lib/services/attendance";
 import { getPolicy, hasAcceptedRules, holidaySet, isOffDay, reporteeIds, scheduleOf, workLocationLabels } from "@/lib/services/office-rules";
-import { ownWorkClientOptions } from "@/lib/services/lookups";
+import { employeeOptions, ownWorkClientOptions } from "@/lib/services/lookups";
+import { canCorrectAttendance, CORRECT_STATUS_LABEL, dayForCorrection, recentCorrections } from "@/lib/services/attendance-correction";
 import { KIND_LABEL, myRequests, pendingRequestCount, requestsToDecide } from "@/lib/services/attendance-requests";
 import { cutoffFor, markRequestsToDecide, requestMarksThisMonth } from "@/lib/services/mark-requests";
 import { scheduleRows } from "@/lib/services/team-schedules";
@@ -24,15 +25,16 @@ import { myPlanStatus } from "@/lib/services/daily-plans";
 import { Badge, Card, EmptyState, humanize, Notice, PageHeader, Stat, StatusBadge, TabNav, Table, Td, Th } from "@/components/ui";
 import { ActionButton } from "@/components/action-button";
 import Link from "next/link";
-import { decideLeaveCancelAction, requestLeaveCancelAction, withdrawLeaveAction } from "./actions";
+import { decideLeaveCancelAction, requestLeaveCancelAction, seniorCancelLeaveAction, withdrawLeaveAction } from "./actions";
+import { correctAttendanceAction } from "./actions";
 import { cancelRequestAction, decideLeaveAction, decideMarkRequestAction, decideRequestAction, endVisitAction, escalateMarkRequestAction, lunchAction, markAction, raiseRequestAction, removeReportingOverrideAction, requestLeaveAction, setReportingOverrideAction, setScheduleAction, shiftLunchAction, startVisitAction } from "./actions";
 import { lunchAllowanceMinutes, lunchMinutes, lunchOverMinutes, markOutReminderDue } from "@/lib/domain/attendance-extras";
 import { pendingPhotoChecks } from "@/lib/services/attendance-proxy";
 import { myVisitsToday, pendencyIfVisible, visitClientOptions } from "@/lib/services/client-visits";
 import { LunchButton, VisitEndForm, VisitStartForm } from "./extra-forms";
 import { OthersTab, PhotosTab, ReviewBadge, Thumb, VisitsTab, WorkersTab } from "./extra-tabs";
-import { LeaveCancelDecisionForm, LeaveCancelRequestForm, LeaveDecisionForm, LeaveRequestForm, LunchShiftForm, ReportingOverrideForm, RequestDecisionForm, RequestForm, ScheduleForm } from "./forms";
-import { leaveCancelsToDecide } from "@/lib/services/leave-cancel";
+import { CorrectAttendanceForm, LeaveCancelDecisionForm, LeaveCancelRequestForm, LeaveDecisionForm, SeniorLeaveCancelForm, LeaveRequestForm, LunchShiftForm, ReportingOverrideForm, RequestDecisionForm, RequestForm, ScheduleForm } from "./forms";
+import { isSeniorManagement, leaveCancelsToDecide, passedLeavesToChange } from "@/lib/services/leave-cancel";
 import { MarkCard } from "./mark-card";
 import { DayFlow, DayStep, LockedButton } from "./day-flow";
 import { DayFlags } from "./day-flags";
@@ -53,7 +55,8 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
   const manageWorkers = can(ctx, "attendance.workers");
   const [photoChecks, requestCount] = await Promise.all([pendingPhotoChecks(ctx), lead ? pendingRequestCount(ctx) : Promise.resolve(0)]);
   const seePhotos = viewAll || can(ctx, "attendance.review_photos") || photoChecks > 0;
-  const allowed: Record<string, boolean> = { team: viewAll, myteam: myTeam.length > 0, leave: true, requests: true, schedules: lead, others: markOthers, photos: seePhotos, visits: viewAll, workers: manageWorkers };
+  const correctRight = canCorrectAttendance(ctx);
+  const allowed: Record<string, boolean> = { correct: correctRight, team: viewAll, myteam: myTeam.length > 0, leave: true, requests: true, schedules: lead, others: markOthers, photos: seePhotos, visits: viewAll, workers: manageWorkers };
   // Team Lead portal: "My team" (only those who report to them) and "All attendance" (everyone, with the right).
   // Links to the team list from a lead who cannot see everyone open their own team.
   const requested = sp.tab === "team" && !viewAll && myTeam.length ? "myteam" : sp.tab;
@@ -83,6 +86,7 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
           ...(markOthers ? [{ key: "others", label: "Mark for others", href: "/app/attendance?tab=others" }] : []),
           ...(seePhotos ? [{ key: "photos", label: "Photo check", href: "/app/attendance?tab=photos", ...(photoChecks ? { count: photoChecks } : {}) }] : []),
           ...(viewAll ? [{ key: "visits", label: "Client visits", href: "/app/attendance?tab=visits" }] : []),
+          ...(correctRight ? [{ key: "correct", label: "Correct attendance", href: "/app/attendance?tab=correct" }] : []),
           ...(manageWorkers ? [{ key: "workers", label: "Daily workers", href: "/app/attendance?tab=workers" }] : []),
         ]}
       />
@@ -95,6 +99,7 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
       {tab === "visits" && <VisitsTab ctx={ctx} sp={sp} today={today} />}
       {tab === "workers" && <WorkersTab ctx={ctx} sp={sp} today={today} />}
       {tab === "leave" && <Leave />}
+      {tab === "correct" && <Correct />}
     </>
   );
 
@@ -711,7 +716,10 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
                           </div>
                         ) : r?.timeInPhotoFileId ? <span className="inline-flex items-center gap-1"><a href={`/api/files/${r.timeInPhotoFileId}`} target="_blank" rel="noopener noreferrer" className="text-xs text-brand-700 hover:underline">View</a>{canDeleteFiles(ctx) && <DeleteFileButton fileId={r.timeInPhotoFileId} what="photo" compact />}</span> : "—"}
                       </Td>
-                      <Td className="max-w-48 text-xs text-muted">{r?.lateReason ?? (r?.autoAbsentAt ? "" : r?.remarks) ?? ""}</Td>
+                      <Td className="max-w-48 text-xs text-muted">
+                        {r?.lateReason ?? (r?.autoAbsentAt ? "" : r?.remarks) ?? ""}
+                        {correctRight && e.id !== ctx.employee?.id && <div><Link href={`/app/attendance?tab=correct&employee=${e.id}&date=${toIsoDate(date)}`} className="font-medium text-brand-700 hover:underline">Correct</Link></div>}
+                      </Td>
                     </tr>
                   );
                 })}
@@ -831,6 +839,52 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
     );
   }
 
+  /** Administrator: correct a day by hand (client, 8 Dec 2026), and the history of corrections. */
+  async function Correct() {
+    const empParam = typeof sp.employee === "string" && /^[0-9a-f-]{36}$/i.test(sp.employee) ? sp.employee : undefined;
+    const dateParam = typeof sp.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(sp.date) && sp.date <= today ? sp.date : today;
+    const [people, current, history] = await Promise.all([
+      employeeOptions(ctx),
+      empParam ? dayForCorrection(ctx, empParam, dateParam) : Promise.resolve(null),
+      recentCorrections(ctx),
+    ]);
+    const options = people.filter((p) => p.value !== ctx.employee?.id || ctx.role === "OWNER").map((p) => ({ value: p.value, label: p.label }));
+    const who = empParam ? people.find((p) => p.value === empParam)?.label : null;
+    const valText = (v: unknown) => {
+      const x = (v ?? {}) as { status?: string | null; timeIn?: string | null; timeOut?: string | null };
+      return `${x.status ? (CORRECT_STATUS_LABEL[x.status as keyof typeof CORRECT_STATUS_LABEL] ?? humanize(x.status)) : "Not marked"}${x.timeIn ? ` · in ${x.timeIn}` : ""}${x.timeOut ? ` · out ${x.timeOut}` : ""}`;
+    };
+    return (
+      <div className="grid gap-6 lg:grid-cols-2">
+        <Card title="Correct a day's attendance">
+          <p className="mb-3 text-xs text-muted">Set the status and the mark-in / mark-out times by hand when the ERP record is wrong (phone or network trouble, a wrong Absent, a forgotten mark-out). Late, half day, hours and payroll follow the corrected values. The old values, who corrected it and why are kept below, and the person is told.</p>
+          {who && current && (
+            <Notice tone="info">
+              <strong>{who}</strong> on {formatDate(dateOnly(dateParam))}: now <strong>{valText(current)}</strong>{current.auto ? " (marked Absent by the ERP)" : ""}.
+            </Notice>
+          )}
+          <div className="mt-3">
+            <CorrectAttendanceForm action={correctAttendanceAction} employees={options} today={today}
+              defaults={{ employeeId: empParam, date: dateParam, status: current?.status ?? "PRESENT", timeIn: current?.timeIn, timeOut: current?.timeOut }} />
+          </div>
+        </Card>
+        <Card title="Corrections made" padded={false}>
+          {history.length === 0 ? <p className="p-4 text-sm text-muted">No corrections yet.</p> : (
+            <ul className="divide-y divide-line text-sm">
+              {history.map((h) => (
+                <li key={h.id} className="px-4 py-3">
+                  <p><span className="font-medium">{nameOf(h.attendanceRecord.employee)}</span> · {formatDate(h.attendanceRecord.attendanceDate)}</p>
+                  <p className="text-xs">{valText(h.originalValues)} → <strong>{valText(h.newValues)}</strong></p>
+                  <p className="text-xs text-muted">{h.reason} — {h.actor?.name ?? "—"}, {formatDateTime(h.createdAt, tz)}</p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+      </div>
+    );
+  }
+
   async function Leave() {
     const decide = lead;
     const [mine, pending, used, cancels] = await Promise.all([
@@ -853,6 +907,8 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
       leaveUsedThisMonth(ctx),
       leaveCancelsToDecide(ctx),
     ]);
+    const senior = isSeniorManagement(ctx);
+    const passed = decide && senior ? await passedLeavesToChange(ctx) : [];
     const notice = policyRow.plannedLeaveNoticeDays;
     const monthAgo = addDays(dateOnly(today), -31);
     const earliestPlanned = toIsoDate(addDays(dateOnly(today), notice));
@@ -885,7 +941,11 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
                       </span>
                     </div>
                     {l.cancelStatus === "REJECTED" && <p className="mt-1 text-xs text-muted">Cancellation not accepted{l.cancelNote ? `: ${l.cancelNote}` : ""}.</p>}
-                    {l.status === "APPROVED" && l.cancelStatus !== "PENDING" && l.toDate >= monthAgo && (
+                    {/* Client, 8 Dec 2026: once the leave's date has come it cannot be changed by the person — only by senior management. */}
+                    {l.status === "APPROVED" && l.cancelStatus !== "PENDING" && toIsoDate(l.fromDate) < today && l.toDate >= monthAgo && (
+                      <p className="mt-1 text-xs text-muted">The date of this leave has passed, so it can no longer be changed here. Any change needs senior management&apos;s approval.</p>
+                    )}
+                    {l.status === "APPROVED" && l.cancelStatus !== "PENDING" && toIsoDate(l.fromDate) >= today && (
                       <details className="mt-1 text-sm">
                         <summary className="cursor-pointer text-xs font-medium text-brand-700">Didn&apos;t take this leave? Cancel it</summary>
                         <div className="mt-2 rounded-md border border-line bg-paper p-3"><LeaveCancelRequestForm action={requestLeaveCancelAction.bind(null, l.id)} /></div>
@@ -907,7 +967,24 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
                     <p className="font-medium">{l.employee.firstName} {l.employee.lastName} · cancel leave of {formatDate(l.fromDate)}{l.toDate.getTime() !== l.fromDate.getTime() && ` – ${formatDate(l.toDate)}`}</p>
                     <p className="mt-1">{l.cancelReason}</p>
                     <p className="mt-1 text-xs text-muted">Approving gives the leave back. Days they marked in count as worked{toIsoDate(l.fromDate) < today ? "; tick below to also record past working days without a mark-in as present" : ""}.</p>
-                    <div className="mt-2"><LeaveCancelDecisionForm action={decideLeaveCancelAction.bind(null, l.id)} pastDays={toIsoDate(l.fromDate) < today} /></div>
+                    {toIsoDate(l.fromDate) < today && !senior
+                      ? <p className="mt-2 text-xs text-warn">This leave&apos;s date has passed: only senior management can approve changing it.</p>
+                      : <div className="mt-2"><LeaveCancelDecisionForm action={decideLeaveCancelAction.bind(null, l.id)} pastDays={toIsoDate(l.fromDate) < today} /></div>}
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          )}
+          {senior && passed.length > 0 && (
+            <Card title={`Leave already taken — change (${passed.length})`}>
+              <p className="mb-3 text-xs text-muted">Approved leave whose date has passed (last month). Staff and Team Leads can no longer change these; as senior management you can cancel one, with the reason. The person is told.</p>
+              <ul className="space-y-2">
+                {passed.map((l) => (
+                  <li key={l.id} className="rounded-md border border-line p-3 text-sm">
+                    <details>
+                      <summary className="cursor-pointer"><span className="font-medium">{l.employee.firstName} {l.employee.lastName}</span> · {formatDate(l.fromDate)}{l.toDate.getTime() !== l.fromDate.getTime() && ` – ${formatDate(l.toDate)}`} · {humanize(l.leaveType)}{l.isHalfDay && " (half day)"}</summary>
+                      <div className="mt-2"><SeniorLeaveCancelForm action={seniorCancelLeaveAction.bind(null, l.id)} /></div>
+                    </details>
                   </li>
                 ))}
               </ul>

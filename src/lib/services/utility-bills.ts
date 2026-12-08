@@ -156,8 +156,10 @@ export async function setBillActive(ctx: AppContext, id: string, active: boolean
 export const paySchema = z.object({
   billId: z.uuid(),
   paidOn: zIsoDate,
-  amount: z.preprocess((v) => String(v ?? "").replace(/[₹,\s]/g, ""), z.coerce.number({ error: "Enter the amount paid" }).positive("Enter the amount paid").max(99_999_999)),
-  reference: zRequiredText(200),
+  // ₹0 is accepted (client, 8 Dec 2026): a nil bill (no use, or covered by credit) still closes its cycle.
+  amount: z.preprocess((v) => { const t = String(v ?? "").replace(/[₹,\s]/g, ""); return t === "" ? undefined : t; }, z.coerce.number({ error: "Enter the amount paid (0 for a nil bill)" }).min(0, "The amount cannot be negative").max(99_999_999)),
+  /** Payment reference; not needed for a ₹0 (nil) bill. */
+  reference: zOptionalText(200),
   note: zOptionalText(1000),
 });
 
@@ -170,6 +172,8 @@ export async function markBillPaid(ctx: AppContext, v: z.infer<typeof paySchema>
   const today = todayDateOnly(tz);
   if (paidOn > today) throw new BusinessRuleError("The payment date cannot be in the future.");
   if (paidOn < addDays(bill.nextDueDate, -120)) throw new BusinessRuleError("The payment date is too long before this cycle's due date.");
+  const reference = v.reference?.trim() || (v.amount === 0 ? "Nil bill" : "");
+  if (!reference) throw new BusinessRuleError("Enter the payment reference (UTR / transaction no.). It is needed unless the bill is ₹0.");
   const due = bill.nextDueDate;
   const next = nextCycleDue(bill, due);
   const late = paidOn > due;
@@ -177,17 +181,19 @@ export async function markBillPaid(ctx: AppContext, v: z.infer<typeof paySchema>
     const exists = await tx.utilityBillPayment.findUnique({ where: { billId_dueDate: { billId: bill.id, dueDate: due } } });
     if (exists) throw new BusinessRuleError("This cycle is already marked paid.");
     const pay = await tx.utilityBillPayment.create({
-      data: { organizationId: ctx.organization.id, billId: bill.id, dueDate: due, paidOn, amount: v.amount, reference: v.reference.trim(), note: v.note?.trim() || null, paidById: ctx.user.id },
+      data: { organizationId: ctx.organization.id, billId: bill.id, dueDate: due, paidOn, amount: v.amount, reference, note: v.note?.trim() || null, paidById: ctx.user.id },
     });
     // The cycle is done: the reminders stop and the bill moves on (a one-time bill ends here).
     await tx.utilityBill.update({ where: { id: bill.id }, data: { nextDueDate: next, lastReminderOn: null, ...(next ? {} : { isActive: false }) } });
-    await audit(tx, ctx, "utility.paid", "utility_bill", bill.id, { name: bill.name, due: toIsoDate(due), paidOn: v.paidOn, amount: v.amount, reference: v.reference.trim() });
+    // The bill's line in today's morning plan (not yet reported in an EOD) is done.
+    await tx.dailyPlanItem.updateMany({ where: { utilityBillId: bill.id, billDueDate: due, status: null, plan: { eodSubmittedAt: null } }, data: { status: "DONE", reason: null } });
+    await audit(tx, ctx, "utility.paid", "utility_bill", bill.id, { name: bill.name, due: toIsoDate(due), paidOn: v.paidOn, amount: v.amount, reference });
     const tell = [bill.checkerId, bill.makerId, ...(late ? [bill.ownerId] : [])].filter((x): x is string => !!x && x !== ctx.employee?.id);
     if (tell.length) {
       await notifyEmployees(tx, ctx.organization.id, [...new Set(tell)], {
         type: "utility.paid",
         title: `Paid: ${bill.name} — ${inr(v.amount)} on ${formatDate(paidOn)}${late ? " (after the last date)" : ""}`,
-        body: `Ref ${v.reference.trim()}, by ${ctx.user.name}. ${bill.checkerId && bill.checkerId !== ctx.employee?.id ? "Checker: please verify the payment." : ""}${next ? ` Next last date: ${formatDate(next)}.` : ""}`,
+        body: `Ref ${reference}, by ${ctx.user.name}. ${bill.checkerId && bill.checkerId !== ctx.employee?.id ? "Checker: please verify the payment." : ""}${next ? ` Next last date: ${formatDate(next)}.` : ""}`,
         link: `/app/utility-bills/${bill.id}#payments`,
       });
     }

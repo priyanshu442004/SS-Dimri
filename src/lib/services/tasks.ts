@@ -13,6 +13,7 @@ import { notifyClientUsers, notifyEmployees, notifyUsers } from "./notifications
 import { deliverComplianceNotices } from "./compliance";
 import { getPolicy } from "./office-rules";
 import { TIMER_WORK, taskWorkSegments } from "@/lib/domain/task-time";
+import { trackerStatus } from "@/lib/domain/trackers";
 import { workflowFor } from "@/lib/domain/compliance-workflows";
 import { dateOnly, todayDateOnly } from "@/lib/dates";
 
@@ -306,8 +307,11 @@ export async function setTaskStage(ctx: AppContext, taskId: string, stageNo: num
   if (!onTask && !can(ctx, "tasks.review")) throw new BusinessRuleError("Only the people on this task can change its step.");
   if (stageNo === task.stageNo && !note) return;
   const stage = stageNo > 0 ? wf.stages[stageNo - 1] : null;
+  // The work is finished at this step (the tracker shows it filed / done): its morning-plan line is done too.
+  const finished = trackerStatus({ workflowCode: task.workflowCode, stageNo, stageUpdatedAt: new Date(), createdAt: task.createdAt, status: task.status, dueAt: null }, new Date()) === "done";
   await prisma.$transaction(async (tx) => {
     await tx.task.update({ where: { id: task.id }, data: { stageNo, stageUpdatedAt: new Date() } });
+    if (finished) await tx.dailyPlanItem.updateMany({ where: { taskId: task.id, status: null, plan: { eodSubmittedAt: null } }, data: { status: "DONE", reason: null } });
     await tx.taskActivity.create({
       data: {
         taskId: task.id, actorUserId: ctx.user.id, type: "UPDATED",

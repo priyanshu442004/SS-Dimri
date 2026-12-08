@@ -7,7 +7,8 @@ import { BusinessRuleError, parseForm, safeAction, type ActionState } from "@/li
 import { actionContext } from "@/lib/session";
 import { decideLeave, ensureAdminEmployee, leaveSchema, markAttendance, markLunch, markSchema, requestLeave } from "@/lib/services/attendance";
 import { cancelRequest, decideRequest, decideSchema as requestDecisionSchema, raiseRequest, requestSchema } from "@/lib/services/attendance-requests";
-import { decideLeaveCancel, leaveCancelDecisionSchema, leaveCancelSchema, requestLeaveCancel, withdrawLeave } from "@/lib/services/leave-cancel";
+import { correctAttendance, correctionSchema } from "@/lib/services/attendance-correction";
+import { decideLeaveCancel, leaveCancelDecisionSchema, leaveCancelSchema, requestLeaveCancel, seniorCancelLeave, seniorLeaveChangeSchema, withdrawLeave } from "@/lib/services/leave-cancel";
 import { lunchShiftSchema, scheduleSchema, setSchedule, shiftLunch } from "@/lib/services/team-schedules";
 import { proxyMark, proxyMarkSchema, reviewPhoto, reviewSchema } from "@/lib/services/attendance-proxy";
 import { endVisit, startVisit, visitEndSchema, visitSchema } from "@/lib/services/client-visits";
@@ -281,6 +282,19 @@ export async function decideLeaveCancelAction(id: string, _p: ActionState, fd: F
   });
 }
 
+/** Senior management cancels an approved leave whose date has passed (client, 8 Dec 2026). */
+export async function seniorCancelLeaveAction(id: string, _p: ActionState, fd: FormData): Promise<ActionState> {
+  const parsed = parseForm(seniorLeaveChangeSchema, fd);
+  if (!parsed.success) return parsed.state;
+  return safeAction(async () => {
+    const ctx = await actionContext("leave.request");
+    const r = await seniorCancelLeave(ctx, id, parsed.data);
+    revalidatePath("/app/attendance");
+    revalidatePath("/app/payroll");
+    return { ok: true, message: `Leave cancelled; the person is told.${r.marked ? ` ${r.marked} day${r.marked === 1 ? "" : "s"} without a mark-in recorded as present.` : ""}` };
+  });
+}
+
 // Driver policy (3 Dec 2026): Admin / Management move one person's reporting time for one day.
 export async function setReportingOverrideAction(_p: ActionState, fd: FormData): Promise<ActionState> {
   const parsed = parseForm(overrideSchema, fd);
@@ -299,5 +313,19 @@ export async function removeReportingOverrideAction(id: string): Promise<ActionS
     await removeReportingOverride(ctx, id);
     revalidatePath("/app/attendance");
     return { ok: true, message: "Removed: the usual reporting time applies that day." };
+  });
+}
+
+/** An administrator corrects a day's attendance by hand, with the reason (client, 8 Dec 2026). */
+export async function correctAttendanceAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  const parsed = parseForm(correctionSchema, fd);
+  if (!parsed.success) return parsed.state;
+  return safeAction(async () => {
+    const ctx = await actionContext("attendance.correct");
+    const r = await correctAttendance(ctx, parsed.data);
+    revalidatePath("/app/attendance");
+    revalidatePath("/app/payroll");
+    revalidatePath("/app");
+    return { ok: true, message: `Attendance of ${r.name} corrected. ${r.name.split(" ")[0]} is told; the old values are kept in the history.` };
   });
 }

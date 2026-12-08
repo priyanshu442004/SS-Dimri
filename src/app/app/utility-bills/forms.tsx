@@ -57,15 +57,15 @@ export function BillForm({ action, people, d = {}, edit = false }: { action: Act
 }
 
 /** Mark this cycle paid: payment date, amount and reference stop every reminder. */
-export function PayForm({ action, billId, today, amount }: { action: Act; billId: string; today: string; amount?: string }) {
+export function PayForm({ action, billId, today, amount, compact = false }: { action: Act; billId: string; today: string; amount?: string; compact?: boolean }) {
   return (
-    <ActionForm action={action}>
+    <ActionForm action={action} resetOnSuccess={compact}>
       <input type="hidden" name="billId" value={billId} />
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div className={compact ? "grid gap-3 sm:grid-cols-2" : "grid gap-3 sm:grid-cols-3"}>
         <TextField label="Payment date" name="paidOn" type="date" required defaultValue={today} max={today} />
-        <TextField label="Amount paid (₹)" name="amount" type="number" min={0.01} step="0.01" required defaultValue={amount} />
-        <TextField label="Payment ref / UTR" name="reference" required placeholder="e.g. UTR 4321…" />
-        <TextArea label="Note" name="note" rows={1} className="sm:col-span-3" />
+        <TextField label="Amount paid (₹)" name="amount" type="number" min={0} step="0.01" required defaultValue={amount} hint="0 for a nil bill" />
+        <TextField label="Payment ref / UTR" name="reference" placeholder="e.g. UTR 4321…" hint="Not needed for a ₹0 bill" />
+        <TextArea label="Note" name="note" rows={1} className={compact ? "sm:col-span-2" : "sm:col-span-3"} />
       </div>
       <SubmitButton>Mark paid</SubmitButton>
     </ActionForm>

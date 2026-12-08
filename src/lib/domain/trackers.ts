@@ -4,7 +4,15 @@
 
 import { workflowFor, type Workflow } from "./compliance-workflows";
 
+/** Every compliance workflow (the returns and filings the rules create tasks for). */
+const COMPLIANCE_WORKFLOWS = [
+  "WF_GST", "WF_GSTR1", "WF_GSTANNUAL", "WF_TDSPAY", "WF_TDSRET", "WF_ITR", "WF_ADVTAX", "WF_AUDIT", "WF_ROC", "WF_KYC",
+  "WF_REFUND", "WF_GSTAMD", "WF_GSTREG", "WF_PAYROLL", "WF_PAN", "WF_TAN", "WF_ADMIN",
+];
+
 export const TRACKER_TABS = [
+  // All compliance tasks in one category (client, 8 Dec 2026): what the rules created, whatever the return.
+  { key: "compliance", label: "Compliance", workflows: COMPLIANCE_WORKFLOWS },
   { key: "gst", label: "GST returns", workflows: ["WF_GST", "WF_GSTR1", "WF_GSTANNUAL"] },
   { key: "tds", label: "TDS", workflows: ["WF_TDSPAY", "WF_TDSRET"] },
   { key: "itr", label: "Income tax (ITR)", workflows: ["WF_ITR", "WF_ADVTAX"] },

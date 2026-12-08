@@ -58,7 +58,16 @@ const markInAfter = (ins: Map<string, Date>, employeeId: string, iso: string, ho
 
 // ---------------------------------------------------------------- reading a day
 
-const include = { items: { orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }] }, approvedBy: { select: { name: true } }, escalatedBy: { select: { name: true } } } satisfies Prisma.DailyPlanInclude;
+const include = {
+  items: {
+    orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+    // Compliance tasks show their work step, bills their cycle, on the to-do list (client, 8 Dec 2026).
+    include: {
+      linkedTask: { select: { workflowCode: true, stageNo: true, status: true, complianceEntry: { select: { id: true } } } },
+      utilityBill: { select: { name: true, nextDueDate: true, usualAmount: true } },
+    },
+  },
+  approvedBy: { select: { name: true } }, escalatedBy: { select: { name: true } } } satisfies Prisma.DailyPlanInclude;
 export type PlanWithItems = Prisma.DailyPlanGetPayload<{ include: typeof include }>;
 
 /** Lines not finished on the person's last plan before this day: they start the new plan as old work. */
@@ -69,8 +78,8 @@ async function carryCandidates(employeeId: string, day: Date) {
     include: { items: { orderBy: { sortOrder: "asc" } } },
   });
   if (!last) return [];
-  // Task lines are not carried: the open task is added to the new day's plan by itself (plan-timer.ts).
-  return last.items.filter((i) => !i.taskId && (i.status === null || carriesOver(i.status))).map((i) => ({
+  // Task and bill lines are not carried: the open task / unpaid bill is added to the new day's plan by itself (plan-timer.ts).
+  return last.items.filter((i) => !i.taskId && !i.utilityBillId && (i.status === null || carriesOver(i.status))).map((i) => ({
     clientId: i.clientId, clientName: i.clientName, task: i.task, expectedBy: i.expectedBy ? toIsoDate(i.expectedBy) : null, priority: (i.priority as PlanPriority | null) ?? null,
     origin: "CARRIED" as const, carriedFromId: i.id, from: toIsoDate(last.planDate), lastStatus: i.status, lastReason: i.reason,
   }));
@@ -109,10 +118,10 @@ export async function dayView(ctx: AppContext, employeeId: string, iso: string) 
 // ---------------------------------------------------------------- writing
 
 async function writeLines(tx: Prisma.TransactionClient, planId: string, lines: PlanLine[], clients: Map<string, string>, mode: "plan" | "eod") {
-  const existing = await tx.dailyPlanItem.findMany({ where: { planId }, select: { id: true, taskId: true, startedAt: true, workedMinutes: true } });
+  const existing = await tx.dailyPlanItem.findMany({ where: { planId }, select: { id: true, taskId: true, utilityBillId: true, startedAt: true, workedMinutes: true } });
   const keep = new Set(lines.map((l) => l.id).filter(Boolean));
-  // Lines of assigned tasks, and lines already timed, stay even if a form left them out.
-  const gone = existing.filter((e) => !keep.has(e.id) && !e.taskId && !e.startedAt && !e.workedMinutes).map((e) => e.id);
+  // Lines of assigned tasks and of bills to pay, and lines already timed, stay even if a form left them out.
+  const gone = existing.filter((e) => !keep.has(e.id) && !e.taskId && !e.utilityBillId && !e.startedAt && !e.workedMinutes).map((e) => e.id);
   if (gone.length) await tx.dailyPlanItem.deleteMany({ where: { id: { in: gone }, planId } });
   // Listed by priority, then expected date (tracker S.No. 129).
   for (const [i, l] of sortByPriority(lines).entries()) {

@@ -66,8 +66,11 @@ export const CAPABILITIES = {
   "tasks.delete": ADMINS,
   "attendance.mark_own": EVERYONE,
   "attendance.view_all": LEADS,
-  // No "correct attendance" right: attendance is system-driven and nobody marks or changes it by hand
-  // (Leave, Timing and Office Decorum rules, section 1).
+  /**
+   * Correct a day's attendance by hand — status and mark-in / mark-out times, with a reason (client, 8 Dec 2026).
+   * Administrators; grantable by name. Every correction keeps the old values, who and why, and tells the person.
+   */
+  "attendance.correct": ADMINS,
   /** Mark a colleague or a daily worker in / out from one's own phone, with their photo as proof. */
   "attendance.mark_others": LEADS,
   /** Check every photo attendance marked by someone else. Seniors and managers check their own reportees without it. */
@@ -210,6 +213,7 @@ export const GRANTABLE_RIGHTS: { capability: Capability; label: string; group: s
   { capability: "attendance.review_photos", label: "Check everyone's photo attendance", group: "Attendance & payroll" },
   { capability: "attendance.workers", label: "Manage daily workers & their pay", group: "Attendance & payroll" },
   { capability: "attendance.reporting_time", label: "Change reporting time for a day & drivers' timings", group: "Attendance & payroll" },
+  { capability: "attendance.correct", label: "Correct anyone's attendance by hand (with a reason)", group: "Attendance & payroll" },
   { capability: "payroll.salaries", label: "Fix and change salaries of their team", group: "Attendance & payroll" },
   { capability: "payroll.manage", label: "Run payroll for everyone (and set anyone's salary)", group: "Attendance & payroll" },
   { capability: "timesheet.view_all", label: "See the team's timesheets", group: "Timesheet" },

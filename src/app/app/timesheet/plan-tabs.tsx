@@ -14,6 +14,11 @@ import { syncAssignedTasks } from "@/lib/services/plan-timer";
 import { Elapsed } from "./todo-timer";
 import { PlanEditor, type EditorLine } from "./plan-editor";
 import { BillsToday } from "../utility-bills/bills-today";
+import { PayForm } from "../utility-bills/forms";
+import { payBillAction } from "../utility-bills/actions";
+import { setTaskStageAction } from "../tasks/actions";
+import { PlanStepForm } from "./plan-line-forms";
+import { stageProgress } from "@/lib/domain/compliance-workflows";
 import { AlarmClock, ClipboardCheck, FileWarning, IndianRupee, ListTodo, Pause, Play, Send, Check } from "lucide-react";
 
 type SP = Record<string, string | string[] | undefined>;
@@ -99,7 +104,7 @@ export async function MyPlanTab({ ctx, sp }: { ctx: AppContext; sp: SP }) {
       <details open={!submitted && iso === today} className="rounded-xl border border-info/30 bg-info-bg/40 px-4 py-3 text-sm">
         <summary className="cursor-pointer font-semibold text-ink">How the morning plan works — 5 steps</summary>
         <ol className="mt-2 list-decimal space-y-1.5 pl-5 text-ink/90">
-          <li><strong>Every morning, by {v.morningPlanBy}:</strong> under &ldquo;Morning plan&rdquo; below, add each piece of work you will do today — the client, what will be done, and when you expect to finish it. Work not finished yesterday is already carried over at the top. Tasks given to you are added by themselves.</li>
+          <li><strong>Every morning, by {v.morningPlanBy}:</strong> under &ldquo;Morning plan&rdquo; below, add each piece of work you will do today — the client, what will be done, and when you expect to finish it. Work not finished yesterday is already carried over at the top. Tasks given to you — compliance tasks included — and utility bills you have to pay are added by themselves.</li>
           <li><strong>Press &ldquo;Send plan to my Team Lead&rdquo;.</strong> Your Team Lead sees it, may edit it and approves it. A plan sent after {v.morningPlanBy} is marked late.</li>
           <li><strong>During the day, use the To-do list:</strong> press <strong>Start</strong> on a line when you begin, <strong>Pause</strong> for a break and <strong>Resume</strong> to carry on. The time goes to your Timesheet by itself — one entry per task for the day — so you do not type it again. <strong>Done</strong> finishes the line (and sends a task for review).</li>
           <li><strong>Before you leave: file the EOD report.</strong> Mark each line Done or Pending (with the reason), and add any work that was not in the plan. Pending lines come back in tomorrow&apos;s plan.</li>
@@ -122,19 +127,43 @@ export async function MyPlanTab({ ctx, sp }: { ctx: AppContext; sp: SP }) {
       {iso === today && !eodFiled && plan && plan.items.length > 0 && (
         <Card title="To-do list" icon={<ListTodo />} padded={false}>
           <p className="border-b border-line px-4 py-3 text-sm text-muted">
-            Press <strong className="text-ink">Start</strong> when you begin a task, <strong className="text-ink">Pause</strong> for a break and <strong className="text-ink">Resume</strong> to carry on: the time goes to your timesheet by itself, as one entry per task for the day with its total time (each start–pause is kept in its details) — no need to enter it again. Tasks given to you are added here automatically. <strong className="text-ink">Done</strong> stops the timer, marks the line done and sends a task for review.
+            Press <strong className="text-ink">Start</strong> when you begin a task, <strong className="text-ink">Pause</strong> for a break and <strong className="text-ink">Resume</strong> to carry on: the time goes to your timesheet by itself, as one entry per task for the day with its total time (each start–pause is kept in its details) — no need to enter it again. Tasks given to you are added here automatically. <strong className="text-ink">Done</strong> stops the timer, marks the line done and sends a task for review. For a <strong className="text-ink">compliance</strong> task, use &ldquo;Update status&rdquo; to record the step reached — the Trackers follow it. For a <strong className="text-ink">utility bill</strong>, &ldquo;Mark paid&rdquo; records the payment (₹0 for a nil bill).
           </p>
           <ul className="divide-y divide-line">
-            {sortByPriority(plan.items).map((i) => (
+            {sortByPriority(plan.items).map((i) => {
+              // Compliance task: its work step can be moved from here (it feeds the Trackers). Bill: mark it paid here.
+              const steps = i.linkedTask ? stageProgress(i.linkedTask.workflowCode, i.linkedTask.stageNo) : null;
+              const stepOpen = !!steps && ["ASSIGNED", "IN_PROGRESS", "CHANGES_REQUESTED", "ON_HOLD", "PENDING_REVIEW", "AWAITING_CLIENT", "AWAITING_TEAM_MEMBER", "PENDING"].includes(i.linkedTask!.status);
+              const compliance = !!i.linkedTask?.complianceEntry || !!steps;
+              const bill = i.utilityBillId ? i.utilityBill : null;
+              const billPaid = !!i.utilityBillId && (i.status === "DONE" || !bill || !i.billDueDate || bill.nextDueDate?.getTime() !== i.billDueDate.getTime());
+              return (
               <li key={i.id} className={`flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 ${i.startedAt ? "bg-ok-bg/60" : ""}`}>
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium">
-                    {i.taskId ? <Link href={`/app/tasks/${i.taskId}`} className="hover:underline">{i.task}</Link> : i.task}
-                    {i.taskId && <span className="ml-1.5 align-middle"><Badge tone="brand">Task</Badge></span>}
+                    {i.taskId ? <Link href={`/app/tasks/${i.taskId}`} className="hover:underline">{i.task}</Link> : i.utilityBillId ? <Link href={`/app/utility-bills/${i.utilityBillId}`} className="hover:underline">{i.task}</Link> : i.task}
+                    {i.taskId && <span className="ml-1.5 align-middle"><Badge tone={compliance ? "info" : "brand"}>{compliance ? "Compliance" : "Task"}</Badge></span>}
+                    {i.utilityBillId && <span className="ml-1.5 align-middle"><Badge tone="info">Utility bill</Badge></span>}
                     {i.priority && i.priority !== "MEDIUM" && <span className="ml-1.5 align-middle"><PriorityBadge p={i.priority} /></span>}
-                    {i.status === "DONE" && <span className="ml-1.5 align-middle"><Badge tone="ok">Done</Badge></span>}
+                    {i.status === "DONE" && <span className="ml-1.5 align-middle"><Badge tone="ok">{i.utilityBillId ? "Paid" : "Done"}</Badge></span>}
                   </p>
-                  <p className="text-xs text-muted">{i.clientName ?? "Office / Other"}{i.expectedBy ? ` · expected ${formatDate(i.expectedBy)}` : ""}</p>
+                  <p className="text-xs text-muted">
+                    {i.utilityBillId ? (i.billDueDate ? `Last date ${formatDate(i.billDueDate)}` : "Utility bill") : (i.clientName ?? "Office / Other")}
+                    {!i.utilityBillId && i.expectedBy ? ` · expected ${formatDate(i.expectedBy)}` : ""}
+                    {steps && <> · <span className="text-ink">{steps.label}</span></>}
+                  </p>
+                  {steps && stepOpen && i.status !== "DONE" && (
+                    <details className="mt-1.5">
+                      <summary className="cursor-pointer text-xs font-medium text-brand-700">Update status (work step)</summary>
+                      <div className="mt-2 rounded-md border border-line bg-paper p-3"><PlanStepForm action={setTaskStageAction.bind(null, i.taskId!)} stages={steps.workflow.stages} current={steps.stageNo} /></div>
+                    </details>
+                  )}
+                  {bill && !billPaid && (
+                    <details className="mt-1.5">
+                      <summary className="cursor-pointer text-xs font-medium text-brand-700">Mark paid</summary>
+                      <div className="mt-2 rounded-md border border-line bg-paper p-3"><PayForm action={payBillAction} billId={i.utilityBillId!} today={today} amount={bill.usualAmount != null ? String(Number(bill.usualAmount)) : undefined} compact /></div>
+                    </details>
+                  )}
                 </div>
                 <span className={`text-sm ${i.startedAt ? "font-semibold text-ok" : "text-muted"}`}>
                   {i.startedAt ? "● " : ""}<Elapsed since={i.startedAt ? i.startedAt.toISOString() : null} base={i.workedMinutes} />
@@ -143,17 +172,18 @@ export async function MyPlanTab({ ctx, sp }: { ctx: AppContext; sp: SP }) {
                   {i.startedAt ? (
                     <>
                       <ActionButton action={stopTodoAction.bind(null, i.id, false)}><Pause className="size-3.5" aria-hidden /> Pause</ActionButton>
-                      <ActionButton variant="primary" action={stopTodoAction.bind(null, i.id, true)}><Check className="size-3.5" aria-hidden /> Done</ActionButton>
+                      {!i.utilityBillId && <ActionButton variant="primary" action={stopTodoAction.bind(null, i.id, true)}><Check className="size-3.5" aria-hidden /> Done</ActionButton>}
                     </>
-                  ) : i.status !== "DONE" ? (
+                  ) : i.status !== "DONE" && !(i.utilityBillId && billPaid) ? (
                     <>
                       <ActionButton variant="primary" action={startTodoAction.bind(null, i.id)}><Play className="size-3.5" aria-hidden /> {i.workedMinutes > 0 ? "Resume" : "Start"}</ActionButton>
-                      {i.workedMinutes > 0 && <ActionButton action={stopTodoAction.bind(null, i.id, true)}><Check className="size-3.5" aria-hidden /> Done</ActionButton>}
+                      {i.workedMinutes > 0 && !i.utilityBillId && <ActionButton action={stopTodoAction.bind(null, i.id, true)}><Check className="size-3.5" aria-hidden /> Done</ActionButton>}
                     </>
                   ) : null}
                 </span>
               </li>
-            ))}
+              );
+            })}
           </ul>
         </Card>
       )}

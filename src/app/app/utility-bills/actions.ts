@@ -13,6 +13,7 @@ const refresh = (id?: string) => {
   revalidatePath("/app/utility-bills");
   if (id) revalidatePath(`/app/utility-bills/${id}`);
   revalidatePath("/app/timesheet");
+  revalidatePath("/app/trackers");
   revalidatePath("/app");
 };
 

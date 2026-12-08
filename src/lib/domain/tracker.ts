@@ -6,7 +6,7 @@ export const TYPES_OF_WORK = [
   "Bank Reconciliation", "Credit Card Reconciliation", "Creditors Reconciliation", "Debtors Reconciliation", "Data Reconciliation",
   "Ledger Scrutiny / Clean-up", "Making of Accounts / Final Accounts", "GST Work", "TDS Work", "Balance Confirmation",
   "Client Meeting / Discussion", "Income Tax Work", "Payroll / Salary Work", "Fixed Assets / Depreciation", "Stock / Inventory Work",
-  "Loan Accounting", "Opening Balances / Carry Forward", "Capital / Partners' Accounts", "Other",
+  "Loan Accounting", "Opening Balances / Carry Forward", "Capital / Partners' Accounts", "Compliance", "Other",
 ] as const;
 export const PLACES_OF_WORK = ["Client Office", "Our Office", "Work from Home", "Other"] as const;
 export const BRANCHES = ["Delhi HO", "Gurugram", "Both", "Firm", "NA"] as const;

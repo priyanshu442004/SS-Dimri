@@ -162,6 +162,8 @@ export async function setTaskStageAction(taskId: string, _p: ActionState, fd: Fo
     await setTaskStage(ctx, taskId, parsed.data.stageNo, parsed.data.note);
     revalidatePath(`/app/tasks/${taskId}`);
     revalidatePath("/app/compliances");
+    revalidatePath("/app/timesheet");
+    revalidatePath("/app/trackers");
     return { ok: true, message: "Step updated." };
   });
 }

@@ -2031,7 +2031,7 @@ model AttendanceRecord {
   /// The schedule in force that day ("HH:MM"), so a later schedule change never re-scores past days.
   scheduledStart      String?       @map("scheduled_start") @db.VarChar(5)
   scheduledEnd        String?       @map("scheduled_end") @db.VarChar(5)
-  /// Set when the ERP marked the day Absent at the cut-off (section 3). Nobody can change it to Present.
+  /// Set when the ERP marked the day Absent at the cut-off (section 3). Only an administrator's correction (8 Dec 2026) changes it.
   autoAbsentAt        DateTime?     @map("auto_absent_at") @db.Timestamptz(3)
   /// Marked by a senior / administrator on the person's "Please mark my attendance" request (25 Nov 2026).
   markedOnRequest     Boolean       @default(false) @map("marked_on_request")
@@ -3171,17 +3171,23 @@ model DailyPlanItem {
   workedMinutes Int             @default(0) @map("worked_minutes")
   /// URGENT, HIGH, MEDIUM or LOW (tracker S.No. 129); the plan is listed by priority, then expected date.
   priority      String?         @db.VarChar(8)
+  /// A utility bill to pay, added to the Maker's plan by itself while it is due (client, 8 Dec 2026).
+  utilityBillId String?         @map("utility_bill_id") @db.Uuid
+  /// The cycle's last date to pay: the line is for that cycle only (marking it paid closes the line).
+  billDueDate   DateTime?       @map("bill_due_date") @db.Date
   createdAt     DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt     DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  plan       DailyPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
-  client     Client?   @relation(fields: [clientId], references: [id], onDelete: SetNull)
-  linkedTask Task?     @relation(fields: [taskId], references: [id], onDelete: SetNull)
+  plan        DailyPlan    @relation(fields: [planId], references: [id], onDelete: Cascade)
+  client      Client?      @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  linkedTask  Task?        @relation(fields: [taskId], references: [id], onDelete: SetNull)
+  utilityBill UtilityBill? @relation(fields: [utilityBillId], references: [id], onDelete: SetNull)
 
   @@index([planId])
   @@index([taskId])
   @@index([clientId])
   @@index([carriedFromId])
+  @@index([utilityBillId])
   @@map("daily_plan_items")
 }
 
@@ -3783,6 +3789,7 @@ model UtilityBill {
   checker      Employee?            @relation("UtilityBillChecker", fields: [checkerId], references: [id], onDelete: SetNull)
   owner        Employee?            @relation("UtilityBillOwner", fields: [ownerId], references: [id], onDelete: SetNull)
   payments     UtilityBillPayment[]
+  planItems    DailyPlanItem[]
 
   @@index([organizationId, isActive, nextDueDate])
   @@map("utility_bills")

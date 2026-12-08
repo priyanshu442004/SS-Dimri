@@ -73,6 +73,44 @@ export function LeaveCancelDecisionForm({ action, pastDays }: { action: Act; pas
   );
 }
 
+/** Administrator: correct a day's attendance by hand (client, 8 Dec 2026). Times only for a day worked. */
+export function CorrectAttendanceForm({ action, employees, defaults, today }: {
+  action: Act; employees: Option[]; today: string;
+  defaults: { employeeId?: string; date: string; status?: string | null; timeIn?: string; timeOut?: string };
+}) {
+  const [status, setStatus] = useState(defaults.status === "ABSENT" || defaults.status === "LEAVE" || defaults.status === "HALF_DAY" ? defaults.status : "PRESENT");
+  const worked = status === "PRESENT" || status === "HALF_DAY";
+  return (
+    <ActionForm action={action} key={`${defaults.employeeId ?? ""}|${defaults.date}`}>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <SelectField label="Person" name="employeeId" required options={employees} defaultValue={defaults.employeeId} />
+        <TextField label="Date" name="date" type="date" required defaultValue={defaults.date} max={today} />
+      </div>
+      <SelectField label="Status" name="status" required placeholder={null} value={status} onChange={(e) => setStatus(e.target.value)}
+        options={[{ value: "PRESENT", label: "Present" }, { value: "HALF_DAY", label: "Half day" }, { value: "ABSENT", label: "Absent" }, { value: "LEAVE", label: "Leave" }]} />
+      {worked && (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <TextField label="Mark-in time" name="timeIn" type="time" required defaultValue={defaults.timeIn || ""} />
+          <TextField label="Mark-out time" name="timeOut" type="time" defaultValue={defaults.timeOut || ""} hint="Leave empty if they did not mark out" />
+        </div>
+      )}
+      <TextArea label="Reason for the correction" name="reason" rows={2} required placeholder="e.g. Phone not working — reached office at 9:25, confirmed by the Team Lead" />
+      <SubmitButton>Save correction</SubmitButton>
+    </ActionForm>
+  );
+}
+
+/** Senior management changes a leave whose date has passed (client, 8 Dec 2026): cancel it, with the reason. */
+export function SeniorLeaveCancelForm({ action }: { action: Act }) {
+  return (
+    <ActionForm action={action} resetOnSuccess>
+      <TextField label="Reason for the change" name="reason" required placeholder="e.g. came to office that day" />
+      <Checkbox name="markPresent" label="Record past working days without a mark-in as Present" defaultChecked />
+      <SubmitButton variant="danger" size="sm">Cancel this leave</SubmitButton>
+    </ActionForm>
+  );
+}
+
 const KINDS = [
   { value: "MARK_ATTENDANCE", label: "Please mark my attendance", hint: "Forgot to mark in, or could not (phone, location, network)? Say when you reached and where you are. All your seniors are told and any of them can mark it — only until the absent cut-off (12:00); after that nobody can. If they don't, send it to the admin. Up to 3 days a month count normally; after that each one is a half day." },
   { value: "LATE_ARRIVAL", label: "I'll be late / half day", hint: "Before your reporting time: your reason and when you expect to arrive (for a half day, your second-half arrival time). Mark in with your location when you reach. One late arrival a month informed in advance is a warning only." },

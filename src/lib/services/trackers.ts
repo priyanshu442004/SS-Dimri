@@ -45,6 +45,8 @@ export async function trackerView(ctx: AppContext, f: TrackerFilters) {
     AND: [
       taskScope(ctx),
       { workflowCode: { in: codes }, status: { not: "CANCELLED" } },
+      // The Compliance category: tasks that belong to a client's compliance (from the rules or a compliance row).
+      tab.key === "compliance" ? { complianceEntry: { isNot: null } } : {},
       monthRange ? { dueAt: monthRange } : {},
       f.owner ? { OR: [{ makerEmployeeId: f.owner }, { assignments: { some: { employeeId: f.owner, removedAt: null } } }] } : {},
       f.q ? {

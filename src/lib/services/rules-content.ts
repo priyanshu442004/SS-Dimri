@@ -92,7 +92,7 @@ export async function rulesContent(organizationId: string, firmName: string, tz:
     {
       key: "reporting", title: "Reporting on time",
       points: [
-        ["Employees must report as scheduled. If you are going to be late, or have any issue, update it in the ERP ", { b: "before" }, " your reporting time. Do not wait for a senior to ask. ", { b: `At ${t(p.autoAbsentAt)} the ERP marks the employee Absent automatically, and attendance cannot be changed to Present after that.` }],
+        ["Employees must report as scheduled. If you are going to be late, or have any issue, update it in the ERP ", { b: "before" }, " your reporting time. Do not wait for a senior to ask. ", { b: `At ${t(p.autoAbsentAt)} the ERP marks the employee Absent automatically, and attendance cannot be changed to Present after that` }, " — only an administrator can correct it, and every correction is recorded with its reason."],
         [{ b: "Forgot to mark, or could not mark (phone, location, network)?" }, " Send “Please mark my attendance” in the ERP with the time you reached. All your seniors are told and any of them can mark it; if they don't, send it to the admin. ", { b: `Nobody can mark it after ${t(p.autoAbsentAt)}.` }, " ", { link: "/app/attendance?tab=requests&kind=MARK_ATTENDANCE", text: "Ask to mark my attendance" }],
         ["Attendance marked on request is allowed on ", { b: `${p.requestMarksPerMonth} days a month` }, ". Each day after that counts as a ", { b: "half day" }, `; a day not marked by ${t(p.autoAbsentAt)} is absent.`],
       ],

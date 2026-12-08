@@ -345,8 +345,11 @@ describe("who may do what under the rules", () => {
     expect(can("STAFF", "payroll.view_own")).toBe(true);
     // A senior can be given the right for their team.
     expect(can({ role: "SENIOR", grantedCapabilities: ["payroll.salaries"] }, "payroll.salaries")).toBe(true);
-    // Rule 1: nobody marks or changes attendance by hand, so the old correction right is gone.
-    expect(Object.keys(CAPABILITIES)).not.toContain("attendance.correct");
+    // Client, 8 Dec 2026: administrators may correct attendance by hand (with a reason); nobody else, unless given it.
+    expect(Object.keys(CAPABILITIES)).toContain("attendance.correct");
+    expect(can("ADMIN", "attendance.correct")).toBe(true);
+    expect(can("MANAGER", "attendance.correct")).toBe(false);
+    expect(can("STAFF", "attendance.correct")).toBe(false);
   });
 });
 
