@@ -574,9 +574,11 @@ async function ClientLocations({ clientId, canEdit, name }: { clientId: string; 
   const [places, policy] = await Promise.all([listPlaces(ctx, clientId), getPolicy(ctx.organization.id)]);
   if (!places.length && !canEdit) return null;
   return (
+    <div id="locations" className="scroll-mt-24">
     <Card title={`Locations for attendance (${places.length})`}>
       <p className="mb-3 text-xs text-muted">Staff marking in, out or checking in at {name} must be within the range of one of these{policy.row.geofenceMode === "FLAG" ? " (outside is allowed but flagged)" : policy.row.geofenceMode === "OFF" ? " — the location check is switched off in Settings" : ""}.</p>
       <GeoPlaces places={places} defaultRadiusM={policy.row.geofenceRadiusM} canEdit={canEdit} saveAction={savePlaceAction.bind(null, clientId)} removeAction={removePlaceAction} noun="this client" />
     </Card>
+    </div>
   );
 }

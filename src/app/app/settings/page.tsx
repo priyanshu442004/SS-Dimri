@@ -189,7 +189,10 @@ export default async function SettingsPage({ searchParams }: PageProps<"/app/set
 
   /** Office location(s) for the attendance geofence (client feedback, 8 Dec 2026). */
   async function LocationsTab() {
-    const [{ row }, places, counts] = await Promise.all([getPolicy(ctx.organization.id), listPlaces(ctx, null), placeCounts(ctx.organization.id)]);
+    const [{ row }, places, counts, missing] = await Promise.all([
+      getPolicy(ctx.organization.id), listPlaces(ctx, null), placeCounts(ctx.organization.id),
+      prisma.client.findMany({ where: { organizationId: ctx.organization.id, status: "ACTIVE", geoPlaces: { none: {} } }, orderBy: { tradeName: "asc" }, take: 60, select: { id: true, tradeName: true } }),
+    ]);
     const mode = row.geofenceMode === "FLAG" ? "allowed but flagged in Exception reports" : row.geofenceMode === "OFF" ? "not checked (switched off)" : "not allowed";
     return (
       <div className="grid gap-6 xl:grid-cols-[2fr_1fr]">
@@ -202,8 +205,19 @@ export default async function SettingsPage({ searchParams }: PageProps<"/app/set
             <li>Mark in / out at the office: checked against the office location(s) above.</li>
             <li>At a client (client office or visit): checked against that client&apos;s locations, set on the client&apos;s page (<strong className="text-ink">{counts.clients}</strong> client{counts.clients === 1 ? " has" : "s have"} one now).</li>
             <li>Client check-in / check-out (multi-client visits): check-out must be at the same client as the check-in.</li>
-            <li>A place without a location is not checked. Every mark keeps its map location, shown in attendance and the Excel export.</li>
+            <li>{row.geofenceUnknown === "BLOCK" ? "A place without a location is not allowed (the person asks the administrator to allow it once)." : "A place without a location is not checked."} Every mark keeps its map location, shown in attendance and the Excel export.</li>
+            <li>Someone refused can ask to be allowed once: decide under <Link href="/app/attendance?tab=location" className="font-medium text-brand-700 hover:underline">Attendance → Location permissions</Link>.</li>
           </ul>
+        </Card>
+        <Card title={`Active clients without a location (${missing.length}${missing.length === 60 ? "+" : ""})`} className="xl:col-start-1">
+          {missing.length === 0 ? <p className="text-sm text-muted">Every active client has a location.</p> : (
+            <>
+              <p className="mb-3 text-sm text-muted">Open a client and use <strong className="text-ink">Locations for attendance</strong> to add its site(s).</p>
+              <ul className="flex flex-wrap gap-2 text-sm">
+                {missing.map((c) => <li key={c.id}><Link href={`/app/clients/${c.id}#locations`} className="inline-block rounded-md border border-line px-2 py-1 hover:bg-subtle">{c.tradeName}</Link></li>)}
+              </ul>
+            </>
+          )}
         </Card>
       </div>
     );

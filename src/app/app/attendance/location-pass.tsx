@@ -92,7 +92,7 @@ export async function LocationPassesTab({ ctx }: { ctx: AppContext }) {
                     <strong>{r.employee}</strong> · {kindText(r.kind)} · {formatDate(r.passDate)}
                     <Badge tone={STATUS[r.status].tone}>{STATUS[r.status].label}</Badge>
                   </div>
-                  <p className="text-xs text-muted">Refused: {r.blockedReason ?? "—"} · {where(r)}{r.attempts > 1 ? ` · tried ${r.attempts} times` : ""}</p>
+                  <p className="text-xs text-muted">Refused: {r.distanceM != null ? where(r) : <>{r.blockedReason ?? "—"}{r.latitude != null && r.longitude != null && <> · <a href={mapLink(r.latitude, r.longitude)} target="_blank" rel="noreferrer" className="font-medium text-brand-700 hover:underline">where they were</a></>}</>}{r.attempts > 1 ? ` · tried ${r.attempts} times` : ""}</p>
                   {r.reason && <p className="mt-1 text-sm">Reason: “{r.reason}”</p>}
                   <div className="mt-3">{decide(r.id)}</div>
                 </li>

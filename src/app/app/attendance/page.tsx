@@ -94,6 +94,9 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
           ...(manageWorkers ? [{ key: "workers", label: "Daily workers", href: "/app/attendance?tab=workers" }] : []),
         ]}
       />
+      {passCount > 0 && tab !== "location" && (
+        <div className="mb-4"><Notice tone="warn">{passCount === 1 ? "1 person asks" : `${passCount} people ask`} to mark attendance away from the set location. <Link href="/app/attendance?tab=location" className="font-medium underline">Decide now</Link></Notice></div>
+      )}
       {tab === "mine" && <Mine />}
       {tab === "requests" && <Requests />}
       {tab === "others" && <OthersTab ctx={ctx} />}
