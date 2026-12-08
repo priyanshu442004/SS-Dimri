@@ -12,6 +12,7 @@ import { decideLeaveCancel, leaveCancelDecisionSchema, leaveCancelSchema, reques
 import { lunchShiftSchema, scheduleSchema, setSchedule, shiftLunch } from "@/lib/services/team-schedules";
 import { proxyMark, proxyMarkSchema, reviewPhoto, reviewSchema } from "@/lib/services/attendance-proxy";
 import { endVisit, startVisit, visitEndSchema, visitSchema } from "@/lib/services/client-visits";
+import { askPass, askPassSchema, decidePass, decidePassSchema, grantPass, grantPassSchema } from "@/lib/services/geofence";
 import { saveWorker, saveWorkerDay, setWorkerActive, setWorkerPaid, workerDaySchema, workerSchema } from "@/lib/services/daily-workers";
 
 export async function markAction(kind: "in" | "out", _p: ActionState, fd: FormData): Promise<ActionState> {
@@ -63,10 +64,12 @@ export async function decideLeaveAction(requestId: string, _p: ActionState, fd: 
 
 // ---------------------------------------------------------------- client feedback 12 Nov 2026
 
-export async function lunchAction(kind: "out" | "in", _p: ActionState, _fd: FormData): Promise<ActionState> {
+export async function lunchAction(kind: "out" | "in", _p: ActionState, fd: FormData): Promise<ActionState> {
   return safeAction(async () => {
     const ctx = await actionContext("attendance.mark_own");
-    await markLunch(ctx, kind);
+    // The map location at lunch is kept when the device gives it (tracker S.No. 176); lunch is never refused for it.
+    const n = (k: string, lim: number) => { const x = Number(fd.get(k)); return fd.get(k) && Number.isFinite(x) && Math.abs(x) <= lim ? x : undefined; };
+    await markLunch(ctx, kind, { latitude: n("latitude", 90), longitude: n("longitude", 180) });
     revalidatePath("/app/attendance");
     return { ok: true, message: kind === "out" ? "Lunch started. Enjoy your meal." : "Welcome back. Lunch time is recorded." };
   });
@@ -327,5 +330,41 @@ export async function correctAttendanceAction(_p: ActionState, fd: FormData): Pr
     revalidatePath("/app/payroll");
     revalidatePath("/app");
     return { ok: true, message: `Attendance of ${r.name} corrected. ${r.name.split(" ")[0]} is told; the old values are kept in the history.` };
+  });
+}
+
+// ---------------------------------------------------------------- location permission (one mark, once)
+
+export async function askPassAction(passId: string, _p: ActionState, fd: FormData): Promise<ActionState> {
+  const parsed = parseForm(askPassSchema, fd);
+  if (!parsed.success) return parsed.state;
+  return safeAction(async () => {
+    const ctx = await actionContext("attendance.mark_own");
+    await askPass(ctx, passId, parsed.data.reason);
+    revalidatePath("/app/attendance");
+    return { ok: true, message: "Sent to the administrator. You will get a notification when it is allowed." };
+  });
+}
+
+export async function decidePassAction(passId: string, _p: ActionState, fd: FormData): Promise<ActionState> {
+  const parsed = parseForm(decidePassSchema, fd);
+  if (!parsed.success) return parsed.state;
+  return safeAction(async () => {
+    const ctx = await actionContext("attendance.correct");
+    const approve = parsed.data.decision === "APPROVE";
+    const who = await decidePass(ctx, passId, approve, parsed.data.note);
+    revalidatePath("/app/attendance");
+    return { ok: true, message: approve ? `Allowed once for ${who}, today only.` : `Not allowed. ${who} has been told.` };
+  });
+}
+
+export async function grantPassAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  const parsed = parseForm(grantPassSchema, fd);
+  if (!parsed.success) return parsed.state;
+  return safeAction(async () => {
+    const ctx = await actionContext("attendance.correct");
+    const who = await grantPass(ctx, parsed.data);
+    revalidatePath("/app/attendance");
+    return { ok: true, message: `${who} may ${parsed.data.kind === "MARK_IN" ? "mark in" : parsed.data.kind === "MARK_OUT" ? "mark out" : parsed.data.kind === "VISIT_IN" ? "check in at a client" : "check out from a client"} once today from anywhere.` };
   });
 }

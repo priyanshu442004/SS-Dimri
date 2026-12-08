@@ -8,6 +8,14 @@ const s = (max: number) => z.string().trim().max(max);
 const opt = (max: number) => s(max).nullable().optional().transform((v) => (v ? v : null));
 
 export const profileSchema = z.object({
+  /** Candidate details for the export (tracker S.No. 166, 8 Dec 2026), as written in the resume. */
+  name: opt(120),
+  address: opt(400),
+  totalExperienceYears: z.coerce.number().min(0).max(60).nullable().optional().catch(null).transform((v) => (v == null ? null : Math.round(v * 10) / 10)),
+  currentCompany: opt(160),
+  currentCtc: opt(120),
+  expectedCtc: opt(120),
+  noticePeriod: opt(120),
   summary: opt(300),
   education: z.array(z.object({ degree: s(160), institute: opt(160), year: opt(40), score: opt(40) })).max(8).default([]),
   skills: z.array(s(60)).max(30).default([]),
@@ -70,6 +78,31 @@ export function experienceLine(p: ResumeProfile): string | null {
 }
 
 export const PROFILE_STATUS = { PENDING: "Reading…", DONE: "Read", FAILED: "Could not read", NONE: "No text in the file" } as const;
+
+/**
+ * The candidate columns the client asked for (tracker S.No. 166), from the resume reading: address,
+ * qualification, total experience in years, current / last company, work experience (company & duration).
+ */
+export function candidateFieldsFrom(p: ResumeProfile) {
+  const years = p.totalExperienceYears != null ? `${p.totalExperienceYears} yrs` : null;
+  return {
+    address: p.address ?? null,
+    qualification: p.education.length ? p.education.map((e) => [e.degree, e.institute, e.year].filter(Boolean).join(", ")).join("; ").slice(0, 300) : null,
+    totalExperience: (years ?? p.totalExperience)?.slice(0, 60) ?? null,
+    currentCompany: p.currentCompany ?? p.experience[0]?.company ?? null,
+    workExperience: p.experience.length ? p.experience.map((e) => [e.company ?? e.role, e.period ? `(${e.period})` : null, e.company && e.role ? `– ${e.role}` : null].filter(Boolean).join(" ")).join("; ") : null,
+    currentLocation: p.location ?? null,
+    currentCtc: p.currentCtc ?? null,
+    expectedCtc: p.expectedCtc ?? null,
+    noticePeriod: p.noticePeriod ?? null,
+  };
+}
+
+/** The candidate columns in the exports (yellow in the client's sheet), in this order. */
+export const CANDIDATE_HEADERS = ["Address", "Qualification", "Total experience (years)", "Current / last company", "Work experience (company & duration)", "Current location", "Current CTC", "Expected CTC", "Notice period"] as const;
+export function candidateCells(r: { address: string | null; qualification: string | null; totalExperience: string | null; currentCompany: string | null; workExperience: string | null; currentLocation: string | null; currentCtc: string | null; expectedCtc: string | null; noticePeriod: string | null }): string[] {
+  return [r.address, r.qualification, r.totalExperience, r.currentCompany, r.workExperience, r.currentLocation, r.currentCtc, r.expectedCtc, r.noticePeriod].map((v) => v ?? "");
+}
 
 /** The AI profile as Excel columns (exports), in the order of the candidates table. */
 export const PROFILE_HEADERS = ["Profile summary", "Education", "Key skills", "Experience", "Projects", "Certificates", "Location (resume)", "LinkedIn"] as const;

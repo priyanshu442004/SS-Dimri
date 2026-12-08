@@ -7,7 +7,7 @@ import { prisma } from "@/lib/db";
 import { can, landingPath, liveGrants, moduleOf, type Capability, type Role } from "@/lib/permissions";
 import { isoDateInTz } from "@/lib/dates";
 import { clientAccess, staffAccess, type AccessInfo } from "@/lib/domain/approval-access";
-import { hiddenFor } from "@/lib/domain/access-restrictions";
+import { grantedFor, hiddenFor } from "@/lib/domain/access-restrictions";
 
 export type AppContext = {
   user: { id: string; name: string; email: string; username: string | null };
@@ -22,6 +22,12 @@ export type AppContext = {
   /** Staff members and clients an administrator hid from this person (access restrictions, 7 Dec 2026). */
   hiddenEmployeeIds?: string[];
   hiddenClientIds?: string[];
+  /**
+   * Staff members and clients ticked for this one person under "Select manually" (8 Dec 2026) — given to them
+   * even when outside their own line, so the list on their employee page is exactly what they see.
+   */
+  grantedEmployeeIds?: string[];
+  grantedClientIds?: string[];
   membershipId: string;
   mustChangePassword: boolean;
   tempPasswordExpiresAt: Date | null;
@@ -90,10 +96,11 @@ export const getContext = cache(async (): Promise<AppContext | null> => {
             ...(e?.departmentId ? [{ scopeKind: "DEPARTMENT", scopeKey: e.departmentId }] : []),
           ],
         },
-        select: { scopeKind: true, scopeKey: true, hiddenEmployeeIds: true, hiddenClientIds: true },
+        select: { scopeKind: true, scopeKey: true, hiddenEmployeeIds: true, hiddenClientIds: true, manualEmployees: true, manualClients: true, shownEmployeeIds: true, shownClientIds: true },
       })
     : [];
   const hidden = hiddenFor(rules, { role: membership.role, departmentId: e?.departmentId ?? null, membershipId: membership.id, employeeId: e?.id ?? null });
+  const granted = grantedFor(rules, membership.id, hidden);
   return {
     user: { id: u.id, name: u.name, email: u.email, username: u.username ?? null },
     role: membership.role as Role,
@@ -104,6 +111,8 @@ export const getContext = cache(async (): Promise<AppContext | null> => {
     revokedCapabilities: membership.revokedCapabilities,
     hiddenEmployeeIds: hidden.employeeIds,
     hiddenClientIds: hidden.clientIds,
+    grantedEmployeeIds: granted.employeeIds,
+    grantedClientIds: granted.clientIds,
     membershipId: membership.id,
     mustChangePassword: membership.mustChangePassword,
     tempPasswordExpiresAt: membership.tempPasswordExpiresAt,

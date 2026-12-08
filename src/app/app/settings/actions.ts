@@ -171,6 +171,11 @@ const policySchema = z.object({
   advanceMaxInstalments: zInt(0, 120).default(0),
   advanceMaxEmiPercent: zInt(0, 100).default(0),
   advanceOneOpenOnly: z.enum(["yes", "no"]).default("yes").transform((v) => v === "yes"),
+  // Attendance geofence and the plan approval reminder (client, 8 Dec 2026).
+  geofenceMode: z.enum(["ENFORCE", "FLAG", "OFF"]).default("ENFORCE"),
+  geofenceRadiusM: zInt(25, 5000).default(200),
+  geofenceUnknown: z.enum(["ALLOW", "BLOCK"]).default("ALLOW"),
+  planApprovalRemindAt: hhmm.default("11:00"),
 })
   // The times must follow each other through the day, or every rule built on them misbehaves.
   .refine((v) => toMin(v.officeStart) < toMin(v.reportingGraceUntil) && toMin(v.reportingGraceUntil) < toMin(v.autoAbsentAt), { message: "Office start, grace and the absent time must be in that order", path: ["autoAbsentAt"] })

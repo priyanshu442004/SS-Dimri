@@ -24,6 +24,9 @@ import { MyPlanTab, TeamPlansTab } from "./plan-tabs";
 import { getPolicy, plansApplyTo, reporteeIds } from "@/lib/services/office-rules";
 import { finesForMonth } from "@/lib/services/daily-plans";
 import { lineIds, seesFirm } from "@/lib/hierarchy";
+import { hoursUtilisation, totals } from "@/lib/services/hours-utilisation";
+import { exceptionScope } from "@/lib/services/exception-reports";
+import { availableFor, utilisation, type Utilisation } from "@/lib/domain/hours-utilisation";
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const UUID = /^[0-9a-f-]{36}$/i;
@@ -126,6 +129,12 @@ export default async function TimesheetPage({ searchParams }: PageProps<"/app/ti
     const loggedFor = new Map<string, number>();
     for (const e of entries) if (e.clientId) loggedFor.set(e.clientId, (loggedFor.get(e.clientId) ?? 0) + (e.approxMinutes ?? 0));
     const total = entries.reduce((s, e) => s + (e.approxMinutes ?? 0), 0);
+    // Available vs utilised (client, 8 Dec 2026): the working day by today's attendance, and what is logged.
+    const [dayRec, dayPolicy] = await Promise.all([
+      prisma.attendanceRecord.findFirst({ where: { employeeId: ctx.employee.id, attendanceDate: dateOnly(date) }, select: { status: true } }),
+      getPolicy(ctx.organization.id),
+    ]);
+    const myHours = utilisation(availableFor(dayRec?.status ?? "PRESENT", dayPolicy.row.requiredMinutes || 540), total);
     const overdue = (xs: { dueBy: Date | null; status: string }[]) => xs.filter((p) => dueStateOf(p.dueBy, p.status, todayDate) === "OVERDUE").length;
     const dayHref = (d: string) => `/app/timesheet?tab=daily&date=${d}`;
     // "Log work on this" from the work given in the tracker fills the form with the line's columns.
@@ -148,8 +157,9 @@ export default async function TimesheetPage({ searchParams }: PageProps<"/app/ti
           {viewAll && <span className="ml-auto flex gap-2"><Link href={`/app/timesheet?tab=day&date=${date}`} className="text-brand-700 hover:underline">My day report</Link><Link href="/app/timesheet?tab=mine" className="text-brand-700 hover:underline">My pending tracker</Link></span>}
         </div>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-          <Stat label="Total hours" value={minutesToHhmm(total)} />
-          <Stat label="Total entries" value={entries.length} />
+          <Stat label="Available hours" value={minutesToHhmm(myHours.available)} hint={dayRec?.status === "HALF_DAY" ? "Half day" : "Working day"} />
+          <Stat label="Utilised hours" value={minutesToHhmm(myHours.utilised)} hint={`${entries.length} ${entries.length === 1 ? "entry" : "entries"} · ${myHours.percent}%`} tone={myHours.utilised ? "info" : "neutral"} />
+          <Stat label={myHours.over ? "Over the day by" : "Unutilised hours"} value={minutesToHhmm(myHours.over || myHours.remaining)} tone={myHours.over ? "info" : myHours.remaining ? "warn" : "ok"} />
           <Stat label="Open with CLIENT" value={points.client.length} tone={points.client.length ? "warn" : "neutral"} href="/app/timesheet?tab=mine" />
           <Stat label="Open with ME" value={points.team.length} tone={points.team.length ? "info" : "neutral"} href="/app/timesheet?tab=mine" />
           <Stat label="OVERDUE with CLIENT" value={overdue(points.client)} tone={overdue(points.client) ? "danger" : "neutral"} />
@@ -313,9 +323,15 @@ export default async function TimesheetPage({ searchParams }: PageProps<"/app/ti
     const reviewers = await timesheetReviewers(ctx.organization.id, entries);
     const penalty = (await prisma.organization.findUniqueOrThrow({ where: { id: ctx.organization.id }, select: { timesheetPenaltyRupees: true } })).timesheetPenaltyRupees;
     const mayDelete = canDelete(ctx, "timesheet");
+    const exScope = await exceptionScope(ctx);
     return (
       <div className="space-y-4">
         <Filters tabKey="log" from={from} to={to} />
+        {exScope && <div className="flex flex-wrap items-center justify-end gap-2">
+          <span className="text-xs text-muted">EOD not filed / late, plans not approved, attendance outside the location range, unutilised hours — {from === to ? formatDate(dateOnly(from)) : `${formatDate(dateOnly(from))} to ${formatDate(dateOnly(to))}`}</span>
+          <DownloadButton href={`/app/exceptions/export?${new URLSearchParams({ tab: "all", from, to, ...(employeeId ? { employee: employeeId } : {}) }).toString()}`}>Exception report</DownloadButton>
+        </div>}
+        <HoursCard from={from} to={to} />
         {entries.length === 0 ? <EmptyState kind="calendar" title="No entries for this period" /> : (
           <ReviewForm action={reviewTimesheetAction}>
             <Table minWidth={1640}>
@@ -350,6 +366,44 @@ export default async function TimesheetPage({ searchParams }: PageProps<"/app/ti
           </ReviewForm>
         )}
       </div>
+    );
+  }
+
+  /** Available vs utilised hours of each team member per day (client feedback, 8 Dec 2026). */
+  async function HoursCard({ from, to }: { from: string; to: string }) {
+    const { rows, dayMinutes } = await hoursUtilisation(ctx, from, to, employeeId || undefined);
+    if (!rows.length) return null;
+    const t = totals(rows);
+    const multiDay = from !== to;
+    const bar = (u: Utilisation) => (
+      <div className="h-1.5 w-24 overflow-hidden rounded-full bg-subtle" aria-hidden>
+        <div className={u.over ? "h-full bg-brand-600" : u.percent >= 80 ? "h-full bg-ok" : u.percent >= 50 ? "h-full bg-warn" : "h-full bg-danger"} style={{ width: `${Math.min(100, u.percent)}%` }} />
+      </div>
+    );
+    return (
+      <Card title={`Hours: available, utilised & unutilised (${rows.length} ${multiDay ? "person-days" : rows.length === 1 ? "person" : "people"})`} padded={false}>
+        <p className="border-b border-line px-4 py-2 text-xs text-muted">
+          Each person has {minutesToHhmm(dayMinutes)} available on a day marked present (half on a half day); utilised = time logged in the timesheet that day.
+          Total: <strong className="text-ink">{minutesToHhmm(t.available)}</strong> available · <strong className="text-ink">{minutesToHhmm(t.utilised)}</strong> utilised · <strong className="text-ink">{minutesToHhmm(t.remaining)}</strong> unutilised.
+        </p>
+        <Table minWidth={760}>
+          <thead><tr>{multiDay && <Th>Date</Th>}<Th>Team member</Th><Th>Attendance</Th><Th>Available</Th><Th>Utilised</Th><Th>Unutilised</Th><Th>Entries</Th><Th>Use</Th></tr></thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={`${r.employeeId}|${r.date}`}>
+                {multiDay && <Td className="whitespace-nowrap">{formatDate(dateOnly(r.date))}</Td>}
+                <Td className="font-medium">{r.name}</Td>
+                <Td className="text-xs">{r.attendance === "PRESENT" ? "Present" : r.attendance === "HALF_DAY" ? "Half day" : <span className="text-muted">Not marked present</span>}</Td>
+                <Td className="tabular-nums">{minutesToHhmm(r.available)}</Td>
+                <Td className="tabular-nums font-medium">{minutesToHhmm(r.utilised)}</Td>
+                <Td className="tabular-nums">{r.over ? <Badge tone="info">+{minutesToHhmm(r.over)} over</Badge> : r.remaining ? <span className={r.remaining >= r.available / 2 ? "font-medium text-danger" : "text-warn"}>{minutesToHhmm(r.remaining)}</span> : <Badge tone="ok">Full</Badge>}</Td>
+                <Td className="tabular-nums">{r.entries}</Td>
+                <Td><div className="flex items-center gap-2">{bar(r)}<span className="text-xs text-muted">{r.percent}%</span></div></Td>
+              </tr>
+            ))}
+          </tbody>
+        </Table>
+      </Card>
     );
   }
 

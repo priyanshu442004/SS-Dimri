@@ -112,6 +112,18 @@ export function PolicyForm({ action, d }: { action: Act; d: D }) {
         {t("Morning plan due by", "morningPlanBy")}
         {n("Fine for an EOD not filed (₹)", "eodPenaltyRupees", "Filed the same day, or next morning within 1 hour of marking in = no fine")}
         {n("Fine for a Team Lead not escalating (₹)", "leadPenaltyRupees")}
+        {t("Remind the approver of plans not approved by", "planApprovalRemindAt", "Once a day; listed in Exception reports → Morning plan approval")}
+      </fieldset>
+      <fieldset className="grid gap-3 sm:grid-cols-3">
+        <legend className="mb-2 text-sm font-semibold">Attendance location (geofence)</legend>
+        <SelectField label="Outside the range of the place chosen" name="geofenceMode" placeholder={null} defaultValue={d.geofenceMode || "ENFORCE"} options={[
+          { value: "ENFORCE", label: "Do not allow attendance" }, { value: "FLAG", label: "Allow, but flag it in the reports" }, { value: "OFF", label: "Off (no location check)" },
+        ]} hint="Checked for mark in / out and client check-in / out, only at places whose location is set" />
+        {n("Range (metres)", "geofenceRadiusM", "Default for every place; a place may have its own range")}
+        <SelectField label="A client / place with no location set" name="geofenceUnknown" placeholder={null} defaultValue={d.geofenceUnknown || "ALLOW"} options={[
+          { value: "ALLOW", label: "Allow (nothing to check against)" }, { value: "BLOCK", label: "Do not allow: needs the admin's one-time permission" },
+        ]} hint="Only when the setting above is “Do not allow”" />
+        <p className="self-end text-xs text-muted sm:col-span-2">A refused person can ask for a one-time permission; administrators decide under Attendance → Location permissions. Office location(s): Settings → <a href="/app/settings?tab=locations" className="font-medium text-brand-700 underline">Attendance locations</a>. A client&apos;s location(s): on the client&apos;s page.</p>
       </fieldset>
       <fieldset className="grid gap-3 sm:grid-cols-3">
         <legend className="mb-2 text-sm font-semibold">Drivers: duty and overtime</legend>

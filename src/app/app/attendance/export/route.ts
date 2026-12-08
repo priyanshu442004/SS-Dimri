@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { distanceText, mapLink } from "@/lib/domain/geofence";
 import { hhmm } from "@/lib/domain/attendance-policy";
 import { lineIds, seesFirm } from "@/lib/hierarchy";
 import { formatDate, formatTime, minutesToHhmm } from "@/lib/dates";
@@ -32,12 +33,12 @@ export async function GET(request: Request) {
   const visits = await prisma.clientVisit.findMany({
     where: { organizationId: ctx.organization.id, visitDate: { gte: dateOnly(f.from), lte: dateOnly(f.to) } },
     orderBy: { startedAt: "asc" },
-    select: { employeeId: true, visitDate: true, placeName: true, startedAt: true, endedAt: true },
+    select: { employeeId: true, visitDate: true, placeName: true, startedAt: true, endedAt: true, startFence: true, startDistanceM: true, endFence: true, endDistanceM: true },
   });
   const visitText = (key: string) =>
     visits
       .filter((v) => `${v.employeeId}|${toIsoDate(v.visitDate)}` === key)
-      .map((v) => `${v.placeName} ${formatTime(v.startedAt, tz)}-${v.endedAt ? formatTime(v.endedAt, tz) : ""}`)
+      .map((v) => `${v.placeName} ${formatTime(v.startedAt, tz)}${v.startFence === "OUT" ? ` (check-in OUTSIDE, ${distanceText(v.startDistanceM)})` : ""}-${v.endedAt ? formatTime(v.endedAt, tz) : ""}${v.endFence === "OUT" ? ` (check-out OUTSIDE, ${distanceText(v.endDistanceM)})` : ""}`)
       .join("; ");
   const REVIEW: Record<string, string> = { PENDING: "To check", ACCEPTED: "Accepted", REJECTED: "Marked absent" };
 
@@ -45,7 +46,12 @@ export async function GET(request: Request) {
   const header = ["Date", "Employee ID", "Team member", "Designation", "Department", "Status", "Late", "Time in", "Time out", "Hours worked", "Latitude (in)", "Longitude (in)", "Notes",
     "Lunch out", "Lunch in", "Lunch (minutes)", "No time out", "Marked by (colleague)", "Photo check", "Client visits",
     "Work location", "Client / place", "Late (minutes)", "Late intimation", "Left early", "Stayed after 18:45 (minutes)", "Overtime approved", "Marked absent by the ERP",
-    "Mark-out location", "Mark-out client / place", "Reporting time (that day)", "Driver overtime (hours)", "Driver overtime (₹)"];
+    "Mark-out location", "Mark-out client / place", "Reporting time (that day)", "Driver overtime (hours)", "Driver overtime (₹)",
+    // Attendance location (tracker S.No. 176): map links of every mark and the place check (8 Dec 2026).
+    "Mark-in map", "Mark-in check", "Lunch-out map", "Lunch-in map", "Mark-out map", "Mark-out check"];
+  const link = (lat: unknown, lng: unknown) => (lat != null && lng != null ? mapLink(Number(lat), Number(lng)) : "");
+  const check = (fence: string | null | undefined, d: number | null | undefined, place: string | null | undefined) =>
+    fence === "IN" ? `Within range of ${place ?? "the place"} (${distanceText(d)})` : fence === "OUT" ? `OUTSIDE: ${distanceText(d)} from ${place ?? "the place"}` : "";
   const body = rows.map(({ key, date, employee: e, record: r, approvedLeave, state, isLate, workedMinutes, lunchMinutes, missingTimeOut, lateMinutes, lateIntimation, leftEarly, earlyHalfDay, earlyApproved, stayedMinutes, otApproved, schedule, isDriver, driverOtMinutes, driverOtAmount }) => [
     date,
     e.permanentEmployeeCode ?? e.temporaryEmployeeCode,
@@ -80,6 +86,9 @@ export async function GET(request: Request) {
     hhmm(schedule.start),
     isDriver && driverOtMinutes ? Math.round((driverOtMinutes / 60) * 100) / 100 : null,
     isDriver && driverOtMinutes ? driverOtAmount : null,
+    link(r?.timeInLatitude, r?.timeInLongitude), check(r?.timeInFence, r?.timeInDistanceM, r?.timeInPlaceName),
+    link(r?.lunchOutLatitude, r?.lunchOutLongitude), link(r?.lunchInLatitude, r?.lunchInLongitude),
+    link(r?.timeOutLatitude, r?.timeOutLongitude), check(r?.timeOutFence, r?.timeOutDistanceM, r?.timeOutPlaceName),
   ]);
   const period = f.from === f.to ? formatDate(new Date(`${f.from}T00:00:00Z`)) : `${formatDate(new Date(`${f.from}T00:00:00Z`))} to ${formatDate(new Date(`${f.to}T00:00:00Z`))}`;
   return xlsxResponse(`attendance-${f.from}${f.from === f.to ? "" : `-to-${f.to}`}.xlsx`, [

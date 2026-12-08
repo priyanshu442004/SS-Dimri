@@ -14,11 +14,14 @@ import { Settings } from "lucide-react";
 import { DEFAULT_PARAMS, MESSAGE_EVENTS, parseTriggers } from "@/lib/services/messaging";
 import { saveMessagingAction, testMessageAction } from "./messaging-actions";
 import { MessagingForm, TestMessageForm } from "./messaging-forms";
+import { GeoPlaces } from "@/components/geo-places";
+import { listPlaces, placeCounts } from "@/lib/services/geofence";
+import { removePlaceAction, savePlaceAction } from "../geo-actions";
 
 export default async function SettingsPage({ searchParams }: PageProps<"/app/settings">) {
   const ctx = await requireCapability("org.manage");
   const sp = await searchParams;
-  const tab = (["policy", "audit", "roles", "lists", "messaging"] as const).find((t) => t === sp.tab) ?? "organization";
+  const tab = (["policy", "locations", "audit", "roles", "lists", "messaging"] as const).find((t) => t === sp.tab) ?? "organization";
   return (
     <>
       <PageHeader icon={<Settings />} title="Settings" description="Organization registration, certificate, leave & timing policy, email & WhatsApp, and audit log." />
@@ -27,6 +30,7 @@ export default async function SettingsPage({ searchParams }: PageProps<"/app/set
         tabs={[
           { key: "organization", label: "Organization", href: "/app/settings" },
           { key: "policy", label: "Leave & timing policy", href: "/app/settings?tab=policy" },
+          { key: "locations", label: "Attendance locations", href: "/app/settings?tab=locations" },
           { key: "lists", label: "Lists & preferences", href: "/app/settings?tab=lists" },
           { key: "messaging", label: "Email & WhatsApp", href: "/app/settings?tab=messaging" },
           { key: "roles", label: "Roles & permissions", href: "/app/settings?tab=roles" },
@@ -35,6 +39,7 @@ export default async function SettingsPage({ searchParams }: PageProps<"/app/set
       />
       {tab === "organization" && <OrgTab />}
       {tab === "policy" && <PolicyTab />}
+      {tab === "locations" && <LocationsTab />}
       {tab === "audit" && <AuditTab />}
       {tab === "roles" && <RolesTab />}
       {tab === "lists" && <ListsTab />}
@@ -178,6 +183,28 @@ export default async function SettingsPage({ searchParams }: PageProps<"/app/set
             <LeavePolicyDocForm action={uploadLeavePolicyAction} />
           </Card>
         </div>
+      </div>
+    );
+  }
+
+  /** Office location(s) for the attendance geofence (client feedback, 8 Dec 2026). */
+  async function LocationsTab() {
+    const [{ row }, places, counts] = await Promise.all([getPolicy(ctx.organization.id), listPlaces(ctx, null), placeCounts(ctx.organization.id)]);
+    const mode = row.geofenceMode === "FLAG" ? "allowed but flagged in Exception reports" : row.geofenceMode === "OFF" ? "not checked (switched off)" : "not allowed";
+    return (
+      <div className="grid gap-6 xl:grid-cols-[2fr_1fr]">
+        <Card title={`${row.officeName || "Office"} location(s)`}>
+          <p className="mb-3 text-sm text-muted">Marking in or out at the office is allowed within {row.geofenceRadiusM} m of one of these. Outside the range attendance is <strong className="text-ink">{mode}</strong> (change it in <Link href="/app/settings?tab=policy" className="font-medium text-brand-700 hover:underline">Leave &amp; timing policy</Link>).</p>
+          <GeoPlaces places={places} defaultRadiusM={row.geofenceRadiusM} canEdit saveAction={savePlaceAction.bind(null, null)} removeAction={removePlaceAction} noun="the office" />
+        </Card>
+        <Card title="How it works">
+          <ul className="list-disc space-y-1.5 pl-4 text-sm text-muted">
+            <li>Mark in / out at the office: checked against the office location(s) above.</li>
+            <li>At a client (client office or visit): checked against that client&apos;s locations, set on the client&apos;s page (<strong className="text-ink">{counts.clients}</strong> client{counts.clients === 1 ? " has" : "s have"} one now).</li>
+            <li>Client check-in / check-out (multi-client visits): check-out must be at the same client as the check-in.</li>
+            <li>A place without a location is not checked. Every mark keeps its map location, shown in attendance and the Excel export.</li>
+          </ul>
+        </Card>
       </div>
     );
   }

@@ -9,6 +9,7 @@ import { audit } from "./audit";
 import { clientScope } from "./clients";
 import { lineIds, seesFirm } from "@/lib/hierarchy";
 import { notifyUsers } from "./notifications";
+import { checkMark, fenceOf } from "./geofence";
 
 // Client visits during the day (client feedback 12 Nov 2026): someone who visits several
 // clients checks in at each one ("move to next client" ends the current visit and starts the
@@ -24,10 +25,13 @@ export const visitSchema = z
     purpose: zOptionalText(300),
     latitude: coord(-90, 90),
     longitude: coord(-180, 180),
+    accuracy: z.coerce.number().min(0).max(1_000_000).optional(),
   })
   .refine((v) => !!v.clientId || !!v.placeName?.trim(), { message: "Choose the client, or type the place", path: ["clientId"] });
 
-export const visitEndSchema = z.object({ latitude: coord(-90, 90), longitude: coord(-180, 180) });
+export const visitEndSchema = z.object({ latitude: coord(-90, 90), longitude: coord(-180, 180), accuracy: z.coerce.number().min(0).max(1_000_000).optional() });
+
+const pointOf = (v: { latitude?: number; longitude?: number }) => (v.latitude !== undefined && v.longitude !== undefined ? { latitude: v.latitude, longitude: v.longitude } : null);
 
 /** Clients this person may check in at: the ones they can see, active or on hold. */
 /**
@@ -87,16 +91,22 @@ export async function startVisit(ctx: AppContext, v: z.infer<typeof visitSchema>
     if (!client) throw new BusinessRuleError("Client not found.");
   }
   const place = client?.tradeName ?? v.placeName!.trim();
+  // Geofence (client, 8 Dec 2026): check-in only within the range of one of the client's locations.
+  const fence = client ? await checkMark(ctx, { kind: "CLIENT", clientId: client.id }, pointOf(v), v.accuracy, `checking in at ${client.tradeName}`, "VISIT_IN") : { fence: null, distanceM: null };
+  const open = await prisma.clientVisit.findFirst({ where: { employeeId: me.id, endedAt: null }, select: { clientId: true } });
+  // Moving on from a client ends that visit here; it is "outside" that client when this spot is away from it.
+  const leaving = open?.clientId ? await fenceOf(ctx, { kind: "CLIENT", clientId: open.clientId }, pointOf(v), v.accuracy) : { fence: null, distanceM: null };
   const now = new Date();
   // What is pending for the client is shown only to people who may open that client.
   const inScope = client ? !!(await prisma.client.findFirst({ where: { AND: [clientScope(ctx), { id: client.id }] }, select: { id: true } })) : false;
   const pendency = client && inScope ? await clientPendency(org, client.id, me.id) : null;
   await prisma.$transaction(async (tx) => {
-    await tx.clientVisit.updateMany({ where: { employeeId: me.id, endedAt: null }, data: { endedAt: now, endLatitude: v.latitude, endLongitude: v.longitude } });
+    await tx.clientVisit.updateMany({ where: { employeeId: me.id, endedAt: null }, data: { endedAt: now, endLatitude: v.latitude, endLongitude: v.longitude, endFence: leaving.fence, endDistanceM: leaving.distanceM } });
     const visit = await tx.clientVisit.create({
       data: {
         organizationId: org, employeeId: me.id, clientId: client?.id, placeName: place, purpose: v.purpose?.trim() || null,
         visitDate: todayDateOnly(ctx.organization.timezone), startedAt: now, startLatitude: v.latitude, startLongitude: v.longitude,
+        startFence: fence.fence, startDistanceM: fence.distanceM,
       },
     });
     await audit(tx, ctx, "client_visit.started", "client_visit", visit.id);
@@ -120,8 +130,12 @@ export async function startVisit(ctx: AppContext, v: z.infer<typeof visitSchema>
 /** Leave the current client without going to another. */
 export async function endVisit(ctx: AppContext, v: z.infer<typeof visitEndSchema>) {
   if (!ctx.employee) throw new BusinessRuleError("Your login is not linked to a staff record.");
+  const open = await prisma.clientVisit.findFirst({ where: { employeeId: ctx.employee.id, endedAt: null }, select: { id: true, clientId: true, placeName: true } });
+  if (!open) throw new BusinessRuleError("You are not checked in at a client.");
+  // Geofence (client, 8 Dec 2026): check-out from the same client's location as the check-in.
+  const fence = open.clientId ? await checkMark(ctx, { kind: "CLIENT", clientId: open.clientId }, pointOf(v), v.accuracy, `checking out from ${open.placeName}`, "VISIT_OUT") : { fence: null, distanceM: null };
   const now = new Date();
-  const res = await prisma.clientVisit.updateMany({ where: { employeeId: ctx.employee.id, endedAt: null }, data: { endedAt: now, endLatitude: v.latitude, endLongitude: v.longitude } });
+  const res = await prisma.clientVisit.updateMany({ where: { id: open.id, endedAt: null }, data: { endedAt: now, endLatitude: v.latitude, endLongitude: v.longitude, endFence: fence.fence, endDistanceM: fence.distanceM } });
   if (!res.count) throw new BusinessRuleError("You are not checked in at a client.");
   return `Checked out at ${formatTime(now, ctx.organization.timezone)}.`;
 }

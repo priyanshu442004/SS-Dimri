@@ -34,6 +34,25 @@ export function hiddenFor(rules: readonly RestrictionRow[], v: Viewer): { employ
   return { employeeIds: [...employees], clientIds: [...clients] };
 }
 
+/**
+ * What one person's own manual lists give them (8 Dec 2026): the ticked staff members / clients of their
+ * MEMBER rule, less anything another rule (role / team) hides. Only lists set to "Select manually" count.
+ */
+export function grantedFor(
+  rules: readonly (RestrictionRow & { manualEmployees?: boolean; manualClients?: boolean; shownEmployeeIds?: readonly string[]; shownClientIds?: readonly string[] })[],
+  membershipId: string,
+  hidden: { employeeIds: readonly string[]; clientIds: readonly string[] },
+): { employeeIds: string[]; clientIds: string[] } {
+  const own = rules.find((r) => r.scopeKind === "MEMBER" && r.scopeKey === membershipId);
+  if (!own) return { employeeIds: [], clientIds: [] };
+  const hideE = new Set(hidden.employeeIds);
+  const hideC = new Set(hidden.clientIds);
+  return {
+    employeeIds: own.manualEmployees ? (own.shownEmployeeIds ?? []).filter((id) => !hideE.has(id)) : [],
+    clientIds: own.manualClients ? (own.shownClientIds ?? []).filter((id) => !hideC.has(id)) : [],
+  };
+}
+
 /** Values the form may send for a scope; null when invalid. */
 export function parseScope(kind: unknown, key: unknown): { kind: ScopeKind; key: string } | null {
   if (typeof kind !== "string" || typeof key !== "string" || !(SCOPE_KINDS as readonly string[]).includes(kind)) return null;

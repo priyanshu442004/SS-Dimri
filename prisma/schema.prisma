@@ -780,6 +780,8 @@ model Organization {
   reportingTimeOverrides ReportingTimeOverride[]
   officeRuleSections     OfficeRuleSection[]
   accessRestrictions     AccessRestriction[]
+  geoPlaces              GeoPlace[]
+  geofencePasses         GeofencePass[]
   utilityBills           UtilityBill[]
   utilityBillPayments    UtilityBillPayment[]
 
@@ -1030,6 +1032,7 @@ model Client {
   tasks                     Task[]
   timesheetEntries          TimesheetEntry[]
   clientVisits              ClientVisit[]
+  geoPlaces                 GeoPlace[]
   notices                   ClientNotice[]
   conveyanceClaims          ConveyanceClaim[]
   dailyPlanItems            DailyPlanItem[]
@@ -2040,6 +2043,20 @@ model AttendanceRecord {
   /// One-time notice to the Team Lead: still in after 18:45 without approved overtime (section 8).
   lateStayFlaggedAt   DateTime?     @map("late_stay_flagged_at") @db.Timestamptz(3)
 
+  /// Attendance location (tracker S.No. 176, geofence 8 Dec 2026): map location at lunch, and for mark-in /
+  /// mark-out the distance (metres) to the place chosen (office or the client's location) and whether it was
+  /// inside its range ("IN" / "OUT"; null = no location set for that place, nothing to check).
+  lunchOutLatitude    Decimal?      @map("lunch_out_latitude") @db.Decimal(9, 6)
+  lunchOutLongitude   Decimal?      @map("lunch_out_longitude") @db.Decimal(9, 6)
+  lunchInLatitude     Decimal?      @map("lunch_in_latitude") @db.Decimal(9, 6)
+  lunchInLongitude    Decimal?      @map("lunch_in_longitude") @db.Decimal(9, 6)
+  timeInDistanceM     Int?          @map("time_in_distance_m")
+  timeInFence         String?       @map("time_in_fence") @db.VarChar(4)
+  timeInPlaceName     String?       @map("time_in_place_name")
+  timeOutDistanceM    Int?          @map("time_out_distance_m")
+  timeOutFence        String?       @map("time_out_fence") @db.VarChar(4)
+  timeOutPlaceName    String?       @map("time_out_place_name")
+
   /// One record per employee per day (corrections update it; see attendance_corrections).
   @@unique([employeeId, attendanceDate])
   @@index([organizationId, attendanceDate])
@@ -2783,6 +2800,14 @@ model AttendancePolicy {
   driverDutyMinutes           Int          @default(600) @map("driver_duty_minutes")
   driverOvertimeRate          Decimal      @default(100) @map("driver_overtime_rate") @db.Decimal(8, 2)
   driverOvertimeStepMinutes   Int          @default(30) @map("driver_overtime_step_minutes")
+  /// Attendance geofence (client, 8 Dec 2026): OFF, FLAG (allowed, shown as outside) or ENFORCE (not allowed
+  /// outside the range). Checked only for places that have a location set (geo_places). Range in metres.
+  geofenceMode                String       @default("ENFORCE") @map("geofence_mode") @db.VarChar(8)
+  geofenceRadiusM             Int          @default(200) @map("geofence_radius_m")
+  /// A place with no location set (or a place typed in): ALLOW (not checked) or BLOCK (needs a one-time permission).
+  geofenceUnknown             String       @default("ALLOW") @map("geofence_unknown") @db.VarChar(8)
+  /// Morning plans still not approved at this time are reminded to the approver (tracker S.No. 175).
+  planApprovalRemindAt        String       @default("11:00") @map("plan_approval_remind_at") @db.VarChar(5)
   /// Advance policy (tracker S.No. 142): checked before a request goes for approval. 0 / null = no limit.
   advanceMinServiceMonths     Int          @default(3) @map("advance_min_service_months")
   advanceMaxTimesSalary       Decimal?     @default(1) @map("advance_max_times_salary") @db.Decimal(5, 2)
@@ -2951,6 +2976,11 @@ model ClientVisit {
   endedAt        DateTime? @map("ended_at") @db.Timestamptz(3)
   endLatitude    Decimal?  @map("end_latitude") @db.Decimal(9, 6)
   endLongitude   Decimal?  @map("end_longitude") @db.Decimal(9, 6)
+  /// Geofence (8 Dec 2026): distance in metres to the client's nearest location at check-in / check-out, and IN / OUT.
+  startDistanceM Int?      @map("start_distance_m")
+  startFence     String?   @map("start_fence") @db.VarChar(4)
+  endDistanceM   Int?      @map("end_distance_m")
+  endFence       String?   @map("end_fence") @db.VarChar(4)
   createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
@@ -3133,6 +3163,8 @@ model DailyPlan {
   /// One-time automatic flags to the Team Lead (section 2 auto-flags).
   planFlaggedAt   DateTime? @map("plan_flagged_at") @db.Timestamptz(3)
   eodFlaggedAt    DateTime? @map("eod_flagged_at") @db.Timestamptz(3)
+  /// One-time reminder to the approver: plan sent but not approved by the set time (tracker S.No. 175).
+  approvalRemindedAt DateTime? @map("approval_reminded_at") @db.Timestamptz(3)
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -3632,6 +3664,14 @@ model ResumeSubmission {
   /// PENDING, DONE, FAILED or NONE (no readable text).
   profileStatus   String?   @map("profile_status") @db.VarChar(8)
   profileAt       DateTime? @map("profile_at") @db.Timestamptz(3)
+  /// Candidate details for the export (tracker S.No. 166): read from the resume, editable by HR / Admin.
+  address         String?   @db.VarChar(500)
+  qualification   String?   @db.VarChar(300)
+  workExperience  String?   @map("work_experience") @db.Text
+  currentCompany  String?   @map("current_company") @db.VarChar(200)
+  totalExperience String?   @map("total_experience") @db.VarChar(60)
+  /// The name was taken from the resume as read (not typed by the uploader), so the AI reading may correct it.
+  nameFromResume  Boolean   @default(false) @map("name_from_resume")
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -3860,6 +3900,10 @@ model AccessRestriction {
   /// staff member or client added later starts hidden from this scope (added to the hidden list on creation).
   manualEmployees   Boolean  @default(false) @map("manual_employees")
   manualClients     Boolean  @default(false) @map("manual_clients")
+  /// One person's "Select manually" lists (client, 8 Dec 2026): the ticked ones. A ticked staff member / client
+  /// outside the person's own line is given to them (session.ts → ctx.grantedEmployeeIds / grantedClientIds).
+  shownEmployeeIds  String[] @default([]) @map("shown_employee_ids")
+  shownClientIds    String[] @default([]) @map("shown_client_ids")
   updatedById       String?  @map("updated_by_id") @db.Uuid
   createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -3868,4 +3912,64 @@ model AccessRestriction {
 
   @@unique([organizationId, scopeKind, scopeKey])
   @@map("access_restrictions")
+}
+
+/// A place where attendance may be marked (geofence, client 8 Dec 2026): the firm's own office (client_id
+/// null) or one location of a client (a client may have several, e.g. "Naraina", "Rohini"). Mark-in /
+/// mark-out and client check-in / check-out are checked against the place's range.
+model GeoPlace {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  clientId       String?  @map("client_id") @db.Uuid
+  name           String
+  address        String?  @db.Text
+  latitude       Decimal  @db.Decimal(9, 6)
+  longitude      Decimal  @db.Decimal(9, 6)
+  /// Range in metres; null = the firm's default (attendance_policies.geofence_radius_m).
+  radiusM        Int?     @map("radius_m")
+  createdById    String?  @map("created_by_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  client       Client?      @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, clientId])
+  @@map("geo_places")
+}
+
+/**
+ * One-time location permission (client, 8 Dec 2026): a mark refused by the geofence is kept here (BLOCKED);
+ * the person asks (PENDING); an administrator approves (APPROVED) or refuses (REJECTED), or allows a mark
+ * in advance. An approval lets exactly one mark of that kind on that day through (then USED).
+ * kind: MARK_IN, MARK_OUT, VISIT_IN (client check-in) or VISIT_OUT (client check-out).
+ */
+model GeofencePass {
+  id             String    @id @default(uuid(7)) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  employeeId     String    @map("employee_id") @db.Uuid
+  passDate       DateTime  @map("pass_date") @db.Date
+  kind           String    @db.VarChar(10)
+  status         String    @db.VarChar(10)
+  /// The place the refused mark was for, how far away it was, and where the device was.
+  placeName      String?   @map("place_name")
+  distanceM      Int?      @map("distance_m")
+  latitude       Decimal?  @db.Decimal(9, 6)
+  longitude      Decimal?  @db.Decimal(9, 6)
+  blockedReason  String?   @map("blocked_reason") @db.VarChar(300)
+  attempts       Int       @default(1)
+  reason         String?   @db.Text
+  requestedAt    DateTime? @map("requested_at") @db.Timestamptz(3)
+  decidedById    String?   @map("decided_by_id") @db.Uuid
+  decidedAt      DateTime? @map("decided_at") @db.Timestamptz(3)
+  decisionNote   String?   @map("decision_note") @db.Text
+  usedAt         DateTime? @map("used_at") @db.Timestamptz(3)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, status])
+  @@index([employeeId, passDate])
+  @@map("geofence_passes")
 }

@@ -46,3 +46,28 @@ export function MoveForm({ action, current, options }: { action: Act; current: s
     </ActionForm>
   );
 }
+
+type Details = { candidateName: string; candidatePhone: string | null; address: string | null; qualification: string | null; totalExperience: string | null; currentCompany: string | null; workExperience: string | null; currentLocation: string | null; currentCtc: string | null; expectedCtc: string | null; noticePeriod: string | null };
+
+/** Candidate details for the export (tracker S.No. 166): read from the resume / reply, corrected by HR / Admin. */
+export function CandidateDetailsForm({ action, d }: { action: (p: FormState, fd: FormData) => Promise<FormState>; d: Details }) {
+  const v = (x: string | null) => x ?? "";
+  return (
+    <ActionForm action={action} className="space-y-3">
+      <div className="grid gap-3 sm:grid-cols-2">
+        <TextField label="Candidate name" name="candidateName" required defaultValue={d.candidateName} />
+        <TextField label="Mobile" name="candidatePhone" defaultValue={v(d.candidatePhone)} />
+        <TextField label="Qualification" name="qualification" defaultValue={v(d.qualification)} className="sm:col-span-2" />
+        <TextField label="Total experience (years)" name="totalExperience" defaultValue={v(d.totalExperience)} placeholder="e.g. 3.5 yrs / Fresher" />
+        <TextField label="Current / last company" name="currentCompany" defaultValue={v(d.currentCompany)} />
+        <TextField label="Current location" name="currentLocation" defaultValue={v(d.currentLocation)} />
+        <TextField label="Notice period" name="noticePeriod" defaultValue={v(d.noticePeriod)} />
+        <TextField label="Current CTC" name="currentCtc" defaultValue={v(d.currentCtc)} />
+        <TextField label="Expected CTC" name="expectedCtc" defaultValue={v(d.expectedCtc)} />
+      </div>
+      <TextArea label="Address" name="address" rows={2} defaultValue={v(d.address)} />
+      <TextArea label="Work experience (company & duration)" name="workExperience" rows={3} defaultValue={v(d.workExperience)} />
+      <SubmitButton>Save details</SubmitButton>
+    </ActionForm>
+  );
+}

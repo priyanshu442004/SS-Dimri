@@ -50,11 +50,10 @@ export async function accessScopes(ctx: AppContext) {
   return { roles, teams, people };
 }
 
-/** The staff members and clients the form lists, and what this scope hides now. */
 /**
- * What one person could see by their role and line, before any access rule (8 Dec 2026): the employee page
- * lists only these, so every client or staff member ticked there is one they really get to see.
- * Null for anyone who sees the whole firm, or when the person is not found.
+ * What one person sees by their role and line, before any access rule (8 Dec 2026). The employee page lists
+ * every client and staff member of the firm and marks these "in their line"; one ticked outside it is given
+ * to them by name (shown_*_ids). Null when the person is not found.
  */
 async function reachOf(ctx: AppContext, membershipId: string): Promise<{ employees: Prisma.EmployeeWhereInput; clients: Prisma.ClientWhereInput } | null> {
   const m = await prisma.organizationMembership.findFirst({
@@ -74,6 +73,8 @@ async function reachOf(ctx: AppContext, membershipId: string): Promise<{ employe
     employee: m.employee,
     hiddenEmployeeIds: [],
     hiddenClientIds: [],
+    grantedEmployeeIds: [],
+    grantedClientIds: [],
   } as AppContext;
   return { employees: employeeScope(as), clients: clientScope(as) };
 }
@@ -82,20 +83,28 @@ async function reachOf(ctx: AppContext, membershipId: string): Promise<{ employe
 export async function accessRule(ctx: AppContext, kind: ScopeKind, key: string) {
   mustManage(ctx);
   const org = ctx.organization.id;
+  // Every client and staff member of the firm is listed (client, 8 Dec 2026); for one person, the ones
+  // in their own line are marked.
   const reach = kind === "MEMBER" ? await reachOf(ctx, key) : null;
-  const [rule, employees, clients] = await Promise.all([
+  const empWhere: Prisma.EmployeeWhereInput = { organizationId: org, employmentStatus: { not: "EXITED" }, approvalStatus: { not: "REJECTED" } };
+  const clientWhere: Prisma.ClientWhereInput = { organizationId: org, status: { in: ["ACTIVE", "ON_HOLD", "PENDING_APPROVAL"] } };
+  const [rule, employees, clients, lineEmployees, lineClients] = await Promise.all([
     prisma.accessRestriction.findUnique({ where: { organizationId_scopeKind_scopeKey: { organizationId: org, scopeKind: kind, scopeKey: key } } }),
     prisma.employee.findMany({
-      where: { AND: [{ organizationId: org, employmentStatus: { not: "EXITED" }, approvalStatus: { not: "REJECTED" } }, reach?.employees ?? {}] },
+      where: empWhere,
       orderBy: [{ firstName: "asc" }, { lastName: "asc" }],
       select: { id: true, firstName: true, lastName: true, department: { select: { name: true } }, designation: { select: { name: true } } },
     }),
     prisma.client.findMany({
-      where: { AND: [{ organizationId: org, status: { in: ["ACTIVE", "ON_HOLD", "PENDING_APPROVAL"] } }, reach?.clients ?? {}] },
+      where: clientWhere,
       orderBy: { tradeName: "asc" },
       select: { id: true, tradeName: true, clientCode: true, status: true },
     }),
+    reach ? prisma.employee.findMany({ where: { AND: [empWhere, reach.employees] }, select: { id: true } }) : null,
+    reach ? prisma.client.findMany({ where: { AND: [clientWhere, reach.clients] }, select: { id: true } }) : null,
   ]);
+  const inLineE = lineEmployees ? new Set(lineEmployees.map((x) => x.id)) : null;
+  const inLineC = lineClients ? new Set(lineClients.map((x) => x.id)) : null;
   return {
     hiddenEmployeeIds: rule?.hiddenEmployeeIds ?? [],
     hiddenClientIds: rule?.hiddenClientIds ?? [],
@@ -103,8 +112,10 @@ export async function accessRule(ctx: AppContext, kind: ScopeKind, key: string) 
     manualEmployees: !!rule && (rule.manualEmployees || rule.hiddenEmployeeIds.length > 0),
     manualClients: !!rule && (rule.manualClients || rule.hiddenClientIds.length > 0),
     updatedAt: rule?.updatedAt ?? null,
-    employees: employees.map((e) => ({ id: e.id, label: `${e.firstName} ${e.lastName ?? ""}`.trim(), hint: [e.designation?.name, e.department?.name].filter(Boolean).join(" · "), group: e.department?.name ?? "No team" })),
-    clients: clients.map((c) => ({ id: c.id, label: c.tradeName, hint: [c.clientCode, c.status === "ON_HOLD" ? "On hold" : c.status === "PENDING_APPROVAL" ? "Pending approval" : null].filter(Boolean).join(" · "), group: "" })),
+    /** For one person: how many of each list are in their own line (null for a role / team rule). */
+    lineCounts: inLineE && inLineC ? { employees: inLineE.size, clients: inLineC.size } : null,
+    employees: employees.map((e) => ({ id: e.id, label: `${e.firstName} ${e.lastName ?? ""}`.trim(), hint: [e.designation?.name, e.department?.name].filter(Boolean).join(" · "), group: e.department?.name ?? "No team", inLine: inLineE ? inLineE.has(e.id) : undefined })),
+    clients: clients.map((c) => ({ id: c.id, label: c.tradeName, hint: [c.clientCode, c.status === "ON_HOLD" ? "On hold" : c.status === "PENDING_APPROVAL" ? "Pending approval" : null].filter(Boolean).join(" · "), group: "", inLine: inLineC ? inLineC.has(c.id) : undefined })),
   };
 }
 
@@ -135,7 +146,13 @@ export async function saveAccessRule(ctx: AppContext, kind: ScopeKind, key: stri
   const hiddenEmployeeIds = emps.map((e) => e.id).filter((id) => !showE.has(id));
   const hiddenClientIds = clients.map((c) => c.id).filter((id) => !showC.has(id));
   const shown = { employees: emps.length - hiddenEmployeeIds.length, clients: clients.length - hiddenClientIds.length };
-  const data = { hiddenEmployeeIds, hiddenClientIds, manualEmployees: v.manualEmployees, manualClients: v.manualClients, updatedById: ctx.user.id };
+  // For one person the ticked ones are also kept as given to them (even outside their line, 8 Dec 2026).
+  const member = kind === "MEMBER";
+  const data = {
+    hiddenEmployeeIds, hiddenClientIds, manualEmployees: v.manualEmployees, manualClients: v.manualClients, updatedById: ctx.user.id,
+    shownEmployeeIds: member && v.manualEmployees ? emps.map((e) => e.id).filter((id) => showE.has(id)) : [],
+    shownClientIds: member && v.manualClients ? clients.map((c) => c.id).filter((id) => showC.has(id)) : [],
+  };
   const where = { organizationId_scopeKind_scopeKey: { organizationId: org, scopeKind: kind, scopeKey: key } };
   await prisma.$transaction(async (tx) => {
     if (!v.manualEmployees && !v.manualClients) await tx.accessRestriction.deleteMany({ where: { organizationId: org, scopeKind: kind, scopeKey: key } });

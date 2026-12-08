@@ -29,6 +29,10 @@ import {
 import { ContactForm, DetailsForm, DocumentForm, EngagementForm, GstinDetailsForm, GstinForm, PortalInviteForm, ResetLinkForm, RepresentativeForm, TransitionForm } from "./forms";
 import { gstinLabel, gstState } from "@/lib/domain/gst-state";
 import { PasswordReveal } from "./password-reveal";
+import { GeoPlaces } from "@/components/geo-places";
+import { listPlaces } from "@/lib/services/geofence";
+import { getPolicy } from "@/lib/services/office-rules";
+import { removePlaceAction, savePlaceAction } from "../../geo-actions";
 import { revealClientPasswordAction } from "../actions";
 
 const TABS = ["overview", "details", "registration", "services", "documents", "portal", "activity"] as const;
@@ -353,6 +357,7 @@ async function Overview({ c, role, edit, viewAll, seePasswords, basis, groupMate
         </Card>
       </div>
       <div className="space-y-6">
+        <ClientLocations clientId={c.id} canEdit={edit} name={c.tradeName} />
         <Card title="Registration status">
           <div className="space-y-2 text-sm">
             <p className="flex items-center gap-2">Status: <StatusBadge status={c.status} label={c.status === "INACTIVE" ? "Discontinued" : undefined} /></p>
@@ -559,6 +564,19 @@ async function ActivityTab({ clientId, organizationId }: { clientId: string; org
           ))}
         </ol>
       )}
+    </Card>
+  );
+}
+
+/** Where staff may mark attendance / check in at this client (geofence, client feedback 8 Dec 2026). */
+async function ClientLocations({ clientId, canEdit, name }: { clientId: string; canEdit: boolean; name: string }) {
+  const ctx = await requireCapability("clients.use");
+  const [places, policy] = await Promise.all([listPlaces(ctx, clientId), getPolicy(ctx.organization.id)]);
+  if (!places.length && !canEdit) return null;
+  return (
+    <Card title={`Locations for attendance (${places.length})`}>
+      <p className="mb-3 text-xs text-muted">Staff marking in, out or checking in at {name} must be within the range of one of these{policy.row.geofenceMode === "FLAG" ? " (outside is allowed but flagged)" : policy.row.geofenceMode === "OFF" ? " — the location check is switched off in Settings" : ""}.</p>
+      <GeoPlaces places={places} defaultRadiusM={policy.row.geofenceRadiusM} canEdit={canEdit} saveAction={savePlaceAction.bind(null, clientId)} removeAction={removePlaceAction} noun="this client" />
     </Card>
   );
 }

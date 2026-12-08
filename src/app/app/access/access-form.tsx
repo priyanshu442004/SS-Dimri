@@ -5,7 +5,7 @@ import { clsx } from "clsx";
 import { Search } from "lucide-react";
 import { ActionForm, SubmitButton, type FormState } from "@/components/form";
 
-type Item = { id: string; label: string; hint: string; group: string };
+type Item = { id: string; label: string; hint: string; group: string; /** For one person: in their own line (role / team line). */ inLine?: boolean };
 type Act = (p: FormState, fd: FormData) => Promise<FormState>;
 type Mode = "ALL" | "MANUAL";
 
@@ -27,6 +27,8 @@ function Picker({ title, noun, modeName, showName, items, initialHidden, initial
   // Only the ticked ones are sent; everything else in the firm is hidden from them.
   const show = mode === "MANUAL" ? [...picked] : [];
   const group = `${modeName}-choice`;
+  const lineItems = items.filter((i) => i.inLine);
+  const forPerson = items.some((i) => i.inLine !== undefined);
 
   return (
     <fieldset className="flex min-w-0 flex-col rounded-xl border border-line bg-surface" data-testid={`picker-${modeName}`}>
@@ -43,7 +45,7 @@ function Picker({ title, noun, modeName, showName, items, initialHidden, initial
             <input type="radio" name={group} value={m} checked={mode === m} onChange={() => setMode(m)} className="mt-0.5 accent-ink" />
             <span>
               <span className="block font-medium text-ink">{m === "ALL" ? "Select All" : "Select Manually"}</span>
-              <span className="block text-[11px] text-muted">{m === "ALL" ? `Sees every ${noun.replace(/s$/, "")} their role allows` : `Sees only the ${noun} you tick below`}</span>
+              <span className="block text-[11px] text-muted">{m === "ALL" ? (forPerson ? `Sees the ${noun} of their role and line (${lineItems.length})` : `Sees every ${noun.replace(/s$/, "")} their role allows`) : `Sees only the ${noun} you tick below${forPerson ? " (any of the firm)" : ""}`}</span>
             </span>
           </label>
         ))}
@@ -57,7 +59,10 @@ function Picker({ title, noun, modeName, showName, items, initialHidden, initial
               <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted" aria-hidden />
               <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" aria-label={`Search ${noun}`} className="h-8 w-full rounded-md border border-line bg-surface pl-8 pr-2 text-sm" />
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
+              {forPerson && lineItems.length > 0 && (
+                <button type="button" onClick={() => update((s) => lineItems.forEach((i) => s.add(i.id)))} className="h-8 rounded-md border border-line bg-surface px-2 text-xs font-medium text-brand-700 hover:bg-subtle">Tick their line ({lineItems.length})</button>
+              )}
               <button type="button" onClick={() => update((s) => shown.forEach((i) => s.add(i.id)))} className="h-8 rounded-md border border-line bg-surface px-2 text-xs font-medium text-brand-700 hover:bg-subtle">Select All{needle ? " shown" : ""}</button>
               <button type="button" onClick={() => update((s) => shown.forEach((i) => s.delete(i.id)))} className="h-8 rounded-md border border-line bg-surface px-2 text-xs font-medium text-ink hover:bg-subtle">Unselect All{needle ? " shown" : ""}</button>
             </div>
@@ -69,7 +74,7 @@ function Picker({ title, noun, modeName, showName, items, initialHidden, initial
                 <label className={clsx("flex cursor-pointer items-center gap-2.5 px-3 py-1.5 hover:bg-subtle/60", picked.has(i.id) && "bg-brand-50/40")}>
                   <input type="checkbox" className="size-4 accent-ink" checked={picked.has(i.id)} onChange={(e) => update((s) => (e.target.checked ? s.add(i.id) : s.delete(i.id)))} aria-label={i.label} />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-ink">{i.label}</span>
+                    <span className="flex items-center gap-1.5 truncate text-ink">{i.label}{i.inLine && <span className="shrink-0 rounded bg-ok-bg px-1 text-[10px] font-medium text-ok">In their line</span>}</span>
                     {i.hint && <span className="block truncate text-[11px] text-muted">{i.hint}</span>}
                   </span>
                 </label>
@@ -96,8 +101,8 @@ export function AccessForm({ action, kind, scopeKey, employees, clients, hiddenE
       <input type="hidden" name="kind" value={kind} />
       <input type="hidden" name="key" value={scopeKey} />
       <div className={clsx("grid gap-4", !stacked && "lg:grid-cols-2")}>
-        <Picker title="Select Clients" noun="clients" modeName="clientMode" showName="showClient" items={clients} initialHidden={hiddenClientIds} initialManual={manualClients} note={person ? `Listed: the ${clients.length} clients ${person} can see under their role and team line. For another client, allot it in Team allocation first.` : undefined} />
-        <Picker title="Select Staff" noun="staff members" modeName="staffMode" showName="showEmployee" items={employees} initialHidden={hiddenEmployeeIds} initialManual={manualEmployees} note={person ? `Listed: the ${employees.length} staff members in ${person}’s line (or the whole firm if their role sees everyone).` : undefined} />
+        <Picker title="Select Clients" noun="clients" modeName="clientMode" showName="showClient" items={clients} initialHidden={hiddenClientIds} initialManual={manualClients} note={person ? `All ${clients.length} clients of the firm are listed; “In their line” = the clients ${person} sees now by role and team line. Whatever you tick is exactly what ${person} sees — a client outside their line is given to them too.` : undefined} />
+        <Picker title="Select Staff" noun="staff members" modeName="staffMode" showName="showEmployee" items={employees} initialHidden={hiddenEmployeeIds} initialManual={manualEmployees} note={person ? `All ${employees.length} staff members of the firm are listed; “In their line” = the people ${person} sees now. Whatever you tick is exactly what ${person} sees in the staff lists — ticking someone outside their line does not make ${person} their Team Lead.` : undefined} />
       </div>
       <div className="flex flex-wrap items-center justify-end gap-3">
         <span className="text-xs text-muted">With Select Manually, a client or staff member added later stays unticked until you tick it here.</span>

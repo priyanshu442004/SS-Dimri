@@ -194,12 +194,19 @@ export async function submitResume(ctx: AppContext, files: File[], v: z.infer<ty
   const earlier = await prisma.resumeSubmission.findFirst({
     where: { organizationId: ctx.organization.id, candidateEmail: { equals: email, mode: "insensitive" } },
     orderBy: { createdAt: "desc" },
-    select: { createdAt: true, mailStatus: true, mailedAt: true, uploadedBy: { select: { name: true } } },
+    select: { ref: true, createdAt: true, mailStatus: true, mailedAt: true, uploadedBy: { select: { name: true } } },
   });
+  // Same person under another address (tracker S.No. 166): the same mobile number warns as well.
+  const samePhone = !earlier && scan.phone
+    ? await prisma.resumeSubmission.findFirst({ where: { organizationId: ctx.organization.id, candidatePhone: scan.phone }, orderBy: { createdAt: "desc" }, select: { ref: true, candidateName: true, candidateEmail: true, createdAt: true } })
+    : null;
   const recentlyMailed = earlier?.mailStatus === "SENT" && earlier.mailedAt && Date.now() - earlier.mailedAt.getTime() < REMAIL_DAYS * 86400_000;
   if (earlier && !v.confirmed) {
     const by = canManageCareers(ctx) && earlier.uploadedBy ? ` by ${earlier.uploadedBy.name}` : "";
-    throw new ConfirmRequired(`${email} was already uploaded on ${formatDate(earlier.createdAt)}${by}. Save this resume as well?${recentlyMailed ? " The candidate was emailed then, so the email will not be sent again." : ""}`);
+    throw new ConfirmRequired(`Duplicate candidate: ${email} was already uploaded on ${formatDate(earlier.createdAt)}${by} (${earlier.ref}). Save this resume as well?${recentlyMailed ? " The candidate was emailed then, so the email will not be sent again." : ""}`);
+  }
+  if (samePhone && !v.confirmed) {
+    throw new ConfirmRequired(`Duplicate candidate? The mobile ${scan.phone} is already on ${samePhone.candidateName}'s resume (${samePhone.ref}, ${samePhone.candidateEmail}, uploaded ${formatDate(samePhone.createdAt)}). Save this resume as well?`);
   }
   if (!underLimit(ctx.user.id)) throw new BusinessRuleError("You have uploaded many resumes in the last hour. Please wait a while and try again.");
 
@@ -212,7 +219,9 @@ export async function submitResume(ctx: AppContext, files: File[], v: z.infer<ty
     const s = await tx.resumeSubmission.create({
       data: {
         organizationId: ctx.organization.id, ref, fileId: stored.id, candidateName: v.candidateName, candidateEmail: email,
-        candidatePhone: scan.phone, emailSource: source, emailsFound: scan.candidates.map((c) => c.email),
+        candidatePhone: scan.phone, emailSource: source,
+        // Taken as read from the resume (not typed): the AI reading may correct a wrong name (S.No. 166).
+        nameFromResume: !!scan.name && v.candidateName.trim().toLowerCase() === scan.name.toLowerCase(), emailsFound: scan.candidates.map((c) => c.email),
         referredBy: v.referredBy, referrerName, uploadedById: ctx.user.id, positionId: position.id,
         referrerPhone: other ? (v.referrerPhone ?? null) : null, referrerAddress: other ? (v.referrerAddress ?? null) : null, referrerOther: other ? (v.referrerOther ?? null) : null,
         mailStatus: recentlyMailed ? "SKIPPED" : "PENDING",
@@ -360,6 +369,46 @@ export async function updateResume(ctx: AppContext, id: string, v: z.infer<typeo
   });
 }
 
+// ---------------------------------------------------------------- candidate details (S.No. 166)
+
+const optText = (max: number) => z.string().trim().max(max).optional().transform((s) => (s ? s : null));
+export const detailsSchema = z.object({
+  candidateName: z.string({ error: "Enter the candidate's name" }).trim().min(2, "Enter the candidate's name").max(200),
+  candidatePhone: z.string().trim().max(20).optional().transform((s) => (s ? s.replace(/[\s-]/g, "") : null)),
+  address: optText(500), qualification: optText(300), totalExperience: optText(60), currentCompany: optText(200), workExperience: optText(4000),
+  currentLocation: optText(200), currentCtc: optText(200), expectedCtc: optText(200), noticePeriod: optText(200),
+});
+
+/** HR / Admin correct the candidate's details (read from the resume or the reply). */
+export async function updateCandidateDetails(ctx: AppContext, id: string, v: z.infer<typeof detailsSchema>) {
+  mustManage(ctx);
+  await ownSubmission(ctx, id);
+  await prisma.$transaction(async (tx) => {
+    await tx.resumeSubmission.update({ where: { id }, data: { ...v, nameFromResume: false } });
+    await audit(tx, ctx, "careers.details_edited", "resume_submission", id, { fields: Object.keys(v).filter((k) => v[k as keyof typeof v]) });
+  });
+}
+
+/**
+ * Other resumes of the same person (same email or mobile) for each of these, by ref (tracker S.No. 166:
+ * "CV-TJY4VR and CV-HG4R5V are the same person").
+ */
+export async function duplicatesOf(organizationId: string, rows: { id: string; candidateEmail: string; candidatePhone: string | null }[]): Promise<Map<string, string[]>> {
+  const emails = [...new Set(rows.map((r) => r.candidateEmail.toLowerCase()))];
+  const phones = [...new Set(rows.map((r) => r.candidatePhone).filter((p): p is string => !!p))];
+  if (!rows.length) return new Map();
+  const others = await prisma.resumeSubmission.findMany({
+    where: { organizationId, OR: [{ candidateEmail: { in: emails, mode: "insensitive" } }, ...(phones.length ? [{ candidatePhone: { in: phones } }] : [])] },
+    select: { id: true, ref: true, candidateEmail: true, candidatePhone: true },
+  });
+  const out = new Map<string, string[]>();
+  for (const r of rows) {
+    const refs = others.filter((o) => o.id !== r.id && (o.candidateEmail.toLowerCase() === r.candidateEmail.toLowerCase() || (!!r.candidatePhone && o.candidatePhone === r.candidatePhone))).map((o) => o.ref);
+    if (refs.length) out.set(r.id, refs);
+  }
+  return out;
+}
+
 export const moveSchema = z.object({ positionId: z.uuid({ error: "Choose the position" }) });
 
 /**
@@ -471,13 +520,14 @@ export async function resumeDetail(ctx: AppContext, id: string) {
     },
   });
   if (!s) return null;
-  if (!admin) return { ...s, replies: [], admin, attempts: [], email: resumeAckEmail({ name: s.candidateName, firm: firmDisplayName(s.organization.tradeName), ref: s.ref, position: s.position?.title }), replyTo: null };
+  const duplicates = (await duplicatesOf(ctx.organization.id, [s])).get(s.id) ?? [];
+  if (!admin) return { duplicates, ...s, replies: [], admin, attempts: [], email: resumeAckEmail({ name: s.candidateName, firm: firmDisplayName(s.organization.tradeName), ref: s.ref, position: s.position?.title }), replyTo: null };
   const attempts = await prisma.emailOutbox.findMany({
     where: { organizationId: ctx.organization.id, template: { in: ["careers.resume_ack", "careers.follow_up"] }, toEmail: { in: [...new Set([s.candidateEmail, s.mailTo ?? s.candidateEmail])], mode: "insensitive" }, createdAt: { gte: s.createdAt } },
     orderBy: { createdAt: "desc" }, take: 20, select: { id: true, template: true, toEmail: true, status: true, error: true, createdAt: true },
   });
   const email = resumeAckEmail({ name: s.candidateName, firm: firmDisplayName(s.organization.tradeName), ref: s.ref, position: s.position?.title });
-  return { ...s, admin, attempts, email, replyTo: careersMailbox()?.address ?? null };
+  return { ...s, duplicates, admin, attempts, email, replyTo: careersMailbox()?.address ?? null };
 }
 
 /**

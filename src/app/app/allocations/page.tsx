@@ -244,14 +244,31 @@ export default async function AllocationsPage({ searchParams }: PageProps<"/app/
                         // Sunday is off unless the person is planned at a client that works on Sunday (tracker S.No. 109).
                         const sunday = d.getUTCDay() === 0 && av.level === "free";
                         const at = spans.filter((s) => s.startDate <= d && (s.endDate ?? d) >= d && isPlannedOn(s, d)).map((s) => s.clientName);
-                        const label = onLeave ? "Leave" : sunday ? "Sun" : av.level === "free" ? "Free" : av.level === "busy" ? "Busy" : `${formatHours(av.first)}+${formatHours(av.second)}`;
-                        const full = onLeave ? "On approved leave" : sunday ? "Sunday" : `First half ${formatHours(av.first)} of ${formatHours(capacity.first)} h, second half ${formatHours(av.second)} of ${formatHours(capacity.second)} h${at.length ? ` — ${at.join(", ")}` : ""}`;
+                        // 8 Dec 2026: a part-booked day shows the hours still free; the hover spells out booked vs free per half.
+                        const dayCap = capacity.first + capacity.second;
+                        const booked = Math.min(dayCap, av.first + av.second);
+                        const left = Math.max(0, dayCap - booked);
+                        const label = onLeave ? "Leave" : sunday ? "Sun" : av.level === "free" ? "Free" : av.level === "busy" ? "Busy" : `${formatHours(Math.floor(left * 10) / 10)}h free`;
+                        const when = `${e.firstName} ${e.lastName ?? ""}`.trim() + ` · ${d.toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" })}`;
+                        const full = onLeave
+                          ? `${when}\nOn approved leave`
+                          : sunday
+                            ? `${when}\nSunday (off)`
+                            : av.level === "free"
+                              ? `${when}\nFree all day: nothing allocated (${formatHours(dayCap)} h available)`
+                              : [
+                                  when,
+                                  av.level === "busy" ? `Fully booked: ${formatHours(av.first + av.second)} h of ${formatHours(dayCap)} h` : `Booked ${formatHours(booked)} h of ${formatHours(dayCap)} h, free ${formatHours(left)} h`,
+                                  `First half (before lunch): ${formatHours(av.first)} h booked of ${formatHours(capacity.first)} h`,
+                                  `Second half (after lunch): ${formatHours(av.second)} h booked of ${formatHours(capacity.second)} h`,
+                                  at.length ? `Clients: ${at.join(", ")}` : "",
+                                ].filter(Boolean).join("\n");
                         return (
                           <td key={d.toISOString()} className="px-0.5 py-1">
                             <span
                               title={full}
                               className={clsx(
-                                "block rounded px-0.5 py-1 text-center text-[11px] font-medium",
+                                "block cursor-help whitespace-nowrap rounded px-0.5 py-1 text-center text-[11px] font-medium",
                                 onLeave ? "bg-info-bg text-info" : sunday ? "bg-subtle text-muted" : av.level === "free" ? "bg-ok-bg text-ok" : av.level === "partial" ? "bg-warn-bg text-warn" : "bg-[#fbe3c9] text-warn",
                               )}
                             >
@@ -266,7 +283,7 @@ export default async function AllocationsPage({ searchParams }: PageProps<"/app/
               </tbody>
             </table>
           </div>
-          <p className="border-t border-line px-3 py-2 text-xs text-muted">Green = free, orange = hours booked (first half + second half), blue = approved leave. Only the days a person is planned at a client count (week days and visit days). Hover a day to see the clients. The first half has {formatHours(capacity.first)} h and the second half {formatHours(capacity.second)} h, from the firm&apos;s timing policy.</p>
+          <p className="border-t border-line px-3 py-2 text-xs text-muted"><b>Free</b> = nothing allocated, <b>Busy</b> = the whole day is booked, <b>“3.5h free”</b> = partly booked, with that many hours still free, <b>Leave</b> = approved leave. Only the days a person is planned at a client count (week days and visit days). Hover a day to see the hours booked before and after lunch, and the clients. The first half has {formatHours(capacity.first)} h and the second half {formatHours(capacity.second)} h, from the firm&apos;s timing policy.</p>
         </Card>
       )}
 

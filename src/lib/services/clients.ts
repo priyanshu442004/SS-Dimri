@@ -32,7 +32,10 @@ import { hideFromManualRules } from "./access-restrictions";
  */
 export function clientScope(ctx: AppContext): Prisma.ClientWhereInput {
   const hide = ctx.hiddenClientIds ?? [];
-  const scope = clientScopeBase(ctx);
+  const grant = ctx.grantedClientIds ?? [];
+  const base = clientScopeBase(ctx);
+  // Clients ticked for this person by name are theirs to see as well (8 Dec 2026).
+  const scope: Prisma.ClientWhereInput = grant.length ? { OR: [base, { organizationId: ctx.organization.id, id: { in: grant } }] } : base;
   return hide.length ? { AND: [scope, { id: { notIn: hide } }] } : scope;
 }
 

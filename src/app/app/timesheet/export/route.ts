@@ -8,6 +8,7 @@ import { can } from "@/lib/permissions";
 import { timesheetReviewers } from "@/lib/services/timesheet-report";
 import { getContext } from "@/lib/session";
 import { xlsxResponse } from "@/lib/xlsx";
+import { hoursUtilisation } from "@/lib/services/hours-utilisation";
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const UUID = /^[0-9a-f-]{36}$/i;
@@ -71,8 +72,19 @@ export async function GET(request: Request) {
       e.reviewedBy?.name ?? "",
     ];
   });
+  // Available vs utilised hours per person per day (client feedback, 8 Dec 2026).
+  const hours = await hoursUtilisation(ctx, from, to, employee);
+  const h = (m: number) => Math.round((m / 60) * 100) / 100;
   return xlsxResponse(`team-daily-work-log-${from}-to-${to}.xlsx`, [
     { name: "Daily Log", title: `${ctx.organization.tradeName} · Team Daily Work Log · ${from} to ${to}`, rows: [header, ...rows] },
+    {
+      name: "Hours",
+      title: `${ctx.organization.tradeName} · Available vs Utilised Hours · ${from} to ${to}`,
+      rows: [
+        ["Date", "Team Member", "Attendance", "Available (Hrs)", "Utilised (Hrs)", "Unutilised (Hrs)", "Over (Hrs)", "Utilisation %", "Entries"],
+        ...hours.rows.map((r) => [dateOnly(r.date), r.name, r.attendance === "PRESENT" ? "Present" : r.attendance === "HALF_DAY" ? "Half day" : "Not marked present", h(r.available), h(r.utilised), h(r.remaining), h(r.over), r.percent, r.entries]),
+      ],
+    },
   ]);
 }
 

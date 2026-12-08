@@ -30,6 +30,7 @@ export const MESSAGE_EVENTS: { key: string; label: string; group: string }[] = [
   { key: "daily_plan.missing", label: "Morning plan not sent", group: "Plan & timesheet" },
   { key: "daily_plan.eod_missing", label: "EOD report not filed", group: "Plan & timesheet" },
   { key: "daily_plan.escalated", label: "Missing EOD escalated", group: "Plan & timesheet" },
+  { key: "daily_plan.approval_pending", label: "Morning plan waiting for approval (to the approver)", group: "Plan & timesheet" },
   { key: "allocation.created", label: "Allocated to a client", group: "Clients & work" },
   { key: "pending.assigned", label: "Pending item given", group: "Clients & work" },
   { key: "compliance.reminder", label: "Compliance due reminder", group: "Clients & work" },

@@ -67,18 +67,21 @@ function GeoForm({ action, children, resetOnSuccess, className, onSuccess }: {
     }
     const lat = form.elements.namedItem("latitude") as HTMLInputElement;
     const lng = form.elements.namedItem("longitude") as HTMLInputElement;
+    const acc = form.elements.namedItem("accuracy") as HTMLInputElement;
     if (!("geolocation" in navigator)) return form.requestSubmit();
     setLocating(true);
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         lat.value = pos.coords.latitude.toFixed(6);
         lng.value = pos.coords.longitude.toFixed(6);
+        acc.value = String(Math.round(pos.coords.accuracy ?? 0));
         setLocating(false);
         form.requestSubmit();
       },
       () => {
         lat.value = "";
         lng.value = "";
+        acc.value = "";
         setLocating(false);
         form.requestSubmit();
       },
@@ -90,6 +93,7 @@ function GeoForm({ action, children, resetOnSuccess, className, onSuccess }: {
     <form ref={ref} onSubmit={onSubmit} noValidate className={clsx("space-y-3", className)}>
       <input type="hidden" name="latitude" />
       <input type="hidden" name="longitude" />
+      <input type="hidden" name="accuracy" />
       <ErrorsContext.Provider value={state.fieldErrors}>
         <GeoContext.Provider value={{ busy: pending || locating, locating, submit }}>{children}</GeoContext.Provider>
       </ErrorsContext.Provider>
@@ -200,7 +204,14 @@ export function LunchButton({ action, kind }: { action: Act; kind: "out" | "in" 
       onClick={() =>
         start(async () => {
           try {
-            const r = await action({}, new FormData());
+            // The map location at lunch is sent when the device gives it quickly; lunch never waits on it.
+            const fd = new FormData();
+            const pos = await new Promise<GeolocationPosition | null>((resolve) => {
+              if (!("geolocation" in navigator)) return resolve(null);
+              navigator.geolocation.getCurrentPosition(resolve, () => resolve(null), { enableHighAccuracy: true, timeout: 8_000, maximumAge: 60_000 });
+            });
+            if (pos) { fd.set("latitude", pos.coords.latitude.toFixed(6)); fd.set("longitude", pos.coords.longitude.toFixed(6)); }
+            const r = await action({}, fd);
             toast(r.message ?? "Saved.", r.ok === false ? "error" : "success");
           } catch {
             toast("Could not save. Please try again, or reload the page if it keeps happening.", "error");

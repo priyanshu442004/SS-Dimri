@@ -18,6 +18,7 @@ import { sendBirthdayWishAction } from "./birthday-actions";
 import { signOutAction } from "./account-actions";
 import { navFor } from "./nav";
 import { AppShell } from "./shell";
+import { exceptionScope } from "@/lib/services/exception-reports";
 
 export default async function AppLayout({ children }: LayoutProps<"/app">) {
   const ctx = await requireContext();
@@ -36,12 +37,15 @@ export default async function AppLayout({ children }: LayoutProps<"/app">) {
     badges["/app/utility-bills"] = mine.toPay.length + mine.toVerify.length;
   }
 
+  // Exception reports in the menu for Team Leads and administrators (8 Dec 2026).
+  const lead = !awaiting && ctx.role !== "CLIENT" && !!(await exceptionScope(ctx).catch(() => null));
+
   // Administrators get a birthday pop-up once a day when someone's birthday is today (client, 4 Dec 2026).
   const birthdays = !awaiting && can(ctx, "org.manage") ? await birthdaysToday(ctx).catch(() => []) : [];
 
   return (
     <AppShell
-      nav={navFor(ctx, awaiting, !!ctx.employee, { bills })}
+      nav={navFor(ctx, awaiting, !!ctx.employee, { bills, lead })}
       badges={badges}
       orgName={ctx.organization.tradeName}
       userName={ctx.employee ? `${ctx.employee.firstName} ${ctx.employee.lastName ?? ""}`.trim() : ctx.user.name}

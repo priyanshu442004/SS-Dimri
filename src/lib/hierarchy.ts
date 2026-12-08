@@ -48,5 +48,8 @@ export async function lineIds(ctx: AppContext): Promise<string[]> {
  */
 export function employeeScope(ctx: AppContext): Prisma.EmployeeWhereInput {
   if (seesFirm(ctx, "employees.view")) return { organizationId: ctx.organization.id, ...notHidden(ctx) };
+  // Staff members ticked for this person by name are theirs to see as well (8 Dec 2026).
+  const grant = ctx.grantedEmployeeIds ?? [];
+  if (grant.length) return { organizationId: ctx.organization.id, AND: [{ OR: [{ id: ctx.employee?.id ?? NOBODY }, underMe(ctx.employee?.id ?? NOBODY), { id: { in: grant } }] }, notHidden(ctx)] };
   return { organizationId: ctx.organization.id, ...inLine(ctx) };
 }

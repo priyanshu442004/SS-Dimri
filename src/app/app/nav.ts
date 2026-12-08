@@ -25,6 +25,8 @@ const ITEMS: (NavItem & { cap?: Capability })[] = [
   { href: "/app/allocations/report", label: "Allocation reports", icon: "chart", section: "Work", cap: "allocations.view_all" },
   { href: "/app/tasks", label: "Tasks", icon: "list", section: "Work", cap: "tasks.use" },
   { href: "/app/timesheet", label: "Timesheet", icon: "clock", section: "Work", cap: "timesheet.fill_own" },
+  // Exception reports (8 Dec 2026): Team Leads and administrators only (extra.lead).
+  { href: "/app/exceptions", label: "Exception reports", icon: "alert", section: "Work", cap: "timesheet.fill_own" },
   { href: "/app/day-reports", label: "Day reports", icon: "file", section: "Work", cap: "dayreport.submit" },
   { href: "/app/pending", label: "Pending tracker", icon: "flag", section: "Work", cap: "pending.manage_own" },
   { href: "/app/attendance", label: "Attendance", icon: "calendar", section: "People", cap: "attendance.mark_own" },
@@ -42,14 +44,14 @@ const ITEMS: (NavItem & { cap?: Capability })[] = [
 /** Sidebar words start with a capital (client, 4 Dec 2026): "Fees & dues" → "Fees & Dues". "AI", "GST" stay as they are. */
 export const titleWords = (s: string) => s.replace(/(^|[\s/(-])(\p{Ll})/gu, (_, p: string, c: string) => p + c.toUpperCase());
 
-export function navFor(member: Member, awaitingApproval: boolean, hasEmployee: boolean, extra: { bills?: boolean } = {}): NavItem[] {
+export function navFor(member: Member, awaitingApproval: boolean, hasEmployee: boolean, extra: { bills?: boolean; lead?: boolean } = {}): NavItem[] {
   return navItems(member, awaitingApproval, hasEmployee, extra).map((i) => ({ ...i, label: titleWords(i.label), section: titleWords(i.section) }));
 }
 
-function navItems(member: Member, awaitingApproval: boolean, hasEmployee: boolean, extra: { bills?: boolean }): NavItem[] {
+function navItems(member: Member, awaitingApproval: boolean, hasEmployee: boolean, extra: { bills?: boolean; lead?: boolean }): NavItem[] {
   if (awaitingApproval) return [{ href: "/app/onboarding", label: "My onboarding", icon: "id", section: "Getting started" }];
   // Utility bills: also for anyone who is Maker, Checker or Owner of a bill.
-  const items = ITEMS.filter((i) => !i.cap || can(member, i.cap) || (i.href === "/app/utility-bills" && extra.bills));
+  const items = ITEMS.filter((i) => (i.href !== "/app/exceptions" || extra.lead) && (!i.cap || can(member, i.cap) || (i.href === "/app/utility-bills" && extra.bills)));
   const after = items.findIndex((i) => i.href === "/app/notifications") + 1;
   items.splice(after, 0, { href: "/app/profile", label: "My profile", icon: "id", section: "Overview" });
   if (hasEmployee) items.splice(after + 1, 0, { href: "/app/onboarding", label: "My employee record", icon: "file", section: "Overview" });

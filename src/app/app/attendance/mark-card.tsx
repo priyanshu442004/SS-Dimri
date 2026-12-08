@@ -128,6 +128,7 @@ export function MarkCard({ action, kind, showLateReason, labels, clients, defaul
       (pos) => {
         (form.elements.namedItem("latitude") as HTMLInputElement).value = pos.coords.latitude.toFixed(6);
         (form.elements.namedItem("longitude") as HTMLInputElement).value = pos.coords.longitude.toFixed(6);
+        (form.elements.namedItem("accuracy") as HTMLInputElement).value = String(Math.round(pos.coords.accuracy ?? 0));
         setLocating(false);
         form.requestSubmit();
       },
@@ -147,6 +148,7 @@ export function MarkCard({ action, kind, showLateReason, labels, clients, defaul
     <form ref={formRef} onSubmit={onSubmit} className="space-y-3">
       <input type="hidden" name="latitude" />
       <input type="hidden" name="longitude" />
+      <input type="hidden" name="accuracy" />
       <fieldset>
         <legend className="mb-1.5 text-sm font-medium">{kind === "in" ? "Where are you working today?" : "Where are you marking out from?"}</legend>
         {kind === "out" && <p className="-mt-1 mb-2 text-xs text-muted">Where you are now — it can be different from where you marked in.</p>}

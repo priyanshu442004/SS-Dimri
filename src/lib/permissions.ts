@@ -222,8 +222,10 @@ export const GRANTABLE_RIGHTS: { capability: Capability; label: string; group: s
   { capability: "services.manage", label: "Manage services & departments", group: "Other" },
   { capability: "assets.manage", label: "Manage the fixed assets register (issue / return)", group: "Other" },
   { capability: "utilities.manage", label: "Manage the utility bill tracker (add, import, see all bills)", group: "Other" },
-  { capability: "careers.manage", label: "See all resumes and candidates' replies (Careers)", group: "Other" },
-  { capability: "careers.export", label: "Download resume data to Excel (Careers)", group: "Other" },
+  // Careers (client, 8 Dec 2026): also set here, not only on the Careers page. "Upload resumes" is on for
+  // everyone by role and is switched off per person (REVOCABLE_RIGHTS), see the rights form.
+  { capability: "careers.export", label: "Download resume data to Excel", group: "Careers" },
+  { capability: "careers.manage", label: "See all resumes and candidates' replies (HR / Admin)", group: "Careers" },
   { capability: "reports.client", label: "Client reports", group: "Other" },
   { capability: "dues.manage", label: "Fees & dues", group: "Other" },
   { capability: "observations.manage", label: "Manage client observations", group: "Other" },

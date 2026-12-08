@@ -2,16 +2,22 @@
 
 import { useState } from "react";
 import { ActionForm, SubmitButton, type FormState } from "@/components/form";
-import { GRANTABLE_RIGHTS, MODULES, SUPPORT_STAFF_MODULES, can, type Capability, type ModuleKey, type Role } from "@/lib/permissions";
+import { GRANTABLE_RIGHTS, MODULES, REVOCABLE_RIGHTS, SUPPORT_STAFF_MODULES, can, type Capability, type ModuleKey, type Role } from "@/lib/permissions";
 
 type Act = (p: FormState, fd: FormData) => Promise<FormState>;
 
 const MODULE_LIST = Object.entries(MODULES) as [ModuleKey, string][];
 const GROUPS = [...new Set(GRANTABLE_RIGHTS.map((r) => r.group))];
+/** Rights everyone has by role that can be switched off for one person, shown in their group. */
+const REVOCABLE: { capability: Capability; label: string; group: string }[] = [
+  { capability: "careers.upload", label: "Upload resumes (on for everyone unless switched off)", group: "Careers" },
+];
 
 /** Module access (e.g. attendance and payroll only) and extra rights for one person. */
-export function RightsForm({ action, role, rights, restricted, modules, until = {}, today }: {
+export function RightsForm({ action, role, rights, restricted, modules, until = {}, today, revoked = [] }: {
   action: Act; role: Role; rights: string[]; restricted: boolean; modules: string[]; until?: Record<string, string>; today: string;
+  /** Role rights switched off for this person (e.g. careers.upload). */
+  revoked?: string[];
 }) {
   const [checked, setChecked] = useState<string[]>(rights);
   const [mode, setMode] = useState<"FULL" | "SUPPORT" | "CUSTOM">(
@@ -68,6 +74,13 @@ export function RightsForm({ action, role, rights, restricted, modules, until = 
             <div key={g}>
               <p className="mb-1 text-xs font-medium text-muted">{g}</p>
               <div className="space-y-1">
+                {REVOCABLE.filter((r) => r.group === g && REVOCABLE_RIGHTS.includes(r.capability)).map((r) => (
+                  <label key={r.capability} className="flex items-center gap-2 text-sm">
+                    <input type="hidden" name="revocable[]" value={r.capability} />
+                    <input type="checkbox" name="keep[]" value={r.capability} defaultChecked={!revoked.includes(r.capability)} className="accent-brand-700" />
+                    {r.label}
+                  </label>
+                ))}
                 {GRANTABLE_RIGHTS.filter((r) => r.group === g).map((r) => {
                   const on = checked.includes(r.capability) && !byRole(r.capability);
                   const lapsed = until[r.capability] && until[r.capability] < today;

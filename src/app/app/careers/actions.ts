@@ -9,7 +9,7 @@ import { saveCareersStaffRights } from "@/lib/services/careers-access";
 import { BusinessRuleError, parseForm, safeAction, type ActionState } from "@/lib/actions";
 import { actionContext } from "@/lib/session";
 import { hasFile } from "@/lib/services/files";
-import { deleteResume, followUpSchema, moveResume, moveSchema, sendFollowUp, resendAck, resendFailed, scanResume, statusSchema, submitResume, submitSchema, updateResume, type ResumeScan } from "@/lib/services/careers";
+import { deleteResume, detailsSchema, updateCandidateDetails, followUpSchema, moveResume, moveSchema, sendFollowUp, resendAck, resendFailed, scanResume, statusSchema, submitResume, submitSchema, updateResume, type ResumeScan } from "@/lib/services/careers";
 import { rereadReply, syncCareersMailbox } from "@/lib/careers/mailbox";
 
 const isId = (id: string) => /^[0-9a-f-]{36}$/i.test(id);
@@ -90,6 +90,19 @@ export async function updateResumeAction(id: string, _p: ActionState, fd: FormDa
     await updateResume(ctx, id, parsed.data);
     done();
     return { ok: true, message: "Saved." };
+  });
+}
+
+/** HR / Admin correct a candidate's details (tracker S.No. 166). */
+export async function candidateDetailsAction(id: string, _p: ActionState, fd: FormData): Promise<ActionState> {
+  const parsed = parseForm(detailsSchema, fd);
+  if (!parsed.success) return parsed.state;
+  return safeAction(async () => {
+    if (!isId(id)) throw new BusinessRuleError("Resume not found.");
+    const ctx = await actionContext("careers.manage");
+    await updateCandidateDetails(ctx, id, parsed.data);
+    done();
+    return { ok: true, message: "Candidate details saved." };
   });
 }
 

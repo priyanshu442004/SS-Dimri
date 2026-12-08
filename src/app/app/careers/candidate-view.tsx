@@ -8,8 +8,9 @@ import { Badge } from "@/components/ui";
 import { CAREER_STATUSES, resumeDetail } from "@/lib/services/careers";
 import { DETAIL_FIELDS, DETAIL_LABELS } from "@/lib/careers/reply-parse";
 import { asProfile, type ResumeProfile } from "@/lib/careers/profile-shape";
-import { deleteResumeAction, followUpAction, moveResumeAction, reprofileAction, rereadReplyAction, resendAction, updateResumeAction } from "./actions";
-import { FollowUpForm, MoveForm, ResendForm, StatusForm } from "./forms";
+import { candidateDetailsAction, deleteResumeAction, followUpAction, moveResumeAction, reprofileAction, rereadReplyAction, resendAction, updateResumeAction } from "./actions";
+import { CandidateDetailsForm, FollowUpForm, MoveForm, ResendForm, StatusForm } from "./forms";
+import { CANDIDATE_HEADERS, candidateCells } from "@/lib/careers/profile-shape";
 import { MailBadge, SOURCE_LABEL, StatusBadge } from "./candidate";
 import { LinkedInLink } from "./candidate-table";
 
@@ -55,6 +56,7 @@ function ProfileHeader({ d, p, tz }: { d: D; p: ResumeProfile | null; tz: string
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="font-editorial text-2xl text-ink">{d.candidateName}</h1>
             {d.admin && <StatusBadge status={d.status} />}
+            {d.duplicates.length > 0 && <Badge tone="warn">Duplicate candidate — also {d.duplicates.join(", ")}</Badge>}
           </div>
           {p?.summary
             ? <p className="mt-1 max-w-3xl text-[15px] leading-relaxed text-ink/85">{p.summary}</p>
@@ -140,6 +142,40 @@ function ProfileSections({ d, p }: { d: D; p: ResumeProfile | null }) {
         ) : <Empty>{p ? "No projects listed." : "Shown once the resume has been read."}</Empty>}
       </Section>
     </>
+  );
+}
+
+/** Candidate details for the export (tracker S.No. 166): from the resume / reply; HR / Admin can correct them. */
+function CandidateDetails({ d }: { d: D }) {
+  const cells = candidateCells(d);
+  return (
+    <Section title="Candidate details" icon={<UserRound />} d={140}>
+      {d.admin ? (
+        <details className="group" open={cells.every((c) => !c)}>
+          <summary className="mb-3 cursor-pointer list-none">
+            <dl className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3">
+              {CANDIDATE_HEADERS.map((h, i) => (
+                <div key={h} className={clsx("rounded-lg border px-3 py-2", cells[i] ? "border-line" : "border-dashed border-line")}>
+                  <dt className="text-[11px] font-medium uppercase tracking-wide text-muted">{h}</dt>
+                  <dd className={clsx("mt-0.5 text-sm", cells[i] ? "text-ink" : "text-muted")}>{cells[i] || "Not in the resume"}</dd>
+                </div>
+              ))}
+            </dl>
+            <span className="mt-2 inline-block text-sm font-medium text-brand-700 group-open:hidden">Edit details</span>
+          </summary>
+          <CandidateDetailsForm action={candidateDetailsAction.bind(null, d.id)} d={d} />
+        </details>
+      ) : (
+        <dl className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3">
+          {CANDIDATE_HEADERS.map((h, i) => (
+            <div key={h} className="rounded-lg border border-line px-3 py-2">
+              <dt className="text-[11px] font-medium uppercase tracking-wide text-muted">{h}</dt>
+              <dd className="mt-0.5 text-sm text-ink">{cells[i] || "—"}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </Section>
   );
 }
 
@@ -267,6 +303,7 @@ export function CandidateView({ d, tz, positions }: { d: D; tz: string; position
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_22rem]">
         <div className="min-w-0 space-y-5">
           <ProfileSections d={d} p={p} />
+          <CandidateDetails d={d} />
           {d.admin && <ReplyDetails d={d} tz={tz} />}
           {d.admin && <Conversation d={d} tz={tz} />}
         </div>

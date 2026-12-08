@@ -20,7 +20,7 @@ import {
   saveOnboarding,
 } from "@/lib/services/employees";
 import type { MailResult } from "@/lib/services/mailer";
-import { isGrantable, MODULES, type ModuleKey } from "@/lib/permissions";
+import { isGrantable, MODULES, REVOCABLE_RIGHTS, type ModuleKey } from "@/lib/permissions";
 import { exitSchema, moveToExEmployee, restoreEmployee } from "@/lib/services/ex-employees";
 
 const mailNote = (m: MailResult, to: string) =>
@@ -163,6 +163,9 @@ const rightsSchema = z.object({
   "rights[]": z.array(z.string()).default([]),
   moduleAccess: z.enum(["FULL", "CUSTOM"]),
   "modules[]": z.array(z.string()).default([]),
+  /** Role rights listed in the form (switchable off), and the ones left ticked. */
+  "revocable[]": z.array(z.string()).default([]),
+  "keep[]": z.array(z.string()).default([]),
 });
 
 /** Extra rights and module access for one person. Only the owner and administrators can change these. */
@@ -172,8 +175,12 @@ export async function updateRightsAction(employeeId: string, _p: ActionState, fd
   const v = parsed.data;
   return safeAction(async () => {
     const ctx = await actionContext("access.manage");
-    const m = await prisma.organizationMembership.findFirst({ where: { employeeId, organizationId: ctx.organization.id }, select: { id: true, role: true, userId: true } });
+    const m = await prisma.organizationMembership.findFirst({ where: { employeeId, organizationId: ctx.organization.id }, select: { id: true, role: true, userId: true, revokedCapabilities: true } });
     if (!m) throw new BusinessRuleError("This person has no login yet.");
+    // "Upload resumes" (Careers) and other role rights that can be switched off per person (8 Dec 2026).
+    const listed = new Set(v["revocable[]"].filter((c) => (REVOCABLE_RIGHTS as readonly string[]).includes(c)));
+    const keep = new Set(v["keep[]"]);
+    const revoked = [...new Set([...m.revokedCapabilities.filter((c) => !listed.has(c)), ...[...listed].filter((c) => !keep.has(c))])];
     const today = isoDateInTz(new Date(), ctx.organization.timezone);
     if (m.role === "OWNER") throw new BusinessRuleError("The owner always has full access.");
     if (m.userId === ctx.user.id) throw new BusinessRuleError("You cannot change your own rights. Ask another administrator.");
@@ -193,9 +200,9 @@ export async function updateRightsAction(employeeId: string, _p: ActionState, fd
     await prisma.$transaction(async (tx) => {
       await tx.organizationMembership.update({
         where: { id: m.id },
-        data: { grantedCapabilities: rights, grantExpiries: until, moduleRestricted: restricted, allowedModules: restricted ? modules : [] },
+        data: { grantedCapabilities: rights, grantExpiries: until, moduleRestricted: restricted, allowedModules: restricted ? modules : [], revokedCapabilities: revoked },
       });
-      await audit(tx, ctx, "employee.rights_updated", "employee", employeeId, { rights, until, moduleRestricted: restricted, modules: restricted ? modules : [] });
+      await audit(tx, ctx, "employee.rights_updated", "employee", employeeId, { rights, until, moduleRestricted: restricted, modules: restricted ? modules : [], revoked });
     });
     revalidatePath(`/app/employees/${employeeId}`);
     const temp = Object.keys(until).length;

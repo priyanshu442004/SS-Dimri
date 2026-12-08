@@ -7,6 +7,7 @@ import { clsx } from "clsx";
 import {
   Bell, BookOpen, Briefcase, FileUser, Building2, CalendarDays, ChartColumn, ChevronRight, ChevronsLeft, ChevronsRight, Clock, FileText, Flag, Home, IdCard, LayoutGrid, ListChecks,
   Handshake, Landmark, LogOut, MessageSquareWarning, Package, Percent, Receipt, ReceiptText, Scale, Search, Settings, ShieldCheck, Sparkles, TrendingUp, Truck, Users, Wallet, X,
+  TriangleAlert,
 } from "lucide-react";
 import { CommandPalette, usePaletteShortcut } from "@/components/command-palette";
 import { MotionDirector } from "@/components/motion-director";
@@ -17,7 +18,7 @@ import type { NavItem } from "./nav";
 const ICONS = {
   home: Home, bell: Bell, building: Building2, chart: ChartColumn, users: Users, list: ListChecks, clock: Clock,
   file: FileText, flag: Flag, calendar: CalendarDays, id: IdCard, briefcase: Briefcase, book: BookOpen, settings: Settings, message: MessageSquareWarning, wallet: Wallet, sparkles: Sparkles,
-  receipt: Receipt, landmark: Landmark, scale: Scale, trending: TrendingUp, percent: Percent, "receipt-text": ReceiptText, truck: Truck, handshake: Handshake, package: Package, career: FileUser, shield: ShieldCheck,
+  receipt: Receipt, landmark: Landmark, scale: Scale, trending: TrendingUp, percent: Percent, "receipt-text": ReceiptText, truck: Truck, handshake: Handshake, package: Package, career: FileUser, shield: ShieldCheck, alert: TriangleAlert,
 } as const;
 const iconFor = (n: NavItem) => ICONS[n.icon as keyof typeof ICONS] ?? Home;
 

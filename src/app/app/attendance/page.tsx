@@ -1,4 +1,5 @@
 import { NO_EMPLOYEE } from "@/lib/ids";
+import { LocationCell, VisitFence } from "./location-cell";
 import { withOverride, recentOverrides } from "@/lib/services/reporting-overrides";
 import { DeleteFileButton } from "@/components/delete-file-button";
 import { canDeleteFiles } from "@/lib/services/file-removal";
@@ -40,6 +41,7 @@ import { DayFlow, DayStep, LockedButton } from "./day-flow";
 import { DayFlags } from "./day-flags";
 import { LiveClock } from "@/components/live-clock";
 import { CalendarDays } from "lucide-react";
+import { LocationPassesTab, MyLocationPasses, pendingPassCount } from "./location-pass";
 
 const nameOf = (e: { firstName: string; lastName: string | null }) => `${e.firstName} ${e.lastName ?? ""}`.trim();
 
@@ -56,7 +58,8 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
   const [photoChecks, requestCount] = await Promise.all([pendingPhotoChecks(ctx), lead ? pendingRequestCount(ctx) : Promise.resolve(0)]);
   const seePhotos = viewAll || can(ctx, "attendance.review_photos") || photoChecks > 0;
   const correctRight = canCorrectAttendance(ctx);
-  const allowed: Record<string, boolean> = { correct: correctRight, team: viewAll, myteam: myTeam.length > 0, leave: true, requests: true, schedules: lead, others: markOthers, photos: seePhotos, visits: viewAll, workers: manageWorkers };
+  const passCount = correctRight ? await pendingPassCount(ctx) : 0;
+  const allowed: Record<string, boolean> = { correct: correctRight, location: correctRight, team: viewAll, myteam: myTeam.length > 0, leave: true, requests: true, schedules: lead, others: markOthers, photos: seePhotos, visits: viewAll, workers: manageWorkers };
   // Team Lead portal: "My team" (only those who report to them) and "All attendance" (everyone, with the right).
   // Links to the team list from a lead who cannot see everyone open their own team.
   const requested = sp.tab === "team" && !viewAll && myTeam.length ? "myteam" : sp.tab;
@@ -87,6 +90,7 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
           ...(seePhotos ? [{ key: "photos", label: "Photo check", href: "/app/attendance?tab=photos", ...(photoChecks ? { count: photoChecks } : {}) }] : []),
           ...(viewAll ? [{ key: "visits", label: "Client visits", href: "/app/attendance?tab=visits" }] : []),
           ...(correctRight ? [{ key: "correct", label: "Correct attendance", href: "/app/attendance?tab=correct" }] : []),
+          ...(correctRight ? [{ key: "location", label: "Location permissions", href: "/app/attendance?tab=location", ...(passCount ? { count: passCount } : {}) }] : []),
           ...(manageWorkers ? [{ key: "workers", label: "Daily workers", href: "/app/attendance?tab=workers" }] : []),
         ]}
       />
@@ -100,6 +104,7 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
       {tab === "workers" && <WorkersTab ctx={ctx} sp={sp} today={today} />}
       {tab === "leave" && <Leave />}
       {tab === "correct" && <Correct />}
+      {tab === "location" && <LocationPassesTab ctx={ctx} />}
     </>
   );
 
@@ -220,6 +225,7 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
             Please read the <Link href="/app/rules" className="font-medium underline">Leave, Timing and Office Decorum rules</Link> and accept them. They decide how every day below is counted.
           </Notice>
         )}
+        <MyLocationPasses ctx={ctx} />
         <div className="grid gap-6 lg:grid-cols-[1fr_2fr]">
           <Card title={`Today · ${formatDate(day)}`}>
             <div className="mb-3 border-b border-line pb-4"><LiveClock timeZone={tz} /></div>
@@ -407,7 +413,7 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
             <p className="p-4 text-sm text-muted">No attendance recorded this month.</p>
           ) : (
             <Table minWidth={820}>
-              <thead><tr><Th>Date</Th><Th>Status</Th><Th>Where</Th><Th>In</Th><Th>Out</Th><Th>Hours</Th><Th>Lunch</Th><Th>How it counts</Th></tr></thead>
+              <thead><tr><Th>Date</Th><Th>Status</Th><Th>Where</Th><Th>In</Th><Th>Out</Th><Th>Hours</Th><Th>Lunch</Th><Th>Location</Th><Th>How it counts</Th></tr></thead>
               <tbody>
                 {records.map((r) => {
                   const iso = toIsoDate(r.attendanceDate);
@@ -422,6 +428,7 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
                       <Td>{formatTime(r.timeOut, tz)}</Td>
                       <Td>{sc?.times?.workedMinutes != null ? minutesToHhmm(sc.times.workedMinutes) : "—"}</Td>
                       <Td>{lunch !== null ? <>{minutesToHhmm(lunch)}{lunchOverMinutes(lunch, lunchAllowance) > 0 && <div><Badge tone="warn">Long lunch</Badge></div>}</> : "—"}</Td>
+                      <Td><LocationCell r={r} /></Td>
                       <Td className="text-xs">
                         {sc && <DayFlags s={sc} halfDayAt={hhmm(scheduleOf(policy, emp, r).halfDayBefore)} />}
                         {r.photoReview && <div className="mt-1"><Badge tone="info">Marked by a colleague</Badge> <ReviewBadge review={r.photoReview === "PENDING" ? null : r.photoReview} /></div>}
@@ -572,7 +579,7 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
       prisma.clientVisit.findMany({
         where: { organizationId: ctx.organization.id, visitDate: { gte: dateOnly(f.from), lte: dateOnly(f.to) } },
         orderBy: { startedAt: "asc" },
-        select: { employeeId: true, visitDate: true, placeName: true, startedAt: true, endedAt: true },
+        select: { employeeId: true, visitDate: true, placeName: true, startedAt: true, endedAt: true, startFence: true, startDistanceM: true, startLatitude: true, startLongitude: true, endFence: true, endDistanceM: true, endLatitude: true, endLongitude: true },
       }),
     ]);
     const visitsBy = new Map<string, typeof visitGroups>();
@@ -591,7 +598,6 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
     const tile = (status: AttendanceFilter | "") => `/app/attendance?${query({ status })}#attendance-list`;
     const exportHref = `/app/attendance/export?${query({ tab: "", ...(scope === "myteam" ? { scope: "mine" } : {}) })}`;
     const LIST_TITLE: Record<string, string> = { PRESENT: "Present", ABSENT: "Absent", HALF_DAY: "Half day", LEAVE: "On leave", NOT_MARKED: "Not marked", LATE: "Late arrivals", NO_OUT: "No time out", PROXY: "Marked by a colleague", STAYING: "Staying late without approval", "": "All team members" };
-    const map = (lat: unknown, lng: unknown) => (lat && lng ? `https://www.google.com/maps?q=${lat},${lng}` : null);
     const monthStart = `${today.slice(0, 7)}-01`;
     const personHref = (id: string) => `/app/attendance?tab=${scope}&employee=${id}&from=${monthStart}&to=${today}`;
 
@@ -666,11 +672,10 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
             <EmptyState kind="calendar" title="Nobody here">No attendance matches these filters.</EmptyState>
           ) : (
             <Table minWidth={1260}>
-              <thead><tr>{!singleDay && <Th>Date</Th>}<Th>Team member</Th><Th>Status</Th><Th>Where</Th><Th>In</Th><Th>Out</Th><Th>Hours</Th><Th>Lunch</Th><Th>Client visits</Th><Th>Map</Th><Th>Photo</Th><Th>Notes</Th></tr></thead>
+              <thead><tr>{!singleDay && <Th>Date</Th>}<Th>Team member</Th><Th>Status</Th><Th>Where</Th><Th>In</Th><Th>Out</Th><Th>Hours</Th><Th>Lunch</Th><Th>Client visits</Th><Th>Location</Th><Th>Photo</Th><Th>Notes</Th></tr></thead>
               <tbody>
                 {rows.map((x) => {
                   const { key, date, employee: e, record: r, approvedLeave, missingTimeOut, lunchMinutes: lunch, lunchOver, onLunch } = x;
-                  const inMap = r ? map(r.timeInLatitude, r.timeInLongitude) : null;
                   const stops = visitsBy.get(key) ?? [];
                   return (
                     <tr key={key}>
@@ -702,11 +707,11 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
                       <Td className="text-xs">
                         {stops.length === 0 ? "—" : (
                           <ul className="space-y-0.5">
-                            {stops.map((v, i) => <li key={i}><span className="font-medium text-ink">{v.placeName}</span> <span className="text-muted">{formatTime(v.startedAt, tz)}–{v.endedAt ? formatTime(v.endedAt, tz) : "now"}</span></li>)}
+                            {stops.map((v, i) => <li key={i}><span className="font-medium text-ink">{v.placeName}</span> <span className="text-muted">{formatTime(v.startedAt, tz)}</span> <VisitFence fence={v.startFence} distanceM={v.startDistanceM} lat={v.startLatitude} lng={v.startLongitude} /> <span className="text-muted">– {v.endedAt ? formatTime(v.endedAt, tz) : "now"}</span>{v.endedAt && <> <VisitFence fence={v.endFence} distanceM={v.endDistanceM} lat={v.endLatitude} lng={v.endLongitude} /></>}</li>)}
                           </ul>
                         )}
                       </Td>
-                      <Td>{inMap ? <a href={inMap} target="_blank" rel="noopener noreferrer" className="text-xs text-brand-700 hover:underline">Map</a> : r?.timeIn ? <Badge tone="danger">No map</Badge> : "—"}</Td>
+                      <Td>{r ? <LocationCell r={r} /> : "—"}</Td>
                       <Td>
                         {r?.photoReview ? (
                           <div className="space-y-1">

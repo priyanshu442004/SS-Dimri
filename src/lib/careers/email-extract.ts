@@ -285,7 +285,7 @@ export function findEmails(text: string, links: string[] = [], name?: string | n
 
 // ---------------------------------------------------------------- name and phone (pre-filled, always editable)
 
-const NOT_A_NAME = /\b(?:resume|r[ée]sum[ée]|curriculum|vitae|cv|bio-?data|profile|contact|e-?mail|phone|mobile|address|objective|summary|career|education|experience|skills?|personal|details|declaration|page|qualification|projects?|languages?|hobbies|references?|work|professional|about|me|linkedin|github|india|delhi|mumbai)\b/i;
+const NOT_A_NAME = /\b(?:resume|r[ée]sum[ée]|curriculum|vitae|cv|bio-?data|profile|contact|e-?mail|phone|mobile|address|objective|summary|career|education|experience|skills?|personal|details|declaration|page|qualification|projects?|languages?|hobbies|references?|work|professional|about|me|linkedin|github|india|delhi|mumbai|software|accounting|accounts?|tally|gst|taxation|tax|computer|knowledge|technical|strengths?|achievements?|internships?|training|certifications?|tools|academic|key|core|competenc(?:y|ies)|ms|office|excel|erp|sap|finance|financial|audit|banking|management|responsibilities|roles?|interests|activities|extra|curricular)\b/i;
 
 function titleCase(s: string) {
   return s.toLowerCase().replace(/(^|[\s'.-])([a-z])/g, (_, p: string, c: string) => p + c.toUpperCase());

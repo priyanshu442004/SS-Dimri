@@ -14,6 +14,7 @@ import { notifyEmployees, notifyRoles } from "./notifications";
 import { nextTemporaryEmployeeCode } from "./codes";
 import { actsAsLeadFor, clientOpeningTime, getPolicy, holidaySet, isOffDay, leadsOf, ruleSubjects, scheduleOf, type Policy } from "./office-rules";
 import { hideFromManualRules } from "./access-restrictions";
+import { checkMark } from "./geofence";
 
 export { getPolicy };
 
@@ -21,6 +22,8 @@ const coord = (min: number, max: number) => z.coerce.number().min(min).max(max).
 export const markSchema = z.object({
   latitude: coord(-90, 90),
   longitude: coord(-180, 180),
+  /** The device's accuracy in metres (geofence, 8 Dec 2026). */
+  accuracy: z.coerce.number().min(0).max(1_000_000).optional(),
   lateReason: zOptionalText(500),
   workLocation: z.enum(["OFFICE", "CLIENT_OFFICE", "CLIENT_VISIT"]).optional(),
   workPlace: zOptionalText(200),
@@ -117,6 +120,12 @@ export async function markAttendance(ctx: AppContext, kind: "in" | "out", v: z.i
     ]);
     if (!onLeave && !lateForm) throw new BusinessRuleError(AUTO_ABSENT(hhmm(schedule.absentAt)));
   }
+  // Geofence (client, 8 Dec 2026): the mark must be within the range of the place chosen — the office, or
+  // the client's location (the client marked in at stays at mark-out when the place is the same kind).
+  const fenceClient = location === "OFFICE" ? null : (v.workPlace?.trim() || outPlaceFallback);
+  const fence = location
+    ? await checkMark(ctx, location === "OFFICE" ? { kind: "OFFICE" } : { kind: "CLIENT", clientName: fenceClient }, { latitude: v.latitude, longitude: v.longitude }, v.accuracy, kind === "in" ? "marking in" : "marking out", kind === "in" ? "MARK_IN" : "MARK_OUT")
+    : { fence: null, distanceM: null, placeName: null };
   // Selfie setting (tracker S.No. 94): off = no photo kept; required = no mark without one.
   const photoRule = policy.row.attendancePhoto;
   const photo = photoRule === "OFF" ? null : fd.get("photo");
@@ -139,6 +148,7 @@ export async function markAttendance(ctx: AppContext, kind: "in" | "out", v: z.i
       workPlace: location === "OFFICE" ? null : v.workPlace,
       scheduledStart: hhmm(schedule.start),
       scheduledEnd: hhmm(schedule.end),
+      timeInFence: fence.fence, timeInDistanceM: fence.distanceM, timeInPlaceName: fence.placeName,
     };
     // Conditional writes: a double submit or a second tab cannot record two mark-ins.
     if (existing) {
@@ -164,6 +174,7 @@ export async function markAttendance(ctx: AppContext, kind: "in" | "out", v: z.i
       timeOutWorkLocation: location,
       // Where the day ended; the mark-in place stays as it was.
       timeOutWorkPlace: location === "OFFICE" ? null : v.workPlace?.trim() || outPlaceFallback,
+      timeOutFence: fence.fence, timeOutDistanceM: fence.distanceM, timeOutPlaceName: fence.placeName,
       // The day as it was worked (a multi-client visit day may have become the shorter client day).
       scheduledStart: hhmm(schedule.start),
       scheduledEnd: hhmm(schedule.end),
@@ -193,7 +204,7 @@ export async function closeDayExtras(recordId: string, employeeId: string, at: D
 }
 
 /** Start lunch / back from lunch. One lunch break a day; server clock only. */
-export async function markLunch(ctx: AppContext, kind: "out" | "in") {
+export async function markLunch(ctx: AppContext, kind: "out" | "in", loc: { latitude?: number; longitude?: number } = {}) {
   if (!ctx.employee) throw new BusinessRuleError("Your login is not linked to a staff record.");
   const day = todayDateOnly(ctx.organization.timezone);
   const rec = await prisma.attendanceRecord.findFirst({ where: { organizationId: ctx.organization.id, employeeId: ctx.employee.id, attendanceDate: day } });
@@ -202,12 +213,12 @@ export async function markLunch(ctx: AppContext, kind: "out" | "in") {
   const now = new Date();
   if (kind === "out") {
     if (rec.lunchOutAt) throw new BusinessRuleError(rec.lunchInAt ? "Lunch is already recorded for today." : "You are already on lunch.");
-    const res = await prisma.attendanceRecord.updateMany({ where: { id: rec.id, lunchOutAt: null, timeOut: null }, data: { lunchOutAt: now } });
+    const res = await prisma.attendanceRecord.updateMany({ where: { id: rec.id, lunchOutAt: null, timeOut: null }, data: { lunchOutAt: now, lunchOutLatitude: loc.latitude, lunchOutLongitude: loc.longitude } });
     if (res.count !== 1) throw new BusinessRuleError("Lunch was already recorded. Refresh the page.");
   } else {
     if (!rec.lunchOutAt) throw new BusinessRuleError("Start lunch first.");
     if (rec.lunchInAt) throw new BusinessRuleError("You are already back from lunch.");
-    const res = await prisma.attendanceRecord.updateMany({ where: { id: rec.id, lunchInAt: null }, data: { lunchInAt: now } });
+    const res = await prisma.attendanceRecord.updateMany({ where: { id: rec.id, lunchInAt: null }, data: { lunchInAt: now, lunchInLatitude: loc.latitude, lunchInLongitude: loc.longitude } });
     if (res.count !== 1) throw new BusinessRuleError("Lunch was already recorded. Refresh the page.");
   }
   return { at: now };

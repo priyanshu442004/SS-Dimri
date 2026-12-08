@@ -419,7 +419,7 @@ export async function sweepPlanFlags(organizationId: string, tz: string) {
   const iso = toIsoDate(today);
   const [policy, subjects, holidays] = await Promise.all([getPolicy(organizationId), ruleSubjects(organizationId), holidaySet(organizationId, addDays(today, -10), addDays(today, 7))]);
   const ids = [...subjects.values()].filter((s) => s.plans).map((s) => s.employeeId);
-  if (!ids.length) return { plans: 0, eods: 0 };
+  if (!ids.length) return { plans: 0, eods: 0, approvals: 0 };
   const names = new Map((await prisma.employee.findMany({ where: { id: { in: ids } }, select: { id: true, firstName: true, lastName: true } })).map((e) => [e.id, nameOf(e)]));
   const leads = await leadsOf(ids);
   const byLead = new Map<string, { plans: string[]; eods: string[] }>();
@@ -477,6 +477,37 @@ export async function sweepPlanFlags(organizationId: string, tz: string) {
     tell(r.employeeId, "eods", `${names.get(r.employeeId) ?? "—"} (${formatDate(r.attendanceDate)})`);
   }
 
+  // 3. Morning plans sent but not approved by the set time (tracker S.No. 175): the approver is reminded once.
+  let approvalsReminded = 0;
+  if (now >= zonedDateTime(iso, hhmmToMinutes(policy.row.planApprovalRemindAt), tz)) {
+    const waiting = await prisma.dailyPlan.findMany({
+      where: { organizationId, employeeId: { in: ids }, planDate: today, planSubmittedAt: { not: null }, approvedAt: null, approvalRemindedAt: null },
+      select: { id: true, employeeId: true, planSubmittedAt: true },
+    });
+    const byApprover = new Map<string | null, string[]>();
+    for (const p of waiting) {
+      const claimed = await prisma.dailyPlan.updateMany({ where: { id: p.id, approvedAt: null, approvalRemindedAt: null }, data: { approvalRemindedAt: now } });
+      if (claimed.count !== 1) continue;
+      approvalsReminded++;
+      const l = leads.get(p.employeeId);
+      for (const m of l?.length ? l : [null]) byApprover.set(m, [...(byApprover.get(m) ?? []), names.get(p.employeeId) ?? "—"]);
+    }
+    if (byApprover.size) {
+      await prisma.$transaction(async (tx) => {
+        for (const [lead, people] of byApprover) {
+          const n = {
+            type: "daily_plan.approval_pending",
+            title: people.length === 1 ? `Morning plan waiting for your approval: ${people[0]}` : `${people.length} morning plans waiting for your approval`,
+            body: `Not approved by ${policy.row.planApprovalRemindAt}. ${people.join(", ")}`,
+            link: `/app/timesheet?tab=team-plans&date=${iso}`,
+          };
+          if (lead) await notifyEmployees(tx, organizationId, [lead], n);
+          else await notifyRoles(tx, organizationId, ["OWNER", "ADMIN"], n);
+        }
+      });
+    }
+  }
+
   if (plansFlagged || eodsFlagged) {
     await prisma.$transaction(async (tx) => {
       const send = async (lead: string | null, b: { plans: string[]; eods: string[] }) => {
@@ -493,7 +524,7 @@ export async function sweepPlanFlags(organizationId: string, tz: string) {
       if (orphan.plans.length || orphan.eods.length) await send(null, orphan);
     });
   }
-  return { plans: plansFlagged, eods: eodsFlagged };
+  return { plans: plansFlagged, eods: eodsFlagged, approvals: approvalsReminded };
 }
 
 /** The member's own plan state today (dashboard, attendance page). */

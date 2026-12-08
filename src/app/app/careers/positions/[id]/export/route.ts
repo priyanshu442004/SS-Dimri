@@ -5,8 +5,8 @@ import { getContext } from "@/lib/session";
 import { dateOnly, formatDateTime, isoDateInTz } from "@/lib/dates";
 import { xlsxResponse, type Cell } from "@/lib/xlsx";
 import { POSITION_STATUSES, salaryText } from "@/lib/domain/job-openings";
-import { CAREER_STATUSES, MAIL_STATUSES } from "@/lib/services/careers";
-import { PROFILE_HEADERS, profileCells } from "@/lib/careers/profile-shape";
+import { CAREER_STATUSES, MAIL_STATUSES, duplicatesOf } from "@/lib/services/careers";
+import { CANDIDATE_HEADERS, candidateCells, PROFILE_HEADERS, profileCells } from "@/lib/careers/profile-shape";
 
 /**
  * One position's candidates as Excel, for administrators (client, 4 Dec 2026): a Summary sheet (the
@@ -32,6 +32,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     take: 5000,
     include: { uploadedBy: { select: { name: true } }, file: { select: { originalFileName: true, deletedAt: true } } },
   });
+  const dups = await duplicatesOf(ctx.organization.id, rows);
   const tz = ctx.organization.timezone;
   const today = isoDateInTz(new Date(), tz);
   const day = (d: Date | null) => (d ? dateOnly(isoDateInTz(d, tz)) : null);
@@ -53,11 +54,11 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   ];
 
   const candidates: Cell[][] = [
-    ["S.No.", "Uploaded on", "Ref", "Candidate", "Email", "Phone", ...PROFILE_HEADERS, "Current location", "Current CTC", "Expected CTC", "Notice period", "Interview slots",
+    ["S.No.", "Uploaded on", "Ref", "Candidate", "Email", "Phone", ...CANDIDATE_HEADERS, "Duplicate of", ...PROFILE_HEADERS, "Interview slots",
       "Status", "Email to candidate", "Emailed on", "Replies", "Last reply", "Referred by", "Self / other", "Referrer mobile", "Referrer address", "Uploaded by", "Resume file", "Admin note"],
     ...rows.map((r, i): Cell[] => [
-      i + 1, day(r.createdAt), r.ref, r.candidateName, r.candidateEmail, r.candidatePhone ?? "", ...profileCells(r.profile), r.currentLocation ?? "", r.currentCtc ?? "", r.expectedCtc ?? "",
-      r.noticePeriod ?? "", r.interviewSlots ?? "", label(CAREER_STATUSES, r.status), label(MAIL_STATUSES, r.mailStatus), day(r.mailedAt), r.replyCount,
+      i + 1, day(r.createdAt), r.ref, r.candidateName, r.candidateEmail, r.candidatePhone ?? "", ...candidateCells(r), (dups.get(r.id) ?? []).join(", "), ...profileCells(r.profile),
+      r.interviewSlots ?? "", label(CAREER_STATUSES, r.status), label(MAIL_STATUSES, r.mailStatus), day(r.mailedAt), r.replyCount,
       r.lastReplyAt ? formatDateTime(r.lastReplyAt, tz) : "", r.referrerName, r.referredBy === "SELF" ? "Self" : "Other", r.referrerPhone ?? "", r.referrerAddress ?? "",
       r.uploadedBy?.name ?? "", r.file && !r.file.deletedAt ? r.file.originalFileName : "", r.adminNote ?? "",
     ]),
@@ -67,7 +68,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   const subtitle = `${p.designation} · ${rows.length} candidate${rows.length === 1 ? "" : "s"}${only ? ` (${label(CAREER_STATUSES, only)} only)` : ""} · exported ${today}`;
   return xlsxResponse(`${slug}-candidates-${today}.xlsx`, [
     { name: "Candidates", title: `${ctx.organization.tradeName} – ${p.title}`, subtitle, banded: true, rows: candidates,
-      widths: [7, 13, 12, 24, 28, 15, 40, 30, 34, 40, 30, 30, 18, 34, 18, 16, 16, 15, 26, 14, 16, 13, 9, 18, 22, 11, 15, 28, 20, 30, 34] },
+      widths: [7, 13, 12, 24, 28, 15, 40, 36, 14, 26, 50, 18, 16, 16, 16, 18, 40, 30, 34, 40, 30, 30, 18, 34, 26, 14, 16, 13, 9, 18, 22, 11, 15, 28, 20, 30, 34] },
     { name: "Summary", title: `${p.title} – summary`, subtitle: `Exported ${today}`, banded: true, rows: summary, widths: [30, 44] },
   ]);
 }

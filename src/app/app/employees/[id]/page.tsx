@@ -213,6 +213,7 @@ export default async function EmployeeDetailPage({ params, searchParams }: PageP
                     today={isoDateInTz(new Date(), ctx.organization.timezone)}
                     restricted={e.membership.moduleRestricted}
                     modules={e.membership.allowedModules}
+                    revoked={e.membership.revokedCapabilities}
                   />
                 </Card>
               )}

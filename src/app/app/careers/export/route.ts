@@ -4,7 +4,7 @@ import { getContext } from "@/lib/session";
 import { isoDateInTz } from "@/lib/dates";
 import { xlsxResponse } from "@/lib/xlsx";
 import { CAREER_STATUSES, MAIL_STATUSES, listResumes, parseResumeFilters } from "@/lib/services/careers";
-import { PROFILE_HEADERS, profileCells } from "@/lib/careers/profile-shape";
+import { CANDIDATE_HEADERS, candidateCells, PROFILE_HEADERS, profileCells } from "@/lib/careers/profile-shape";
 
 /** Every resume (with the filters on the page) as Excel: candidate, referral, email and the details from the reply. */
 export async function GET(request: Request) {
@@ -22,12 +22,12 @@ export async function GET(request: Request) {
     name: "Resumes",
     title: `${ctx.organization.tradeName} – Resumes · ${today}`,
     rows: [
-      ["Uploaded on", "Ref", "Position", "Designation", "Candidate", "Email", "Phone", ...PROFILE_HEADERS, "Referred by", "Self / other", "Referrer mobile", "Referrer address", "Referrer other details", "Uploaded by", "Email status", "Emailed on", "Replied on", "Current CTC", "Expected CTC", "Notice period", "Interview slots", "Current location", "Status", "Note"],
+      ["Uploaded on", "Ref", "Position", "Designation", "Candidate", "Email", "Phone", ...CANDIDATE_HEADERS, ...PROFILE_HEADERS, "Referred by", "Self / other", "Referrer mobile", "Referrer address", "Referrer other details", "Uploaded by", "Email status", "Emailed on", "Replied on", "Interview slots", "Status", "Note"],
       ...rows.map((r) => [
-        r.createdAt, r.ref, r.position?.title ?? "General", r.position?.designation ?? "", r.candidateName, r.candidateEmail, r.candidatePhone ?? "", ...profileCells(r.profile), r.referrerName, r.referredBy === "SELF" ? "Self" : "Other",
+        r.createdAt, r.ref, r.position?.title ?? "General", r.position?.designation ?? "", r.candidateName, r.candidateEmail, r.candidatePhone ?? "", ...candidateCells(r), ...profileCells(r.profile), r.referrerName, r.referredBy === "SELF" ? "Self" : "Other",
         r.referrerPhone ?? "", r.referrerAddress ?? "", r.referrerOther ?? "",
         r.uploadedBy?.name ?? "", label(MAIL_STATUSES, r.mailStatus), r.mailedAt, r.lastReplyAt,
-        r.currentCtc ?? "", r.expectedCtc ?? "", r.noticePeriod ?? "", r.interviewSlots ?? "", r.currentLocation ?? "", label(CAREER_STATUSES, r.status), r.adminNote ?? "",
+        r.interviewSlots ?? "", label(CAREER_STATUSES, r.status), r.adminNote ?? "",
       ]),
     ],
   }]);

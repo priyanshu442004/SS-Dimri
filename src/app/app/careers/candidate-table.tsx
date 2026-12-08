@@ -133,4 +133,4 @@ export function CandidateTable({ rows, tz, admin, showPosition = false, now }: {
   );
 }
 
-const emptyProfile: ResumeProfile = { summary: null, education: [], skills: [], totalExperience: null, experience: [], projects: [], certificates: [], location: null, linkedin: null };
+const emptyProfile: ResumeProfile = { name: null, address: null, totalExperienceYears: null, currentCompany: null, currentCtc: null, expectedCtc: null, noticePeriod: null, summary: null, education: [], skills: [], totalExperience: null, experience: [], projects: [], certificates: [], location: null, linkedin: null };
