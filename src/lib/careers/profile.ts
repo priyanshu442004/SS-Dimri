@@ -122,9 +122,12 @@ async function save(id: string, r: ProfileResult) {
     const cur = await prisma.resumeSubmission.findUnique({ where: { id }, select: { candidateName: true, nameFromResume: true, address: true, qualification: true, totalExperience: true, currentCompany: true, workExperience: true, currentLocation: true, currentCtc: true, expectedCtc: true, noticePeriod: true } });
     if (cur) {
       for (const [k, v] of Object.entries(candidateFieldsFrom(r.profile))) if (v && !cur[k as keyof typeof cur]) fill[k] = v.slice(0, k === "workExperience" ? 4000 : k === "address" ? 500 : 200);
-      const ai = r.profile.name ? nameLike(r.profile.name) ?? null : null;
+      const wrong = notAName(cur.candidateName);
+      // A one-word name heading the CV ("PINTU") is taken only to replace a plainly wrong one.
+      const oneWord = (n: string) => (/^[A-Za-z]{3,30}$/.test(n.trim()) && !notAName(n) ? n.trim()[0].toUpperCase() + n.trim().slice(1).toLowerCase() : null);
+      const ai = r.profile.name ? nameLike(r.profile.name) ?? (wrong ? oneWord(r.profile.name) : null) : null;
       // Also a wrong name saved before 8 Dec (e.g. "Accounting Software"), which carries no flag.
-      if ((cur.nameFromResume || notAName(cur.candidateName)) && ai && ai.toLowerCase() !== cur.candidateName.toLowerCase()) name = ai;
+      if ((cur.nameFromResume || wrong) && ai && ai.toLowerCase() !== cur.candidateName.toLowerCase()) name = ai;
     }
   }
   await prisma.resumeSubmission.update({
