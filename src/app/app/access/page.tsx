@@ -13,7 +13,7 @@ import { AccessForm } from "./access-form";
 export const metadata: Metadata = { title: "Client & team access" };
 
 // Client & team access (client feedback 7 Dec 2026): pick a role, a team or one person, then untick the
-// staff members and clients they must not see. Everyone keeps seeing themselves; owners and
+// staff members and clients they must not see. Since 8 Dec: Select All / Select Manually per list. Everyone keeps seeing themselves; owners and
 // administrators always see everything. What is hidden disappears from lists, pickers, reports and exports.
 export default async function AccessPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const ctx = await requireCapability("access.manage");
@@ -29,7 +29,7 @@ export default async function AccessPage({ searchParams }: { searchParams: Promi
   return (
     <>
       <PageHeader icon={<ShieldCheck />} title="Client & team access" back={{ href: "/app/employees", label: "Employees" }}
-        description="Choose who the rule is for — everyone of a role, a whole team, or one person — then untick the staff members and clients they must not see. Owners and administrators always see everything; nobody is hidden from themselves." />
+        description="Choose who the rule is for — everyone of a role, a whole team, or one person — then, under Select Clients and Select Staff, choose Select All or Select Manually and tick the ones they may see. Owners and administrators always see everything; nobody is hidden from themselves." />
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-[17rem_minmax(0,1fr)]">
         <nav aria-label="Who the access rule is for" className="space-y-4 lg:sticky lg:top-20 lg:self-start">
@@ -57,7 +57,7 @@ export default async function AccessPage({ searchParams }: { searchParams: Promi
           </div>
           {current.kind !== "MEMBER" && <Notice tone="info">A person gets every rule that fits them: their role&apos;s, their team&apos;s and their own. Something hidden by any of them stays hidden.</Notice>}
           <AccessForm key={`${current.kind}:${current.key}`} action={saveAccessRuleAction} kind={current.kind} scopeKey={current.key}
-            employees={rule.employees} clients={rule.clients} hiddenEmployeeIds={rule.hiddenEmployeeIds} hiddenClientIds={rule.hiddenClientIds} />
+            employees={rule.employees} clients={rule.clients} hiddenEmployeeIds={rule.hiddenEmployeeIds} hiddenClientIds={rule.hiddenClientIds} manualEmployees={rule.manualEmployees} manualClients={rule.manualClients} />
 
           {active.length > 0 && (
             <section className="rounded-xl border border-line bg-surface">

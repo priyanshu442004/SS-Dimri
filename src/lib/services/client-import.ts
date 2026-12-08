@@ -17,6 +17,7 @@ import { audit } from "./audit";
 import { complianceChoices, matchDepartment } from "./client-compliances";
 import { nextCode } from "./codes";
 import { notifyRoles } from "./notifications";
+import { hideFromManualRules } from "./access-restrictions";
 
 const MAX_ROWS = 2000;
 
@@ -268,6 +269,7 @@ export async function runClientImport(ctx: AppContext, file: File, requestedMapp
             },
           },
         });
+        await hideFromManualRules(tx, organizationId, { clientId: client.id });
         await audit(tx, ctx, "client.imported", "client", client.id);
       });
       created++;

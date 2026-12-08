@@ -13,6 +13,7 @@ import { hasFile, storeUpload } from "./files";
 import { notifyEmployees, notifyRoles } from "./notifications";
 import { nextTemporaryEmployeeCode } from "./codes";
 import { actsAsLeadFor, clientOpeningTime, getPolicy, holidaySet, isOffDay, leadsOf, ruleSubjects, scheduleOf, type Policy } from "./office-rules";
+import { hideFromManualRules } from "./access-restrictions";
 
 export { getPolicy };
 
@@ -52,6 +53,7 @@ export async function ensureAdminEmployee(ctx: AppContext): Promise<AppContext> 
         employmentStatus: "ACTIVE",
       },
     });
+    await hideFromManualRules(tx, ctx.organization.id, { employeeId: emp.id });
     await tx.organizationMembership.update({ where: { id: ctx.membershipId }, data: { employeeId: emp.id } });
     await audit(tx, ctx, "employee.self_linked", "employee", emp.id);
     return emp;

@@ -7,68 +7,96 @@ import { ActionForm, SubmitButton, type FormState } from "@/components/form";
 
 type Item = { id: string; label: string; hint: string; group: string };
 type Act = (p: FormState, fd: FormData) => Promise<FormState>;
+type Mode = "ALL" | "MANUAL";
 
-/** One list of staff members or clients: ticked = they can see it; untick to hide. Search, Select all / Unselect all. */
-function Checklist({ title, items, hidden, setHidden, name }: { title: string; items: Item[]; hidden: Set<string>; setHidden: (s: Set<string>) => void; name: string }) {
+/**
+ * "Select Clients" / "Select Staff" (client feedback 8 Dec 2026): first the choice — Select All or
+ * Select Manually. Only Select Manually opens the full list, where each one is ticked by hand, with
+ * Search and Select All / Unselect All. Nothing is ticked for them by default.
+ */
+function Picker({ title, noun, modeName, hideName, items, initialHidden, initialManual }: {
+  title: string; noun: string; modeName: string; hideName: string; items: Item[]; initialHidden: string[]; initialManual: boolean;
+}) {
+  const known = new Set(items.map((i) => i.id));
+  const [mode, setMode] = useState<Mode>(initialManual ? "MANUAL" : "ALL");
+  // Ticked = may see it. A manual selection already saved opens as it was; a new one starts empty.
+  const [picked, setPicked] = useState<Set<string>>(() => (initialManual ? new Set(items.filter((i) => !initialHidden.includes(i.id)).map((i) => i.id)) : new Set()));
   const [q, setQ] = useState("");
-  const [only, setOnly] = useState<"all" | "visible" | "hidden">("all");
   const needle = q.trim().toLowerCase();
-  const shown = items.filter((i) => (!needle || i.label.toLowerCase().includes(needle) || i.hint.toLowerCase().includes(needle)) && (only === "all" || (only === "hidden") === hidden.has(i.id)));
-  const visible = items.length - hidden.size;
-  const update = (fn: (s: Set<string>) => void) => { const s = new Set(hidden); fn(s); setHidden(s); };
+  const shown = items.filter((i) => !needle || i.label.toLowerCase().includes(needle) || i.hint.toLowerCase().includes(needle));
+  const update = (fn: (s: Set<string>) => void) => { const s = new Set(picked); fn(s); setPicked(s); };
+  // Saved hidden ids no longer listed (e.g. a closed client) stay hidden.
+  const hide = mode === "MANUAL" ? [...items.filter((i) => !picked.has(i.id)).map((i) => i.id), ...initialHidden.filter((id) => !known.has(id))] : [];
+  const group = `${modeName}-choice`;
+
   return (
-    <fieldset className="flex min-w-0 flex-col rounded-xl border border-line bg-surface">
+    <fieldset className="flex min-w-0 flex-col rounded-xl border border-line bg-surface" data-testid={`picker-${modeName}`}>
       <legend className="sr-only">{title}</legend>
       <div className="flex items-center justify-between gap-2 border-b border-line px-3 py-2.5">
         <h3 className="text-sm font-semibold text-ink">{title}</h3>
-        <span className={clsx("rounded-full px-2 py-0.5 text-[11px] font-medium", hidden.size ? "bg-warn-bg text-warn" : "bg-ok-bg text-ok")}>{visible} of {items.length} visible</span>
+        <span className={clsx("rounded-full px-2 py-0.5 text-[11px] font-medium", mode === "ALL" ? "bg-ok-bg text-ok" : picked.size ? "bg-brand-50 text-brand-700" : "bg-warn-bg text-warn")}>
+          {mode === "ALL" ? `All ${items.length} ${noun}` : `${picked.size} of ${items.length} selected`}
+        </span>
       </div>
-      <div className="flex flex-wrap items-center gap-2 border-b border-line p-2.5">
-        <div className="relative min-w-40 flex-1">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted" aria-hidden />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" aria-label={`Search ${title.toLowerCase()}`} className="h-8 w-full rounded-md border border-line bg-surface pl-8 pr-2 text-sm" />
-        </div>
-        <select value={only} onChange={(e) => setOnly(e.target.value as typeof only)} aria-label={`Show ${title.toLowerCase()}`} className="h-8 rounded-md border border-line bg-surface px-1.5 text-xs">
-          <option value="all">All</option><option value="visible">Visible only</option><option value="hidden">Hidden only</option>
-        </select>
-        <button type="button" onClick={() => update((s) => shown.forEach((i) => s.delete(i.id)))} className="h-8 rounded-md border border-line bg-surface px-2 text-xs font-medium text-brand-700 hover:bg-subtle">Select all{needle || only !== "all" ? " shown" : ""}</button>
-        <button type="button" onClick={() => update((s) => shown.forEach((i) => s.add(i.id)))} className="h-8 rounded-md border border-line bg-surface px-2 text-xs font-medium text-ink hover:bg-subtle">Unselect all{needle || only !== "all" ? " shown" : ""}</button>
-      </div>
-      <ul className="max-h-[26rem] min-h-40 divide-y divide-line/60 overflow-y-auto text-sm">
-        {shown.length === 0 && <li className="p-3 text-muted">Nothing matches.</li>}
-        {shown.map((i) => (
-          <li key={i.id}>
-            <label className={clsx("flex cursor-pointer items-center gap-2.5 px-3 py-1.5 hover:bg-subtle/60", hidden.has(i.id) && "bg-paper/70")}>
-              <input type="checkbox" className="size-4 accent-ink" checked={!hidden.has(i.id)} onChange={(e) => update((s) => (e.target.checked ? s.delete(i.id) : s.add(i.id)))} aria-label={i.label} />
-              <span className="min-w-0 flex-1">
-                <span className={clsx("block truncate", hidden.has(i.id) ? "text-muted line-through" : "text-ink")}>{i.label}</span>
-                {i.hint && <span className="block truncate text-[11px] text-muted">{i.hint}</span>}
-              </span>
-              {hidden.has(i.id) && <span className="shrink-0 text-[11px] font-medium text-warn">Hidden</span>}
-            </label>
-          </li>
+      <div role="radiogroup" aria-label={title} className="flex flex-wrap gap-2 p-3">
+        {(["ALL", "MANUAL"] as const).map((m) => (
+          <label key={m} className={clsx("flex flex-1 cursor-pointer items-start gap-2 rounded-lg border px-3 py-2 text-sm", mode === m ? "border-brand-600 bg-brand-50/60" : "border-line hover:bg-subtle/60")}>
+            <input type="radio" name={group} value={m} checked={mode === m} onChange={() => setMode(m)} className="mt-0.5 accent-ink" />
+            <span>
+              <span className="block font-medium text-ink">{m === "ALL" ? "Select All" : "Select Manually"}</span>
+              <span className="block text-[11px] text-muted">{m === "ALL" ? `Sees every ${noun.replace(/s$/, "")} their role allows` : `Sees only the ${noun} you tick below`}</span>
+            </span>
+          </label>
         ))}
-      </ul>
-      {[...hidden].map((id) => <input key={id} type="hidden" name={name} value={id} />)}
+      </div>
+      <input type="hidden" name={modeName} value={mode} />
+      {mode === "MANUAL" && (
+        <>
+          <div className="flex flex-wrap items-center gap-2 border-y border-line p-2.5">
+            <div className="relative min-w-40 flex-1">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted" aria-hidden />
+              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" aria-label={`Search ${noun}`} className="h-8 w-full rounded-md border border-line bg-surface pl-8 pr-2 text-sm" />
+            </div>
+            <button type="button" onClick={() => update((s) => shown.forEach((i) => s.add(i.id)))} className="h-8 rounded-md border border-line bg-surface px-2 text-xs font-medium text-brand-700 hover:bg-subtle">Select All{needle ? " shown" : ""}</button>
+            <button type="button" onClick={() => update((s) => shown.forEach((i) => s.delete(i.id)))} className="h-8 rounded-md border border-line bg-surface px-2 text-xs font-medium text-ink hover:bg-subtle">Unselect All{needle ? " shown" : ""}</button>
+          </div>
+          <ul className="max-h-[26rem] min-h-40 divide-y divide-line/60 overflow-y-auto text-sm" aria-label={`${title} list`}>
+            {shown.length === 0 && <li className="p-3 text-muted">Nothing matches.</li>}
+            {shown.map((i) => (
+              <li key={i.id}>
+                <label className={clsx("flex cursor-pointer items-center gap-2.5 px-3 py-1.5 hover:bg-subtle/60", picked.has(i.id) && "bg-brand-50/40")}>
+                  <input type="checkbox" className="size-4 accent-ink" checked={picked.has(i.id)} onChange={(e) => update((s) => (e.target.checked ? s.add(i.id) : s.delete(i.id)))} aria-label={i.label} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-ink">{i.label}</span>
+                    {i.hint && <span className="block truncate text-[11px] text-muted">{i.hint}</span>}
+                  </span>
+                </label>
+              </li>
+            ))}
+          </ul>
+          {picked.size === 0 && <p className="border-t border-line px-3 py-2 text-xs text-warn">Nothing ticked: they will see no {noun}{noun === "staff members" ? " (except themselves)" : ""}.</p>}
+        </>
+      )}
+      {hide.map((id) => <input key={id} type="hidden" name={hideName} value={id} />)}
     </fieldset>
   );
 }
 
-export function AccessForm({ action, kind, scopeKey, employees, clients, hiddenEmployeeIds, hiddenClientIds }: {
-  action: Act; kind: string; scopeKey: string; employees: Item[]; clients: Item[]; hiddenEmployeeIds: string[]; hiddenClientIds: string[];
+export function AccessForm({ action, kind, scopeKey, employees, clients, hiddenEmployeeIds, hiddenClientIds, manualEmployees, manualClients, stacked = false }: {
+  action: Act; kind: string; scopeKey: string; employees: Item[]; clients: Item[]; hiddenEmployeeIds: string[]; hiddenClientIds: string[]; manualEmployees: boolean; manualClients: boolean;
+  /** One list under the other (narrow column on the employee page). */
+  stacked?: boolean;
 }) {
-  const [hideE, setHideE] = useState(() => new Set(hiddenEmployeeIds));
-  const [hideC, setHideC] = useState(() => new Set(hiddenClientIds));
   return (
     <ActionForm action={action} className="space-y-3">
       <input type="hidden" name="kind" value={kind} />
       <input type="hidden" name="key" value={scopeKey} />
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Checklist title="Staff members" items={employees} hidden={hideE} setHidden={setHideE} name="hideEmployee" />
-        <Checklist title="Clients" items={clients} hidden={hideC} setHidden={setHideC} name="hideClient" />
+      <div className={clsx("grid gap-4", !stacked && "lg:grid-cols-2")}>
+        <Picker title="Select Clients" noun="clients" modeName="clientMode" hideName="hideClient" items={clients} initialHidden={hiddenClientIds} initialManual={manualClients} />
+        <Picker title="Select Staff" noun="staff members" modeName="staffMode" hideName="hideEmployee" items={employees} initialHidden={hiddenEmployeeIds} initialManual={manualEmployees} />
       </div>
       <div className="flex flex-wrap items-center justify-end gap-3">
-        <span className="text-xs text-muted">{hideE.size} staff member{hideE.size === 1 ? "" : "s"} and {hideC.size} client{hideC.size === 1 ? "" : "s"} will be hidden</span>
+        <span className="text-xs text-muted">With Select Manually, a client or staff member added later stays unticked until you tick it here.</span>
         <SubmitButton>Save access</SubmitButton>
       </div>
     </ActionForm>

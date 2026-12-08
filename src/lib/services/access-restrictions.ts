@@ -66,6 +66,9 @@ export async function accessRule(ctx: AppContext, kind: ScopeKind, key: string) 
   return {
     hiddenEmployeeIds: rule?.hiddenEmployeeIds ?? [],
     hiddenClientIds: rule?.hiddenClientIds ?? [],
+    // A rule from before 8 Dec that hides something counts as a manual selection.
+    manualEmployees: !!rule && (rule.manualEmployees || rule.hiddenEmployeeIds.length > 0),
+    manualClients: !!rule && (rule.manualClients || rule.hiddenClientIds.length > 0),
     updatedAt: rule?.updatedAt ?? null,
     employees: employees.map((e) => ({ id: e.id, label: `${e.firstName} ${e.lastName ?? ""}`.trim(), hint: [e.designation?.name, e.department?.name].filter(Boolean).join(" · "), group: e.department?.name ?? "No team" })),
     clients: clients.map((c) => ({ id: c.id, label: c.tradeName, hint: [c.clientCode, c.status === "ON_HOLD" ? "On hold" : c.status === "PENDING_APPROVAL" ? "Pending approval" : null].filter(Boolean).join(" · "), group: "" })),
@@ -79,22 +82,46 @@ async function scopeExists(org: string, kind: ScopeKind, key: string) {
   return !!(await prisma.organizationMembership.findFirst({ where: { id: key, organizationId: org, role: { in: [...RESTRICTABLE_ROLES] } }, select: { id: true } }));
 }
 
-export async function saveAccessRule(ctx: AppContext, kind: ScopeKind, key: string, hide: { employees: string[]; clients: string[] }) {
+export type AccessChoice = { employees: string[]; clients: string[]; manualEmployees: boolean; manualClients: boolean };
+
+/**
+ * Saves a scope's rule. "Select all" (not manual) hides nothing from that list; "Select manually" hides
+ * everything not ticked, and keeps hiding staff members / clients added later (hideFromManualRules).
+ */
+export async function saveAccessRule(ctx: AppContext, kind: ScopeKind, key: string, v: AccessChoice) {
   mustManage(ctx);
   const org = ctx.organization.id;
   if (!(await scopeExists(org, kind, key))) throw new BusinessRuleError("Choose a role, team or person first.");
+  const hideE = v.manualEmployees ? v.employees : [];
+  const hideC = v.manualClients ? v.clients : [];
   // Keep only ids of this firm.
   const [emps, clients] = await Promise.all([
-    hide.employees.length ? prisma.employee.findMany({ where: { organizationId: org, id: { in: hide.employees } }, select: { id: true } }) : [],
-    hide.clients.length ? prisma.client.findMany({ where: { organizationId: org, id: { in: hide.clients } }, select: { id: true } }) : [],
+    hideE.length ? prisma.employee.findMany({ where: { organizationId: org, id: { in: hideE } }, select: { id: true } }) : [],
+    hideC.length ? prisma.client.findMany({ where: { organizationId: org, id: { in: hideC } }, select: { id: true } }) : [],
   ]);
   const hiddenEmployeeIds = emps.map((e) => e.id);
   const hiddenClientIds = clients.map((c) => c.id);
+  const data = { hiddenEmployeeIds, hiddenClientIds, manualEmployees: v.manualEmployees, manualClients: v.manualClients, updatedById: ctx.user.id };
   const where = { organizationId_scopeKind_scopeKey: { organizationId: org, scopeKind: kind, scopeKey: key } };
   await prisma.$transaction(async (tx) => {
-    if (!hiddenEmployeeIds.length && !hiddenClientIds.length) await tx.accessRestriction.deleteMany({ where: { organizationId: org, scopeKind: kind, scopeKey: key } });
-    else await tx.accessRestriction.upsert({ where, create: { organizationId: org, scopeKind: kind, scopeKey: key, hiddenEmployeeIds, hiddenClientIds, updatedById: ctx.user.id }, update: { hiddenEmployeeIds, hiddenClientIds, updatedById: ctx.user.id } });
-    await audit(tx, ctx, "access.restriction_saved", "access_restriction", null, { kind, key, hiddenEmployees: hiddenEmployeeIds.length, hiddenClients: hiddenClientIds.length });
+    if (!hiddenEmployeeIds.length && !hiddenClientIds.length && !v.manualEmployees && !v.manualClients) await tx.accessRestriction.deleteMany({ where: { organizationId: org, scopeKind: kind, scopeKey: key } });
+    else await tx.accessRestriction.upsert({ where, create: { organizationId: org, scopeKind: kind, scopeKey: key, ...data }, update: data });
+    await audit(tx, ctx, "access.restriction_saved", "access_restriction", null, { kind, key, manualEmployees: v.manualEmployees, manualClients: v.manualClients, hiddenEmployees: hiddenEmployeeIds.length, hiddenClients: hiddenClientIds.length });
   });
-  return { hiddenEmployees: hiddenEmployeeIds.length, hiddenClients: hiddenClientIds.length };
+  return { hiddenEmployees: hiddenEmployeeIds.length, hiddenClients: hiddenClientIds.length, manualEmployees: v.manualEmployees, manualClients: v.manualClients };
+}
+
+type Tx = Pick<typeof prisma, "accessRestriction">;
+
+/**
+ * A staff member or client just added: hidden from every scope whose list is "Select manually", so they
+ * see it only once an administrator ticks it. Call inside the transaction that creates the record.
+ */
+export async function hideFromManualRules(tx: Tx, organizationId: string, add: { employeeId?: string; clientId?: string }) {
+  if (add.employeeId) {
+    await tx.accessRestriction.updateMany({ where: { organizationId, manualEmployees: true, NOT: { hiddenEmployeeIds: { has: add.employeeId } } }, data: { hiddenEmployeeIds: { push: add.employeeId } } });
+  }
+  if (add.clientId) {
+    await tx.accessRestriction.updateMany({ where: { organizationId, manualClients: true, NOT: { hiddenClientIds: { has: add.clientId } } }, data: { hiddenClientIds: { push: add.clientId } } });
+  }
 }

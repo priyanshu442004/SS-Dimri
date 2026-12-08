@@ -22,6 +22,7 @@ import { hasFile, storeUpload } from "./files";
 import { checkClientUploads, storeClientUploads } from "./client-registration";
 import { notifyClientUsers, notifyRoles } from "./notifications";
 import { createPasswordLink } from "./password-links";
+import { hideFromManualRules } from "./access-restrictions";
 
 /**
  * Which clients a person sees (tracker S.No. 111, hierarchy rule of S.No. 97): the owner and administrators
@@ -116,6 +117,7 @@ export async function quickRegisterClient(ctx: AppContext, v: z.infer<typeof qui
         },
       },
     });
+    await hideFromManualRules(tx, ctx.organization.id, { clientId: client.id });
     await saveClientCompliances(tx, client.id, v["departments[]"], v["complianceItemIds[]"], v.gstRegistrationType ?? "", parseComplianceSchedule(v.complianceSchedule));
     await audit(tx, ctx, "client.quick_registered", "client", client.id);
     await notifyRoles(tx, ctx.organization.id, ["OWNER", "ADMIN"], {

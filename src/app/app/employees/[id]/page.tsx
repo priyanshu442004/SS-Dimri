@@ -23,6 +23,10 @@ import { ActionButton } from "@/components/action-button";
 import { AccessForm, DecisionForm, ExitForm, ResetPasswordForm } from "./admin-forms";
 import { EXIT_TYPES } from "@/lib/services/ex-employees";
 import { LettersTab } from "./letters-tab";
+import { AccessForm as PersonAccessForm } from "../../access/access-form";
+import { saveAccessRuleAction } from "../../access/actions";
+import { accessRule as loadAccessRule } from "@/lib/services/access-restrictions";
+import { RESTRICTABLE_ROLES } from "@/lib/domain/access-restrictions";
 
 export default async function EmployeeDetailPage({ params, searchParams }: PageProps<"/app/employees/[id]">) {
   const ctx = await requireCapability("employees.view");
@@ -54,6 +58,10 @@ export default async function EmployeeDetailPage({ params, searchParams }: PageP
       ])
     : [[], [], []];
 
+  // Client & staff access of this one person (client feedback 8 Dec 2026): Select All / Select Manually.
+  const accessRule = accessManage && tab === "profile" && e.membership && e.employmentStatus !== "EXITED" && (RESTRICTABLE_ROLES as readonly string[]).includes(e.membership.role)
+    ? await loadAccessRule(ctx, "MEMBER", e.membership.id)
+    : null;
   const name = `${e.firstName} ${e.lastName ?? ""}`.trim();
   const files = seesPersonal ? employeeFiles(e) : [];
   const lastEmail = (manage || invite) && e.membership
@@ -206,6 +214,15 @@ export default async function EmployeeDetailPage({ params, searchParams }: PageP
                     restricted={e.membership.moduleRestricted}
                     modules={e.membership.allowedModules}
                   />
+                </Card>
+              )}
+              {accessRule && e.membership && (
+                <Card title="Client & staff access">
+                  <p className="mb-3 text-sm text-muted">Which clients and which staff members {e.firstName} may see. Select All, or Select Manually and tick them one by one. Rules for their whole role or team (in <Link href="/app/access" className="font-medium text-brand-700 hover:underline">Client &amp; team access</Link>) also apply.</p>
+                  <PersonAccessForm action={saveAccessRuleAction} kind="MEMBER" scopeKey={e.membership.id}
+                    employees={accessRule.employees.filter((x) => x.id !== e.id)} clients={accessRule.clients}
+                    hiddenEmployeeIds={accessRule.hiddenEmployeeIds} hiddenClientIds={accessRule.hiddenClientIds}
+                    manualEmployees={accessRule.manualEmployees} manualClients={accessRule.manualClients} stacked />
                 </Card>
               )}
               {manage && e.membership && e.membership.role !== "OWNER" && e.employmentStatus !== "EXITED" && (

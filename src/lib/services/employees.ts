@@ -15,6 +15,7 @@ import { hasFile, storeUpload } from "./files";
 import { notifyEmployees, notifyRoles } from "./notifications";
 import { nextTemporaryEmployeeCode } from "./codes";
 import { can, SUPPORT_STAFF_MODULES } from "@/lib/permissions";
+import { hideFromManualRules } from "./access-restrictions";
 
 // ------------------------------------------------------------- admin: invite staff
 
@@ -81,6 +82,7 @@ export async function createEmployeeLogin(ctx: AppContext, v: z.infer<typeof cre
         mobile: v.mobile,
       },
     });
+    await hideFromManualRules(tx, ctx.organization.id, { employeeId: emp.id });
     await tx.organizationMembership.create({
       data: { organizationId: ctx.organization.id, userId: user.id, employeeId: emp.id, role: v.role, mustChangePassword: true, tempPasswordExpiresAt: expiresAt, moduleRestricted: support, allowedModules: support ? SUPPORT_STAFF_MODULES : [] },
     });

@@ -12,6 +12,7 @@ import { clientComplianceFields, parseComplianceSchedule, saveClientCompliances 
 import { nextClientCode } from "./codes";
 import { hasFile, MAX_UPLOAD_BYTES, storeUpload, validateUpload } from "./files";
 import { notifyRoles } from "./notifications";
+import { hideFromManualRules } from "./access-restrictions";
 
 // Full client registration by the firm (Clients → New client). Clients cannot
 // register themselves: every client belongs to the firm whose staff created it.
@@ -211,6 +212,7 @@ export async function registerClient(ctx: AppContext, v: z.infer<typeof fullRegi
           services: { create: services.map((s) => ({ organizationId, serviceId: s.id, engagementNature: v.natureOfClient })) },
         },
       });
+      await hideFromManualRules(tx, organizationId, { clientId: client.id });
       if (v.people.length) await tx.constitutionMember.createMany({ data: representativeRows(organizationId, client.id, v.people) });
       await saveClientCompliances(tx, client.id, v["departments[]"], v["complianceItemIds[]"], v.gstRegistrationType ?? "", parseComplianceSchedule(v.complianceSchedule));
       await audit(tx, ctx, "client.registered_full", "client", client.id);
