@@ -232,16 +232,26 @@ test("3 · AI reads the resume: profile columns first, Referred / Uploaded by la
   await expect(pages.sita.getByText("Neha Gupta")).toHaveCount(0);
 });
 
+/** Select Manually with everything ticked (8 Dec 2026 flow), ready to untick. */
+async function manualAll(page: Page) {
+  for (const w of ["clientMode", "staffMode"]) {
+    const p = page.getByTestId(`picker-${w}`);
+    await p.getByRole("radio", { name: /Select Manually/ }).check();
+    await p.getByRole("button", { name: "Select All", exact: true }).click();
+  }
+}
+
 test("4 · Client & team access: rule for one person (Team Leader) hides Ravi and Beta", async () => {
   const page = pages.owner;
   const lead = await membershipOf(mail("lead"));
   await page.goto(`/app/access?kind=MEMBER&key=${lead}`);
   await expect(page.getByRole("heading", { name: "Kiran Lead" })).toBeVisible();
+  await manualAll(page);
   await page.getByRole("checkbox", { name: "Ravi Staff", exact: true }).uncheck();
   await page.getByRole("checkbox", { name: C.beta, exact: true }).uncheck();
   await shot(page, "4-access-person");
   await page.getByRole("button", { name: "Save access" }).click();
-  await toast(page, /1 staff member and 1 client hidden/);
+  await toast(page, /Clients: selected manually \(1 not selected\); Staff: selected manually \(1 not selected\)/);
 
   const l = pages.lead;
   await l.goto("/app/employees");
@@ -262,20 +272,22 @@ test("4 · Client & team access: rule for one person (Team Leader) hides Ravi an
 test("5 · rules by role and by team add up; the person never loses themselves", async () => {
   const page = pages.owner;
   await page.goto(`/app/access?kind=ROLE&key=STAFF`);
+  await manualAll(page);
   await page.getByRole("checkbox", { name: C.beta, exact: true }).uncheck();
   await page.getByRole("checkbox", { name: "Ravi Staff", exact: true }).uncheck(); // Ravi is Staff: still sees himself
   await page.getByRole("button", { name: "Save access" }).click();
-  await toast(page, /1 staff member and 1 client hidden/);
+  await toast(page, /Clients: selected manually \(1 not selected\); Staff: selected manually \(1 not selected\)/);
   const audit = (await pool.query(`SELECT id FROM departments WHERE organization_id = $1 AND name = 'Audit Team'`, [org])).rows[0].id;
   await page.goto(`/app/access?kind=DEPARTMENT&key=${audit}`);
-  // Clients list: Unselect all, then Select all back except Gamma.
-  const clients = page.locator("fieldset").filter({ has: page.getByRole("heading", { name: "Clients" }) });
-  await clients.getByRole("button", { name: "Unselect all", exact: true }).click();
-  await expect(clients.getByText(/^0 of \d+ visible$/)).toBeVisible();
-  await clients.getByRole("button", { name: "Select all", exact: true }).click();
+  // Clients: Select Manually, Unselect All, then Select All back except Gamma; staff stay Select All.
+  const clients = page.getByTestId("picker-clientMode");
+  await clients.getByRole("radio", { name: /Select Manually/ }).check();
+  await clients.getByRole("button", { name: "Unselect All", exact: true }).click();
+  await expect(clients.getByText(/^0 of \d+ selected$/)).toBeVisible();
+  await clients.getByRole("button", { name: "Select All", exact: true }).click();
   await clients.getByRole("checkbox", { name: C.gamma, exact: true }).uncheck();
   await page.getByRole("button", { name: "Save access" }).click();
-  await toast(page, /0 staff members and 1 client hidden/);
+  await toast(page, /Clients: selected manually \(1 not selected\); Staff: all/);
   await page.goto("/app/access");
   await expect(page.getByRole("region").or(page.locator("section")).filter({ hasText: "Rules in force" }).first()).toContainText("Audit Team");
 
