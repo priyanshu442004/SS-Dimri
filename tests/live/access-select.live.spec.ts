@@ -179,10 +179,10 @@ test("4 · same pickers on Client & team access; back to Select All shows everyt
   await expect(picker(page, "clientMode").getByRole("radio", { name: /Select Manually/ })).toBeChecked();
   await page.goto("/app/access?kind=ROLE&key=STAFF");
   await expect(picker(page, "clientMode").getByRole("heading", { name: "Select Clients" })).toBeVisible();
+  await expect(picker(page, "clientMode").getByRole("radio", { name: /Select All/ })).toBeChecked();
   await picker(page, "clientMode").getByRole("radio", { name: /Select Manually/ }).check();
   await expect(picker(page, "clientMode").getByRole("checkbox", { name: OUTSIDE, exact: true })).toHaveCount(1); // role page lists the whole firm
   await expect(picker(page, "clientMode").getByText(/^Listed:/)).toHaveCount(0);
-  await expect(picker(page, "clientMode").getByRole("radio", { name: /Select All/ })).toBeChecked();
 
   await page.goto(`/app/employees/${ids.lead}`);
   await picker(page, "clientMode").getByRole("radio", { name: /Select All/ }).check();

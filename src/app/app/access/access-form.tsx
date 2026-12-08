@@ -57,8 +57,10 @@ function Picker({ title, noun, modeName, showName, items, initialHidden, initial
               <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted" aria-hidden />
               <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" aria-label={`Search ${noun}`} className="h-8 w-full rounded-md border border-line bg-surface pl-8 pr-2 text-sm" />
             </div>
-            <button type="button" onClick={() => update((s) => shown.forEach((i) => s.add(i.id)))} className="h-8 rounded-md border border-line bg-surface px-2 text-xs font-medium text-brand-700 hover:bg-subtle">Select All{needle ? " shown" : ""}</button>
-            <button type="button" onClick={() => update((s) => shown.forEach((i) => s.delete(i.id)))} className="h-8 rounded-md border border-line bg-surface px-2 text-xs font-medium text-ink hover:bg-subtle">Unselect All{needle ? " shown" : ""}</button>
+            <div className="flex gap-2">
+              <button type="button" onClick={() => update((s) => shown.forEach((i) => s.add(i.id)))} className="h-8 rounded-md border border-line bg-surface px-2 text-xs font-medium text-brand-700 hover:bg-subtle">Select All{needle ? " shown" : ""}</button>
+              <button type="button" onClick={() => update((s) => shown.forEach((i) => s.delete(i.id)))} className="h-8 rounded-md border border-line bg-surface px-2 text-xs font-medium text-ink hover:bg-subtle">Unselect All{needle ? " shown" : ""}</button>
+            </div>
           </div>
           <ul className="max-h-[26rem] min-h-40 divide-y divide-line/60 overflow-y-auto text-sm" aria-label={`${title} list`}>
             {shown.length === 0 && <li className="p-3 text-muted">Nothing matches.</li>}
