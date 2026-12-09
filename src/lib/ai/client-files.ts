@@ -31,6 +31,23 @@ export const mayUseClientFiles = (ctx: AppContext) => can(ctx, "clients.view_all
 
 type ClientWithFiles = Awaited<ReturnType<typeof loadClients>>[number];
 
+/**
+ * How the assistant finds a client by what the user typed: `exact` = the trade / legal name, code or PAN
+ * exactly; `close` (when nothing is exact) = the name contains the words, ignoring "Pvt", "Ltd", "M/s" …
+ */
+export function clientNameWhere(clientQ: string) {
+  const nameWords = clientQ.split(/\s+/).filter((w) => w.length > 1 && !/^(pvt\.?|ltd\.?|private|limited|llp|the|and|&|m\/s\.?)$/i.test(w));
+  const exact = { OR: [{ tradeName: { equals: clientQ, mode: "insensitive" } }, { legalName: { equals: clientQ, mode: "insensitive" } }, { clientCode: { equals: clientQ, mode: "insensitive" } }, { pan: { equals: clientQ.toUpperCase() } }] };
+  const close = {
+    OR: [
+      { tradeName: { contains: clientQ, mode: "insensitive" } },
+      { legalName: { contains: clientQ, mode: "insensitive" } },
+      ...(nameWords.length ? [{ AND: nameWords.map((w) => ({ OR: [{ tradeName: { contains: w, mode: "insensitive" } }, { legalName: { contains: w, mode: "insensitive" } }] })) }] : []),
+    ],
+  };
+  return { exact, close };
+}
+
 async function loadClients(ctx: AppContext, where: object, take: number) {
   return prisma.client.findMany({
     where: { AND: [clientScope(ctx), where] },
@@ -74,15 +91,9 @@ export async function findClientFiles(ctx: AppContext, args: Record<string, unkn
   let clients: ClientWithFiles[];
   let clientNote: string | undefined;
   if (clientQ) {
-    const nameWords = clientQ.split(/\s+/).filter((w) => w.length > 1 && !/^(pvt|ltd|private|limited|llp|the|and|&|m\/s)$/i.test(w));
-    const exact = await loadClients(ctx, { OR: [{ tradeName: { equals: clientQ, mode: "insensitive" } }, { legalName: { equals: clientQ, mode: "insensitive" } }, { clientCode: { equals: clientQ, mode: "insensitive" } }, { pan: { equals: clientQ.toUpperCase() } }] }, 5);
-    clients = exact.length ? exact : await loadClients(ctx, {
-      OR: [
-        { tradeName: { contains: clientQ, mode: "insensitive" } },
-        { legalName: { contains: clientQ, mode: "insensitive" } },
-        ...(nameWords.length ? [{ AND: nameWords.map((w) => ({ OR: [{ tradeName: { contains: w, mode: "insensitive" } }, { legalName: { contains: w, mode: "insensitive" } }] })) }] : []),
-      ],
-    }, 15);
+    const { exact: exactWhere, close } = clientNameWhere(clientQ);
+    const exact = await loadClients(ctx, exactWhere, 5);
+    clients = exact.length ? exact : await loadClients(ctx, close, 15);
     if (!clients.length) return { client: clientQ, found: false, note: `No client matching "${clientQ}" that this user can open. Ask for the exact client name.` };
     if (clients.length > 1) {
       // Several clients match: list them (with how many files each has) so the user can say which.

@@ -55,6 +55,8 @@ export function historyMessages(history: HistoryMessage[], thinking: boolean): C
           replay.push({ call: { id: `h${i}_b${j}`, type: "function", function: { name: "show_files", arguments: JSON.stringify({ fileIds: b.files.map((f) => f.fileId), title: b.title }) } }, result: `Shown to the user as download cards: ${b.files.map((f) => `${f.title} (${f.client}, fileId ${f.fileId})`).join("; ")}.` });
           return;
         }
+        // A login card: its client_logins look-up is already replayed from the data notes above.
+        if (b.type === "client_logins") return;
         const { type, ...args } = b;
         const name = type === "kpis" ? "show_kpis" : type === "chart" ? "show_chart" : "show_table";
         replay.push({ call: { id: `h${i}_b${j}`, type: "function", function: { name, arguments: JSON.stringify(args).slice(0, 4000) } }, result: "Shown to the user." });

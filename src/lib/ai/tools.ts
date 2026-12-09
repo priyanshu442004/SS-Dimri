@@ -14,6 +14,7 @@ import { FactIndex } from "./files/facts";
 import type { Datasets } from "./files/resolve";
 import { makeExcel, makePdf } from "./files/make";
 import { clientFilesBlock, findClientFiles, mayUseClientFiles } from "./client-files";
+import { findClientLogins, mayUseClientLogins } from "./client-logins";
 
 // Tools the model can call. Data tools return JSON for the model; presentation tools return a
 // block for the browser (KPI cards, charts, tables) or the one follow-up question.
@@ -175,6 +176,23 @@ export function toolSpecs(ctx: AppContext): ToolSpec[] {
       { type: "object", properties: { fileIds: { type: "array", items: { type: "string" } }, title: { type: "string", description: "Optional heading, e.g. \"ITR — ABC Traders\"" } }, required: ["fileIds"] },
     );
   }
+  if (mayUseClientLogins(ctx)) {
+    // Client portal logins (9 Dec 2026): the card shows the password; this tool never returns it.
+    add(
+      "client_logins",
+      "A client's government portal login — user ID and password — for a compliance or portal: GST (GSTR-1, GSTR-3B, CMP-08, GSTR-9, refunds …), Income Tax (ITR, advance tax, tax audit, 26AS / AIS), TRACES + Income Tax (TDS / TCS payments, returns, Form 16 / 16A), E-way bill (also e-invoice). Shows the user a login card with the user ID and the password (the password is shown only in the card, to people with the right; you never see it). Returns the user IDs, whether each password is saved, and logins not saved. Use for any request for a client's ID / password / login / credentials, AND alongside any question about a particular compliance of a particular client.",
+      {
+        type: "object",
+        properties: {
+          client: { type: "string", description: "Client name (part is fine), client code or PAN." },
+          compliance: { type: "string", description: "The compliance or portal in English, as the user named it: \"GSTR-3B\", \"ITR\", \"TDS return 26Q\", \"TRACES\", \"e-way bill\", \"income tax\". Omit for all of the client's logins." },
+          show: { type: "boolean", description: "false = only check (e.g. \"is the GST password saved?\"), no card. Default true." },
+          allMatching: { type: "boolean", description: "true = show every client matching the name (a group), up to 6; only when the user asked for all of them." },
+        },
+        required: ["client"],
+      },
+    );
+  }
   for (const [name, def] of Object.entries(VIS)) add(name, def.description, def.parameters as unknown as Record<string, unknown>);
 
   // Files (25 Nov 2026): only when the user asks for a PDF / Excel. Every figure is checked against the data looked up.
@@ -245,6 +263,7 @@ export function toolLabel(name: string, args: Record<string, unknown>): string {
     case "create_pdf": return `Making the PDF${args.title ? ` “${String(args.title).slice(0, 60)}”` : ""}`;
     case "client_files": return args.client ? `Looking up ${String(args.client).slice(0, 60)}'s files` : "Searching client files";
     case "show_files": return "Preparing download links";
+    case "client_logins": return args.client ? `Looking up ${String(args.client).slice(0, 60)}'s portal login` : "Looking up portal logins";
     default: return "Working";
   }
 }
@@ -446,6 +465,10 @@ export async function runTool(ctx: AppContext, name: string, args: Record<string
         return { label, result: await runDbQuery(ctx, args as unknown as DbQueryInput) };
       case "client_files":
         return { label, result: await findClientFiles(ctx, args) };
+      case "client_logins": {
+        const r = await findClientLogins(ctx, args);
+        return { label, result: r.result, ...(r.block ? { block: r.block } : {}) };
+      }
       case "show_files": {
         const block = await clientFilesBlock(ctx, args);
         return { label, result: `Shown to the user as download cards: ${block.files.map((f) => `${f.title} (${f.client})`).join("; ")}.${block.note ? ` ${block.note}` : ""}`, block };

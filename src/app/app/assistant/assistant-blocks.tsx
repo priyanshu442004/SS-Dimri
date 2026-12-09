@@ -5,7 +5,8 @@ import { clsx } from "clsx";
 import { Download, ExternalLink, FileSpreadsheet, FileText, Sparkles, TrendingDown, TrendingUp } from "lucide-react";
 import { BarList, ChartCard, Donut, SERIES, StackedColumns, TrendLine } from "@/components/charts";
 import { fmt, type Format } from "@/lib/chart-format";
-import type { Block, BlockFormat, ChartBlock, ClientFilesBlock, FileBlock, KpiBlock, TableBlock } from "@/lib/ai/blocks";
+import type { Block, BlockFormat, ChartBlock, ClientFilesBlock, ClientLoginsBlock, FileBlock, KpiBlock, TableBlock } from "@/lib/ai/blocks";
+import { ClientLoginsCard } from "./client-logins-card";
 
 // Renders the assistant's KPI cards, charts and tables. Charts reuse the product's own SVG
 // chart set so they look like every other dashboard in the ERP.
@@ -361,9 +362,11 @@ export function VisualBlocks({ blocks, onAsk }: { blocks: Block[]; onAsk?: Ask }
   const tables = blocks.filter((b): b is TableBlock => b.type === "table");
   const files = blocks.filter((b): b is FileBlock => b.type === "file");
   const clientFiles = blocks.filter((b): b is ClientFilesBlock => b.type === "client_files");
-  if (!charts.length && !tables.length && !files.length && !clientFiles.length) return null;
+  const logins = blocks.filter((b): b is ClientLoginsBlock => b.type === "client_logins");
+  if (!charts.length && !tables.length && !files.length && !clientFiles.length && !logins.length) return null;
   return (
     <div className="space-y-3">
+      {logins.map((b, i) => <ClientLoginsCard key={`${b.createdAt}-${i}`} block={b} />)}
       {clientFiles.map((b, i) => <ClientFilesCard key={i} block={b} />)}
       {files.map((b) => <FileCard key={b.fileId} block={b} />)}
       {charts.length > 0 && <div className={clsx("grid gap-3", charts.length > 1 && "2xl:grid-cols-2")}>{charts.map((b, i) => <ChartBlockView key={i} block={b} onAsk={onAsk} />)}</div>}

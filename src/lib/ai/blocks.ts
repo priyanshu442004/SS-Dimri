@@ -56,7 +56,28 @@ export type ClientFilesBlock = {
   files: { fileId: string; title: string; fileName: string; client: string; kind: string; uploaded: string | null; sizeKb: number; type: string }[];
   note?: string;
 };
-export type Block = z.infer<typeof blockSchema> | FileBlock | ClientFilesBlock;
+/**
+ * Clients' government portal logins (9 Dec 2026). Holds the user IDs and WHETHER a password is saved —
+ * never the password: the card fetches it from the ERP (rights checked, each view logged), so passwords
+ * never reach the AI model and are never stored with the chat. Only the server creates these.
+ */
+export type ClientLoginsBlock = {
+  type: "client_logins";
+  /** When the card was made: a new answer shows the passwords at once, an old chat re-opened asks first. */
+  createdAt: string;
+  /** Whether this user had the right to see passwords when the answer was made (checked again on every view). */
+  canSeePasswords: boolean;
+  /** e.g. "GSTR-3B (monthly)" — what the logins are for. */
+  about?: string;
+  clients: {
+    clientId: string;
+    client: string;
+    code: string;
+    logins: { portal: "gst" | "incomeTax" | "traces" | "ewayBill"; label: string; userId: string | null; hasPassword: boolean }[];
+  }[];
+  note?: string;
+};
+export type Block = z.infer<typeof blockSchema> | FileBlock | ClientFilesBlock | ClientLoginsBlock;
 export type KpiBlock = z.infer<typeof kpiBlockSchema>;
 export type ChartBlock = z.infer<typeof chartBlockSchema>;
 export type TableBlock = z.infer<typeof tableBlockSchema>;

@@ -32,6 +32,8 @@ function blocksToMarkdown(blocks: Block[]): string {
     if (b.type === "kpis") out.push(b.items.map((i) => `- **${i.label}:** ${formatValue(i.value, i.format)}${i.hint ? ` (${i.hint})` : ""}`).join("\n"));
     else if (b.type === "file") out.push(`📎 ${b.fileName}`);
     else if (b.type === "client_files") out.push(b.files.map((f) => `- 📎 ${f.title} (${f.client}) — ${location.origin}/api/files/${f.fileId}`).join("\n"));
+    // Logins: user IDs only — a copied answer never carries a password (open the card to copy one).
+    else if (b.type === "client_logins") out.push(b.clients.flatMap((c) => c.logins.map((l) => `- 🔑 ${c.client} — ${l.label}: ${l.userId ?? "not saved"}${l.hasPassword ? " (password in the ERP)" : ""}`)).join("\n"));
     else if (b.type === "table") out.push(`${b.title ? `**${b.title}**\n\n` : ""}| ${b.columns.join(" | ")} |\n| ${b.columns.map(() => "---").join(" | ")} |\n${b.rows.map((r) => `| ${b.columns.map((_, j) => String(r[j] ?? "")).join(" | ")} |`).join("\n")}`);
     else out.push(`**${b.title}**\n\n| ${["", ...b.series.map((s) => s.name)].join(" | ")} |\n| ${["---", ...b.series.map(() => "---")].join(" | ")} |\n${b.labels.map((l, i) => `| ${[l, ...b.series.map((s) => formatValue(s.values[i] as number, b.format))].join(" | ")} |`).join("\n")}`);
   }
@@ -46,6 +48,7 @@ function blocksToHtml(blocks: Block[]): string {
   return blocks.map((b) => {
     if (b.type === "kpis") return `<ul>${b.items.map((i) => `<li><b>${esc(i.label)}:</b> ${esc(formatValue(i.value, i.format))}${i.hint ? ` (${esc(i.hint)})` : ""}</li>`).join("")}</ul>`;
     if (b.type === "file") return `<p>📎 ${esc(b.fileName)}</p>`;
+    if (b.type === "client_logins") return `<ul>${b.clients.flatMap((c) => c.logins.map((l) => `<li>🔑 ${esc(c.client)} — ${esc(l.label)}: ${esc(l.userId ?? "not saved")}${l.hasPassword ? " (password in the ERP)" : ""}</li>`)).join("")}</ul>`;
     if (b.type === "client_files") return `<ul>${b.files.map((f) => `<li>📎 <a href="${esc(`${location.origin}/api/files/${f.fileId}`)}">${esc(f.title)}</a> (${esc(f.client)})</li>`).join("")}</ul>`;
     if (b.type === "table") return `${b.title ? `<p><b>${esc(b.title)}</b></p>` : ""}${htmlTable(b.columns, b.rows)}`;
     return `<p><b>${esc(b.title)}</b></p>${htmlTable(["", ...b.series.map((s) => s.name)], b.labels.map((l, i) => [l, ...b.series.map((s) => formatValue(s.values[i] as number, b.format))]))}`;
