@@ -51,7 +51,7 @@ export function PerfDashboard({ scope, dim, userName = "Admin", print = false, g
 
       <FilterBar period={p.key} from={p.cur.from} to={p.cur.to} dim={dim} today={p.today} compare={{ cur: p.curText, prev: p.prevText }} print={print} />
 
-      <div className={`grid gap-4 p-4 ${print ? "grid-cols-[minmax(0,1fr)_440px]" : "xl:grid-cols-[minmax(0,1fr)_380px] 2xl:grid-cols-[minmax(0,1fr)_430px]"}`}>
+      <div className={`grid gap-4 p-4 ${print ? "grid-cols-[minmax(0,1fr)_440px]" : "grid-cols-1 xl:grid-cols-[minmax(0,1fr)_380px] 2xl:grid-cols-[minmax(0,1fr)_430px]"}`}>
         <main className="min-w-0 space-y-4">
           {dims.map((d) => <Dimension key={d.key} scope={scope} d={d} full={dim !== "all"} print={print} k={key} />)}
         </main>
@@ -75,7 +75,7 @@ function Dimension({ scope, d, full, print, k }: { scope: Scope; d: (typeof DIME
   const kpis = full ? [...l.kpis, ...l.extraKpis] : l.kpis;
   const charts = full ? [...l.charts, ...l.extraCharts] : l.charts;
   const kpiCols = kpis.length >= 6 ? (print ? "grid-cols-6" : "grid-cols-2 md:grid-cols-3 2xl:grid-cols-6") : kpis.length === 5 ? (print ? "grid-cols-5" : "grid-cols-2 md:grid-cols-3 2xl:grid-cols-5") : (print ? "grid-cols-4" : "grid-cols-2 lg:grid-cols-4");
-  const chartCols = full ? (print ? "grid-cols-2" : "lg:grid-cols-2") : charts.length === 2 ? (print ? "grid-cols-2" : "lg:grid-cols-2") : (print ? "grid-cols-3" : "lg:grid-cols-2 2xl:grid-cols-3");
+  const chartCols = full ? (print ? "grid-cols-2" : "grid-cols-1 lg:grid-cols-2") : charts.length === 2 ? (print ? "grid-cols-2" : "grid-cols-1 lg:grid-cols-2") : (print ? "grid-cols-3" : "grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3");
   return (
     <section aria-labelledby={`dim-${d.key}`} className="space-y-2.5">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-[4px] border-l-[5px] px-4 py-2" style={{ background: c.band, borderColor: c.main }}>
@@ -97,7 +97,7 @@ function Dimension({ scope, d, full, print, k }: { scope: Scope; d: (typeof DIME
         {charts.map((id) => {
           const tall = full && TALL.includes(id);
           return (
-            <div key={id} className={tall ? (print ? "col-span-2" : "lg:col-span-2") : ""}>
+            <div key={id} className={`min-w-0 ${tall ? (print ? "col-span-2" : "lg:col-span-2") : ""}`}>
               <Suspense key={`${k}-${id}`} fallback={<ChartSkeleton tall={tall} />}><ChartSlot scope={scope} id={id} print={print} tall={tall} full={full} /></Suspense>
             </div>
           );

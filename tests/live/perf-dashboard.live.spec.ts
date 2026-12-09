@@ -57,6 +57,14 @@ async function overflow(p: Page) {
   });
 }
 
+// A re-run of only the failed tests starts without the shared page: sign in and open the dashboard first.
+test.beforeEach(async ({ browser }, info) => {
+  if (page || info.title.startsWith("signed out") || info.title.startsWith("all ")) return;
+  page = await signedIn(browser);
+  await page.goto("/new/dashboard");
+  await ready(page);
+});
+
 test("signed out: /new/dashboard asks for sign-in and comes back", async ({ page: p }) => {
   await p.goto("/new/dashboard");
   await expect(p).toHaveURL(/\/login\?next=%2Fnew%2Fdashboard|\/login\?next=\/new\/dashboard/);
@@ -96,7 +104,7 @@ for (const period of ["Yesterday", "This Week", "This Month"]) {
     await page.getByRole("button", { name: period, exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`period=${period === "Yesterday" ? "yesterday" : period === "This Week" ? "week" : "month"}`));
     await ready(page);
-    await expect(page.getByText(period === "Yesterday" ? /Day before \(/ : period === "This Week" ? /Last week \(/ : /Last month \(/)).toBeVisible();
+    await expect(page.getByText(period === "Yesterday" ? /^Day before \(/ : period === "This Week" ? /^Last week \(/ : /^Last month \(/).first()).toBeVisible();
     await expect(page.getByText("could not be calculated")).toHaveCount(0);
     expect(await overflow(page)).toEqual([]);
     await page.screenshot({ path: `${SHOTS}/${period.replace(" ", "-").toLowerCase()}-all.png`, fullPage: true });
