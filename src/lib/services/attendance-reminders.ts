@@ -216,5 +216,7 @@ export async function sweepAllFirms() {
   }
   // Safety net for the 18:00 IST AI report: if the evening call was missed, the next sweep makes and mails it.
   void import("./ai-report").then((m) => m.runEveningReports()).catch((e) => console.error("evening AI report check failed", e instanceof Error ? e.message : e));
+  // Daily Performance Report (/new/dashboard): the 18:00 IST AI summary, mailed with the dashboard PDF.
+  void import("@/lib/perf/report").then((m) => m.runPerfReports()).catch((e) => console.error("performance report check failed", e instanceof Error ? e.message : e));
   return { firms: orgs.length, mails, visitReminders, absent, flags };
 }

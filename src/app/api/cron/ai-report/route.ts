@@ -15,5 +15,9 @@ export async function GET(request: Request) {
     (r) => console.log("Evening AI report", JSON.stringify(r)),
     (e) => console.error("Evening AI report failed", e instanceof Error ? e.message : e),
   );
+  void import("@/lib/perf/report").then((m) => m.runPerfReports()).then(
+    (r) => console.log("Performance report", JSON.stringify(r)),
+    (e) => console.error("Performance report failed", e instanceof Error ? e.message : e),
+  );
   return NextResponse.json({ ok: true, started: true });
 }
