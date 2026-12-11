@@ -63,7 +63,7 @@ async function overflow(p: Page) {
 /** Every KPI card shows a figure (a number, a name or the "—" placeholder) — never blank, never "NaN"/"undefined". */
 async function kpiValues(p: Page) {
   return p.evaluate(() => [...document.querySelectorAll<HTMLElement>("[data-kpi]")].map((el) => {
-    const value = el.querySelector(".text-\\[23px\\]")?.textContent?.trim() ?? "";
+    const value = el.querySelector("[data-value]")?.textContent?.trim() ?? "";
     return { key: el.dataset.kpi!, value, text: el.textContent ?? "", spark: !!el.querySelector("svg") };
   }));
 }

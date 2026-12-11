@@ -28,7 +28,7 @@ export function KpiCard2({ kpi, spark, print = false }: { kpi: Kpi; spark: React
       </div>
       <div className="mt-1 flex min-w-0 items-end justify-between gap-2">
         <div className="flex min-w-0 items-baseline gap-1.5">
-          <span className="shrink-0 text-[23px] leading-none font-bold text-[#111827] tabular-nums">{kpi.value}</span>
+          <span className={`min-w-0 truncate leading-none font-bold text-[#111827] tabular-nums ${/\d/.test(kpi.value) || kpi.value === "—" ? "shrink-0 text-[23px]" : "text-[18px]"}`} data-value title={kpi.value}>{kpi.value}</span>
           <span className="min-w-0 truncate text-[10px] text-[#6b7280]" title={kpi.sub}>{kpi.sub}</span>
         </div>
         <div className="shrink-0">{spark}</div>
