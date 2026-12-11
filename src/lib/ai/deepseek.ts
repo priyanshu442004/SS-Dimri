@@ -100,8 +100,10 @@ export async function streamStep(
     body.parallel_tool_calls = true;
   }
 
+  // DeepSeek sometimes answers 500/503 ("too busy") for a few seconds: try up to 4 times, waiting 1 s, 3 s and 6 s.
+  const waits = [1000, 3000, 6000];
   let res: Response | null = null;
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt <= waits.length; attempt++) {
     try {
       res = await fetch(`${cfg.baseUrl}/chat/completions`, {
         method: "POST",
@@ -112,14 +114,14 @@ export async function streamStep(
       });
     } catch (e) {
       if (opts.signal.aborted) throw e;
-      if (attempt === 1) throw new AiServiceError("Could not reach the AI service. Please check the connection and try again.");
+      if (attempt === waits.length) throw new AiServiceError("Could not reach the AI service. Please check the connection and try again.");
       await new Promise((r) => setTimeout(r, 700));
       continue;
     }
     if (res.ok) break;
     const text = await res.text().catch(() => "");
-    if ((res.status === 429 || res.status >= 500) && attempt === 0) {
-      await new Promise((r) => setTimeout(r, 1000));
+    if ((res.status === 429 || res.status >= 500) && attempt < waits.length && !opts.signal.aborted) {
+      await new Promise((r) => setTimeout(r, waits[attempt]));
       continue;
     }
     console.error("DeepSeek error", res.status, text.slice(0, 300));
