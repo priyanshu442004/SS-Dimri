@@ -339,9 +339,9 @@ async function cWeekHeat(s: Scope): Promise<ChartWidget> {
   };
 }
 async function cOnTimeDonut(s: Scope): Promise<ChartWidget> {
-  const w = await CHART_FNS.ontimedonut(s);
+  const w = { ...(await CHART_FNS.ontimedonut(s)), title: "On-time vs Late Task Completion" };
   if (w.chart.type !== "donut") return w;
-  return { ...w, title: "On-time vs Late Task Completion", chart: { ...w.chart, slices: w.chart.slices.map((x, i) => ({ ...x, color: i === 0 ? BLUE.main : "#fca5b5" })) } };
+  return { ...w, chart: { ...w.chart, slices: w.chart.slices.map((x, i) => ({ ...x, color: i === 0 ? BLUE.main : "#fca5b5" })) } };
 }
 async function cOnTimeTrend(s: Scope): Promise<ChartWidget> {
   const [b, tasks] = await Promise.all([trendBuckets(s), C.tasksOf(s)]);
