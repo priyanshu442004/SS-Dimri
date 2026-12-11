@@ -32,12 +32,12 @@ export type PerfReport = { id: string; day: string; completedAt: string; narrati
 
 const ALL_KPIS = (Object.keys(LAYOUT) as ("1" | "2" | "3" | "4")[]).map((d) => ({ dim: d, kpis: [...LAYOUT[d].kpis, ...LAYOUT[d].extraKpis], charts: [...LAYOUT[d].charts, ...LAYOUT[d].extraCharts] }));
 
-const kpiFact = (k: Kpi) => ({
+export const kpiFact = (k: Kpi) => ({
   kpi: k.label, value: k.value, note: k.sub, status: k.status,
   change: k.delta ? (k.delta.dir === "flat" ? `${k.delta.text} vs ${k.delta.prev}` : `${k.delta.dir === "up" ? "up" : "down"} ${k.delta.text} vs ${k.delta.prev}${k.delta.good == null ? "" : k.delta.good ? " (better)" : " (worse)"}`) : "no comparison",
   ...(k.detail && k.detail.rows.length ? { list: { columns: k.detail.columns, rows: k.detail.rows.slice(0, 12), total: k.detail.rows.length } } : {}),
 });
-function chartFact(c: ChartWidget) {
+export function chartFact(c: ChartWidget) {
   const ch = c.chart;
   switch (ch.type) {
     case "columns": return { chart: c.title, categories: ch.categories.slice(0, 30), series: ch.series.map((x) => ({ name: x.name, values: x.values.slice(0, 30) })), ...(ch.ticks ? { comparison: ch.ticks.slice(0, 30) } : {}) };

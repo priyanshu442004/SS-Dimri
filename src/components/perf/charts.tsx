@@ -226,7 +226,7 @@ function StackedHBars({ c }: { c: Extract<Chart, { type: "stackedHbars" }> }) {
 
 function Donut({ c }: { c: Extract<Chart, { type: "donut" }> }) {
   const total = c.slices.reduce((a, s) => a + s.value, 0) || 1;
-  const r = 44;
+  const r = c.pie ? 31 : 44;
   const circ = 2 * Math.PI * r;
   const lens = c.slices.map((s) => (s.value / total) * circ);
   const offs = lens.map((_, i) => lens.slice(0, i).reduce((a, b) => a + b, 0));
@@ -235,20 +235,21 @@ function Donut({ c }: { c: Extract<Chart, { type: "donut" }> }) {
       <svg width={124} height={124} viewBox="0 0 124 124" role="img" aria-label="Donut chart" className="shrink-0">
         <g transform="rotate(-90 62 62)">
           {c.slices.map((s, i) => (
-            <circle key={s.label} cx={62} cy={62} r={r} fill="none" stroke={s.color} strokeWidth={20} strokeDasharray={`${lens[i]} ${circ - lens[i]}`} strokeDashoffset={-offs[i]}><title>{`${s.label}: ${Math.round((s.value / total) * 100)}%`}</title></circle>
+            <circle key={s.label} cx={62} cy={62} r={r} fill="none" stroke={s.color} strokeWidth={c.pie ? 62 : 20} strokeDasharray={`${lens[i]} ${circ - lens[i]}`} strokeDashoffset={-offs[i]}><title>{`${s.label}: ${Math.round((s.value / total) * 100)}%`}</title></circle>
           ))}
         </g>
-        <text x={62} y={c.center.length > 7 ? 63 : 64} textAnchor="middle" fontSize={c.center.length > 7 ? 13 : 16} fontWeight={700} fill={INK}>{c.center}</text>
-        <text x={62} y={78} textAnchor="middle" fontSize={9} fill={MUTED}>{c.centerSub}</text>
+        {!c.pie && <text x={62} y={c.center.length > 7 ? 63 : 64} textAnchor="middle" fontSize={c.center.length > 7 ? 13 : 16} fontWeight={700} fill={INK}>{c.center}</text>}
+        {!c.pie && <text x={62} y={78} textAnchor="middle" fontSize={9} fill={MUTED}>{c.centerSub}</text>}
       </svg>
       <ul className="min-w-0 flex-1 space-y-1.5 text-[11px]">
-        {c.slices.map((s) => {
+        {c.slices.map((s, i) => {
           const share = Math.round((s.value / total) * 100);
           return (
             <li key={s.label} className="flex items-center gap-2">
               <span className="size-2.5 shrink-0 rounded-[2px]" style={{ background: s.color }} />
-              <span className="min-w-0 flex-1 truncate text-[#1f2937]">{s.label} {share}%</span>
-              {s.deltaPts != null && <span className="shrink-0 tabular-nums text-[#374151]">{s.deltaPts === 0 ? "= 0" : `${s.deltaPts > 0 ? "▲" : "▼"} ${Math.abs(s.deltaPts)}${c.percentCenter ? ` ${Math.abs(s.deltaPts) === 1 ? "pt" : "pts"}` : ""}`}</span>}
+              <span className="min-w-0 flex-1 truncate text-[#1f2937]">{s.label} {c.valueText?.[i] ?? `${share}%`}</span>
+              {s.deltaText != null && <span className="shrink-0 tabular-nums text-[#374151]">{s.up == null ? "=" : s.up ? "▲" : "▼"} {s.deltaText}</span>}
+              {s.deltaText == null && s.deltaPts != null && <span className="shrink-0 tabular-nums text-[#374151]">{s.deltaPts === 0 ? "= 0" : `${s.deltaPts > 0 ? "▲" : "▼"} ${Math.abs(s.deltaPts)}${c.percentCenter ? ` ${Math.abs(s.deltaPts) === 1 ? "pt" : "pts"}` : ""}`}</span>}
             </li>
           );
         })}
@@ -261,7 +262,7 @@ function Donut({ c }: { c: Extract<Chart, { type: "donut" }> }) {
 
 function Funnel({ c }: { c: Extract<Chart, { type: "funnel" }> }) {
   const max = Math.max(...c.stages.map((s) => s.value), 1);
-  const shades = ["#6b4a9b", "#8d6bbd", "#b39ad6"];
+  const shades = c.shades ?? ["#6b4a9b", "#8d6bbd", "#b39ad6"];
   return (
     <div className="flex w-full flex-col gap-2 py-2">
       {c.stages.map((s, i) => (
@@ -271,7 +272,7 @@ function Funnel({ c }: { c: Extract<Chart, { type: "funnel" }> }) {
               {s.label}: {fmt(s.value)}
             </div>
           </div>
-          <span className="w-14 shrink-0 text-right text-[11px] text-[#6b7280]">Prev {fmt(s.prev)}</span>
+          <span className="w-14 shrink-0 text-right text-[11px] text-[#6b7280]">{c.prevLabel ?? "Prev"} {fmt(s.prev)}</span>
         </div>
       ))}
     </div>
@@ -281,6 +282,7 @@ function Funnel({ c }: { c: Extract<Chart, { type: "funnel" }> }) {
 // ---------------------------------------------------------------- gauge
 
 function Gauge({ c }: { c: Extract<Chart, { type: "gauge" }> }) {
+  if (c.bands) return <BandGauge c={c} />;
   const scale = 120;
   const v = c.value;
   const a = (p: number) => Math.PI * (1 - Math.min(scale, Math.max(0, p)) / scale);
@@ -300,11 +302,38 @@ function Gauge({ c }: { c: Extract<Chart, { type: "gauge" }> }) {
   );
 }
 
+/** Gauge in coloured bands (red / amber / green / amber) with the needle and the comparison as a dotted marker. */
+function BandGauge({ c }: { c: Extract<Chart, { type: "gauge" }> }) {
+  const bands = c.bands!;
+  const scale = Math.max(100, bands[bands.length - 1].to, Math.min(150, Math.ceil(((c.value ?? 0) + 5) / 10) * 10));
+  const a = (p: number) => Math.PI * (1 - Math.min(scale, Math.max(0, p)) / scale);
+  const pt = (p: number, r: number) => [110 + r * Math.cos(a(p)), 108 - r * Math.sin(a(p))];
+  const arc = (from: number, to: number, r: number) => { const [x1, y1] = pt(from, r); const [x2, y2] = pt(to, r); return `M ${x1} ${y1} A ${r} ${r} 0 0 1 ${x2} ${y2}`; };
+  let from = 0;
+  const segs = bands.map((b) => { const seg = { from, to: b.to, color: b.color }; from = b.to; return seg; });
+  if (from < scale) segs.push({ from, to: scale, color: "#f3b4b4" });
+  const v = c.value;
+  const [nx, ny] = pt(v ?? 0, 70);
+  return (
+    <div className="flex w-full flex-col items-center">
+      <svg width="100%" height={150} viewBox="0 0 220 140" role="img" aria-label="Gauge" className="max-w-[300px]">
+        {segs.map((sg) => <path key={sg.from} d={arc(sg.from, sg.to, 72)} stroke={sg.color} strokeWidth={30} fill="none" />)}
+        {[0, ...bands.map((b) => b.to)].map((l) => { const [tx, ty] = pt(l, 98); return <text key={l} x={tx} y={ty} fontSize={8} textAnchor="middle" fill={MUTED}>{l === 0 ? "0" : `${l}%`}</text>; })}
+        {c.prev != null && (() => { const [x1, y1] = pt(c.prev, 50); const [x2, y2] = pt(c.prev, 92); return <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="#111827" strokeWidth={1.6} strokeDasharray="2 2" />; })()}
+        {v != null && <line x1={110} y1={108} x2={nx} y2={ny} stroke="#111827" strokeWidth={2.4} strokeLinecap="round" />}
+        <circle cx={110} cy={108} r={4} fill="#111827" />
+        <text x={110} y={130} textAnchor="middle" fontSize={17} fontWeight={700} fill={INK}>{v == null ? "—" : `${v}%`}</text>
+      </svg>
+      {c.caption && <p className="-mt-1 text-center text-[10px] text-[#6b7280]">{c.caption}</p>}
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------- line
 
 function Line({ c, h }: { c: Extract<Chart, { type: "line" }>; h: number }) {
   const [ref, width] = useWidth<HTMLDivElement>();
-  const vals = c.points.map((p) => p.value).filter((v): v is number => v != null);
+  const vals = c.points.flatMap((p) => [p.value, p.prev ?? null]).filter((v): v is number => v != null);
   const max = Math.max(c.max ?? 0, ...vals, 1) * 1.1;
   const top = 16;
   const left = 10;
@@ -315,13 +344,19 @@ function Line({ c, h }: { c: Extract<Chart, { type: "line" }>; h: number }) {
   let cur = "";
   c.points.forEach((p, i) => { if (p.value == null) { if (cur) segs.push(cur); cur = ""; } else cur += `${cur ? " L" : "M"} ${x(i)} ${y(p.value)}`; });
   if (cur) segs.push(cur);
+  const prevSegs: string[] = [];
+  let pc = "";
+  c.points.forEach((p, i) => { if (p.prev == null) { if (pc) prevSegs.push(pc); pc = ""; } else pc += `${pc ? " L" : "M"} ${x(i)} ${y(p.prev)}`; });
+  if (pc) prevSegs.push(pc);
   return (
     <div ref={ref} className="w-full">
       <svg width={width} height={top + h + 22} role="img" aria-label="Line chart" className="block">
         <line x1={0} x2={width} y1={top + h} y2={top + h} stroke="#cbd2db" />
+        {prevSegs.map((d) => <path key={`p${d}`} d={d} fill="none" stroke={c.prevColor ?? "#6b7280"} strokeWidth={1.5} strokeDasharray="4 3" />)}
         {segs.map((d) => <path key={d} d={d} fill="none" stroke={c.color} strokeWidth={2.2} />)}
         {c.points.map((p, i) => (
-          <g key={p.label}>
+          <g key={`${p.label}-${i}`}>
+            <title>{`${p.label}: ${p.value == null ? "no data" : fmt(p.value)}${p.prev != null ? ` · comparison ${fmt(p.prev)}` : ""}`}</title>
             {p.value != null && <><circle cx={x(i)} cy={y(p.value)} r={3.5} fill={c.color} /><text x={x(i)} y={y(p.value) - 7} textAnchor="middle" fontSize={10} fontWeight={700} fill={INK}>{fmt(p.value)}{c.unit === "%" ? "%" : ""}</text></>}
             {p.value == null && <text x={x(i)} y={top + h - 6} textAnchor="middle" fontSize={9} fill="#9ca3af">no data</text>}
             <text x={x(i)} y={top + h + 15} textAnchor={i === 0 ? "start" : i === c.points.length - 1 ? "end" : "middle"} fontSize={10} fill={MUTED}>{p.label}</text>
@@ -338,9 +373,10 @@ function Heat({ c }: { c: Extract<Chart, { type: "heat" }> }) {
   const max = Math.max(1, ...c.values.flat().map((v) => v ?? 0));
   const cell = (v: number | null) => {
     if (c.mode === "missing") return v == null ? "#f3f4f6" : v ? "#e05252" : "#cdebd9";
+    if (c.mode === "calendar") return v == null ? "#ffffff" : v === 1 ? "#f6a5a5" : v === 2 ? "#d6d9de" : v === 3 ? "#eef0f3" : "#bfeccb";
     if (v == null || v === 0) return "#f5f6f8";
     const t = Math.min(1, v / max);
-    return `rgba(44,79,143,${0.12 + t * 0.8})`;
+    return `rgba(${c.rgb ?? "44,79,143"},${0.12 + t * 0.8})`;
   };
   return (
     <div className="max-h-[420px] w-full overflow-auto">
@@ -356,7 +392,7 @@ function Heat({ c }: { c: Extract<Chart, { type: "heat" }> }) {
             <tr key={`${r}-${i}`}>
               <td className="sticky left-0 bg-white pr-2 text-right whitespace-nowrap text-[#374151]">{r}</td>
               {c.values[i].map((v, j) => (
-                <td key={j} className="h-[18px] min-w-[20px] rounded-[2px] text-center" style={{ background: cell(v), color: c.mode === "scale" && v != null && v / max > 0.55 ? "#fff" : "#1f2937" }} title={`${r} · ${c.cols[j]}: ${c.mode === "missing" ? (v == null ? "not present" : v ? "present, no timesheet" : "timesheet filled") : `${fmt(v ?? 0)} ${c.unit ?? ""}`}`}>
+                <td key={j} className={`h-[18px] min-w-[20px] rounded-[2px] text-center ${c.mode === "calendar" ? "border border-white" : ""}`} style={{ background: cell(v), color: c.mode === "scale" && v != null && v / max > 0.55 ? "#fff" : "#1f2937" }} title={`${r} · ${c.cols[j]}: ${c.mode === "calendar" ? (v == null ? "not marked present" : ["timesheet filed", "present, no timesheet", "leave / off", "today, day not over"][v]) : c.mode === "missing" ? (v == null ? "not present" : v ? "present, no timesheet" : "timesheet filled") : `${fmt(v ?? 0)} ${c.unit ?? ""}`}`}>
                   {c.mode === "scale" && v ? fmt(v) : ""}
                 </td>
               ))}

@@ -18,6 +18,10 @@ export async function GET(request: Request) {
   void import("@/lib/perf/report").then((m) => m.runPerfReports()).then(
     (r) => console.log("Performance report", JSON.stringify(r)),
     (e) => console.error("Performance report failed", e instanceof Error ? e.message : e),
+  ).then(() => import("@/lib/perf/report2")).then((m) => m.runPerf2Reports()).then(
+    // The two-page report (/new/dashboard2) after the first one, so only one PDF is printed at a time.
+    (r) => console.log("Performance report 2", JSON.stringify(r)),
+    (e) => console.error("Performance report 2 failed", e instanceof Error ? e.message : e),
   );
   return NextResponse.json({ ok: true, started: true });
 }

@@ -6,6 +6,7 @@ import { AI_REPORTING_EMAILS } from "@/lib/permissions";
 import { finesForMonth } from "@/lib/services/daily-plans";
 import { DIM_COLORS, type ChartWidget, type Detail, type Kpi, type Status } from "./types";
 import { daysBetween, dayMonth, eachDay, monthYear, shiftIso, weekday, type Period, type Range } from "./period";
+import type { Filters } from "./filters";
 
 // Daily Performance Report (/new/dashboard) — every KPI and chart of the client's analysis plan
 // ("SS Dimri Analytics Framework", sheet Analysis, rows 1.1 to 4.7), computed from the live ERP database.
@@ -13,7 +14,12 @@ import { daysBetween, dayMonth, eachDay, monthYear, shiftIso, weekday, type Peri
 // up the others. The table loaders behind them are shared within one page load (keyed by `rid`), so
 // twenty widgets reading the timesheets cause one query, and a reload always reads afresh.
 
-export type Scope = { orgId: string; tz: string; firm: string; period: Period; rid: string };
+/**
+ * One page load. `f` = the dimension filters of /new/dashboard2 (none on /new/dashboard: every figure
+ * is then exactly as before). `base` = the page load a sparkline point belongs to: the loaders that do
+ * not depend on the period (tasks, engagements, pending work, policy) are read once for all points.
+ */
+export type Scope = { orgId: string; tz: string; firm: string; period: Period; rid: string; f?: Filters; base?: string };
 
 // ---------------------------------------------------------------- shared loaders (one query per page load)
 
@@ -29,6 +35,21 @@ function once<T>(s: Scope, name: string, fn: () => Promise<T>): Promise<T> {
   p.catch(() => memo.delete(key));
   return p;
 }
+/** As `once`, shared by every sparkline point of one page load (for loaders that ignore the period). */
+const onceBase = <T,>(s: Scope, name: string, fn: () => Promise<T>): Promise<T> => once({ ...s, rid: s.base ?? s.rid }, name, fn);
+
+/** The people the Staff / Department filter keeps (null = everyone). */
+const filterStaffIds = (s: Scope) => onceBase(s, "fstaff", async (): Promise<Set<string> | null> => {
+  if (!s.f?.staff && !s.f?.dept) return null;
+  const rows = await prisma.employee.findMany({ where: { organizationId: s.orgId, ...(s.f.staff ? { id: s.f.staff } : {}), ...(s.f.dept ? { departmentId: s.f.dept } : {}) }, select: { id: true } });
+  return new Set(rows.map((r) => r.id));
+});
+/** The client the Client filter keeps, by name too (tracker lines carry only the name). */
+const filterClient = (s: Scope) => onceBase(s, "fclient", async () => {
+  if (!s.f?.client) return null;
+  const c = await prisma.client.findFirst({ where: { id: s.f.client, organizationId: s.orgId }, select: { id: true, tradeName: true } });
+  return c ? { id: c.id, name: c.tradeName.trim().toLowerCase() } : { id: s.f.client, name: "\u0000" };
+});
 
 const D = (iso: string) => dateOnly(iso);
 const endOf = (iso: string) => new Date(dateOnly(iso).getTime() + 86_400_000 - 1);
@@ -36,7 +57,7 @@ const inRange = (iso: string, r: Range) => iso >= r.from && iso <= r.to;
 /** The whole window the widgets look at: the comparison period up to the end of the period. */
 const wide = (s: Scope): Range => ({ from: s.period.prev.from < s.period.cur.from ? s.period.prev.from : s.period.cur.from, to: s.period.cur.to });
 
-const policyOf = (s: Scope) => once(s, "policy", async () => {
+const policyOf = (s: Scope) => onceBase(s, "policy", async () => {
   const [p, org] = await Promise.all([getPolicy(s.orgId), prisma.organization.findUniqueOrThrow({ where: { id: s.orgId }, select: { timesheetPenaltyRupees: true } })]);
   return { ...p.row, timesheetPenaltyRupees: org.timesheetPenaltyRupees };
 });
@@ -54,7 +75,7 @@ const staffOf = (s: Scope) => once(s, "staff", async () => {
   const w = wide(s);
   const rows = await prisma.employee.findMany({
     // The demo login's own staff record is a login for showing the system, not a member of staff.
-    where: { organizationId: s.orgId, approvalStatus: "APPROVED", NOT: { membership: { user: { email: { in: [...AI_REPORTING_EMAILS] } } } }, OR: [{ employmentStatus: { in: ["ACTIVE", "PROBATION"] } }, { employmentStatus: "EXITED", exitDate: { gte: D(w.from) } }] },
+    where: { organizationId: s.orgId, approvalStatus: "APPROVED", NOT: { membership: { user: { email: { in: [...AI_REPORTING_EMAILS] } } } }, OR: [{ employmentStatus: { in: ["ACTIVE", "PROBATION"] } }, { employmentStatus: "EXITED", exitDate: { gte: D(w.from) } }], ...(s.f?.staff ? { id: s.f.staff } : {}), ...(s.f?.dept ? { departmentId: s.f.dept } : {}) },
     select: { id: true, firstName: true, lastName: true, dateOfJoining: true, exitDate: true, department: { select: { name: true } }, designation: { select: { name: true } } },
     orderBy: [{ firstName: "asc" }, { lastName: "asc" }],
   });
@@ -91,7 +112,7 @@ type Ts = { employeeId: string; day: string; minutes: number; clientId: string |
 /** Timesheet rows (drafts left out) for a range. */
 const timesheetsIn = (s: Scope, r: Range) => once(s, `ts:${r.from}:${r.to}`, async () => {
   const rows = await prisma.timesheetEntry.findMany({
-    where: { organizationId: s.orgId, workDate: { gte: D(r.from), lte: D(r.to) }, status: { not: "DRAFT" } },
+    where: { organizationId: s.orgId, workDate: { gte: D(r.from), lte: D(r.to) }, status: { not: "DRAFT" }, ...(s.f?.staff ? { employeeId: s.f.staff } : {}), ...(s.f?.dept ? { employee: { departmentId: s.f.dept } } : {}), ...(s.f?.client ? { clientId: s.f.client } : {}) },
     select: {
       employeeId: true, workDate: true, approxMinutes: true, clientId: true, clientNameText: true, taskId: true, typeOfWork: true, workDetails: true, createdAt: true,
       client: { select: { tradeName: true } }, workType: { select: { name: true } },
@@ -99,7 +120,7 @@ const timesheetsIn = (s: Scope, r: Range) => once(s, `ts:${r.from}:${r.to}`, asy
       task: { select: { clientService: { select: { service: { select: { name: true } } } } } },
     },
   });
-  return rows.map((e): Ts => {
+  const out = rows.map((e): Ts => {
     const typed = e.typeOfWork?.trim() ?? "";
     // The to-do timer and task timer write their own label, not a type of work.
     const workType = e.workType?.name?.trim() || (!typed || /^(to-?do timer|task)$/i.test(typed) ? "To-do list (no type given)" : typed);
@@ -113,6 +134,8 @@ const timesheetsIn = (s: Scope, r: Range) => once(s, `ts:${r.from}:${r.to}`, asy
       createdDay: isoDateInTz(e.createdAt, s.tz), text: e.workDetails ?? "",
     };
   });
+  const work = s.f?.work?.toLowerCase();
+  return s.f?.service || work ? out.filter((e) => (!s.f!.service || e.service === s.f!.service) && (!work || e.workType.toLowerCase() === work)) : out;
 });
 const tsWide = (s: Scope) => timesheetsIn(s, wide(s));
 
@@ -150,19 +173,24 @@ const plansIn = (s: Scope, r: Range) => once(s, `plans:${r.from}:${r.to}`, async
 
 type TaskRow = {
   id: string; title: string; client: string; status: string; created: string; createdAt: Date; due: string | null; done: string | null; doneAt: Date | null;
-  maker: string | null; checker: string | null; owners: { id: string; given: string }[]; makerStatus: string; checkerStatus: string; observation: string; updatedAt: Date;
+  maker: string | null; checker: string | null; owners: { id: string; given: string }[]; makerStatus: string; checkerStatus: string; observation: string; updatedAt: Date; priority: string;
 };
 /** Every task of the firm (a few hundred) with its people. Cancelled tasks are left out of every figure. */
-const tasksOf = (s: Scope) => once(s, "tasks", async () => {
-  const rows = await prisma.task.findMany({
+const tasksOf = (s: Scope) => onceBase(s, "tasks", async () => {
+  const [ids, rows] = await Promise.all([filterStaffIds(s), prisma.task.findMany({
     where: { organizationId: s.orgId, status: { not: "CANCELLED" } },
     select: {
       id: true, title: true, status: true, createdAt: true, dueAt: true, completedAt: true, makerEmployeeId: true, checkerEmployeeId: true, reviewerEmployeeId: true,
       makerStatus: true, checkerStatus: true, clientObservationStatus: true, updatedAt: true, client: { select: { tradeName: true } },
       assignments: { where: { removedAt: null }, select: { employeeId: true, assignedAt: true } },
+      clientId: true, priority: true, clientService: { select: { service: { select: { name: true } } } },
     },
-  });
-  return rows.map((t): TaskRow => {
+  })]);
+  // Filters: a task belongs to its maker, assignees and checker; to its client; to the service group of its linked service (else of its title).
+  const kept = rows.filter((t) => (!ids || [t.makerEmployeeId, t.checkerEmployeeId, t.reviewerEmployeeId, ...t.assignments.map((a) => a.employeeId)].some((x) => x && ids.has(x)))
+    && (!s.f?.client || t.clientId === s.f.client)
+    && (!s.f?.service || serviceGroup(t.clientService?.service.name ?? t.title) === s.f.service));
+  return kept.map((t): TaskRow => {
     const created = isoDateInTz(t.createdAt, s.tz);
     const owners = new Map<string, string>();
     if (t.makerEmployeeId) owners.set(t.makerEmployeeId, created);
@@ -172,7 +200,7 @@ const tasksOf = (s: Scope) => once(s, "tasks", async () => {
       id: t.id, title: t.title, client: t.client?.tradeName ?? "Internal", status: t.status, created, createdAt: t.createdAt,
       due: t.dueAt ? isoDateInTz(t.dueAt, s.tz) : null, done: done ? isoDateInTz(done, s.tz) : null, doneAt: done,
       maker: t.makerEmployeeId, checker: t.checkerEmployeeId ?? t.reviewerEmployeeId, owners: [...owners].map(([id, given]) => ({ id, given })),
-      makerStatus: t.makerStatus, checkerStatus: t.checkerStatus, observation: t.clientObservationStatus, updatedAt: t.updatedAt,
+      makerStatus: t.makerStatus, checkerStatus: t.checkerStatus, observation: t.clientObservationStatus, updatedAt: t.updatedAt, priority: t.priority,
     };
   });
 });
@@ -564,12 +592,12 @@ export async function kpiTopClient(s: Scope): Promise<Kpi> {
 }
 
 type Eng = { client: string; service: string; start: string | null; done: string | null; due: string | null; status: string; expected: number | null; days: number | null };
-const engagementsOf = (s: Scope) => once(s, "engagements", async () => {
+const engagementsOf = (s: Scope) => onceBase(s, "engagements", async () => {
   const rows = await prisma.clientService.findMany({
-    where: { organizationId: s.orgId, status: { not: "CANCELLED" } },
+    where: { organizationId: s.orgId, status: { not: "CANCELLED" }, ...(s.f?.client ? { clientId: s.f.client } : {}) },
     select: { startDate: true, dueDate: true, completedAt: true, status: true, client: { select: { tradeName: true } }, service: { select: { name: true, estimatedDurationDays: true } } },
   });
-  return rows.map((r): Eng => {
+  return rows.filter((r) => !s.f?.service || serviceGroup(r.service.name) === s.f.service).map((r): Eng => {
     const start = r.startDate?.toISOString().slice(0, 10) ?? null;
     const done = r.completedAt ? isoDateInTz(r.completedAt, s.tz) : null;
     return { client: r.client.tradeName, service: r.service.name, start, done, due: r.dueDate?.toISOString().slice(0, 10) ?? null, status: r.status, expected: r.service.estimatedDurationDays, days: start && done ? Math.max(0, daysBetween(start, done)) : null };
@@ -603,28 +631,34 @@ export async function kpiWithinEstimate(s: Scope): Promise<Kpi> {
   return { key: "withinest", label: "Within-estimate Rate", value: p0(c), sub: c == null ? "no estimate to compare" : "finished within expected days", status: hi(c, 80, 60), delta: delta(c == null ? null : Math.round(c), p == null ? null : Math.round(p), "pts", "up", `${vs(s)} (${p0(p)})`) };
 }
 
-type Pend = { with: "Client" | "Team"; source: string; client: string; item: string; raised: string; closed: string | null };
+type Pend = { with: "Client" | "Team"; source: string; client: string; item: string; raised: string; closed: string | null; people: string[] };
 /**
  * 3.4 — work waiting on someone: the pending items register, the open client / team items of the
  * Accounting Workflow Tracker, and tasks set to "awaiting client" / "awaiting team member".
  */
-const pendingOf = (s: Scope) => once(s, "pending", async () => {
+const pendingOf = (s: Scope) => onceBase(s, "pending", async () => {
+  const [ids, client] = await Promise.all([filterStaffIds(s), filterClient(s)]);
+  const out = await pendingAll(s);
+  // Filters: the client by name; Staff / Department keep the register's items of those people and the tasks they make or check.
+  return out.filter((x) => (!client || x.client.trim().toLowerCase() === client.name) && (!ids || (x.people.length > 0 && x.people.some((p) => ids.has(p)))));
+});
+const pendingAll = (s: Scope) => onceBase(s, "pendingAll", async () => {
   const [items, lines, tasks] = await Promise.all([
-    prisma.pendingItem.findMany({ where: { organizationId: s.orgId }, select: { pendingWith: true, category: true, status: true, requestedOn: true, closedAt: true, requestDescription: true, client: { select: { tradeName: true } } } }),
+    prisma.pendingItem.findMany({ where: { organizationId: s.orgId }, select: { pendingWith: true, category: true, status: true, requestedOn: true, closedAt: true, requestDescription: true, pendingWithEmployeeId: true, raisedByEmployeeId: true, client: { select: { tradeName: true } } } }),
     prisma.trackerLine.findMany({
       where: { organizationId: s.orgId, OR: [{ clientPendingItem: { not: null } }, { teamPendingItem: { not: null } }] },
       select: { clientName: true, clientPendingItem: true, clientRaisedOn: true, clientPendingStatus: true, dateReceived: true, teamPendingItem: true, teamRaisedOn: true, teamPendingStatus: true, createdAt: true, updatedAt: true },
     }),
-    prisma.task.findMany({ where: { organizationId: s.orgId, status: { in: ["AWAITING_CLIENT", "AWAITING_TEAM_MEMBER"] } }, select: { title: true, status: true, stageUpdatedAt: true, updatedAt: true, client: { select: { tradeName: true } } } }),
+    prisma.task.findMany({ where: { organizationId: s.orgId, status: { in: ["AWAITING_CLIENT", "AWAITING_TEAM_MEMBER"] } }, select: { title: true, status: true, stageUpdatedAt: true, updatedAt: true, makerEmployeeId: true, checkerEmployeeId: true, client: { select: { tradeName: true } } } }),
   ]);
   const out: Pend[] = [];
-  for (const i of items) out.push({ with: i.pendingWith === "CLIENT" ? "Client" : "Team", source: i.category === "COMMUNICATION" ? "Communication" : "Daily", client: i.client?.tradeName ?? "—", item: i.requestDescription, raised: i.requestedOn.toISOString().slice(0, 10), closed: i.status === "CLOSED" ? (i.closedAt ? isoDateInTz(i.closedAt, s.tz) : i.requestedOn.toISOString().slice(0, 10)) : null });
+  for (const i of items) out.push({ with: i.pendingWith === "CLIENT" ? "Client" : "Team", source: i.category === "COMMUNICATION" ? "Communication" : "Daily", client: i.client?.tradeName ?? "—", item: i.requestDescription, raised: i.requestedOn.toISOString().slice(0, 10), closed: i.status === "CLOSED" ? (i.closedAt ? isoDateInTz(i.closedAt, s.tz) : i.requestedOn.toISOString().slice(0, 10)) : null, people: [i.pendingWithEmployeeId, i.raisedByEmployeeId].filter((x): x is string => !!x) });
   const cleared = (v: string | null) => !!v && /clear|closed|done|received|resolved/i.test(v);
   for (const l of lines) {
-    if (l.clientPendingItem?.trim()) out.push({ with: "Client", source: "Tracker", client: l.clientName, item: l.clientPendingItem, raised: (l.clientRaisedOn ?? l.createdAt).toISOString().slice(0, 10), closed: cleared(l.clientPendingStatus) ? (l.dateReceived ? l.dateReceived.toISOString().slice(0, 10) : isoDateInTz(l.updatedAt, s.tz)) : null });
-    if (l.teamPendingItem?.trim()) out.push({ with: "Team", source: "Tracker", client: l.clientName, item: l.teamPendingItem, raised: (l.teamRaisedOn ?? l.createdAt).toISOString().slice(0, 10), closed: cleared(l.teamPendingStatus) ? isoDateInTz(l.updatedAt, s.tz) : null });
+    if (l.clientPendingItem?.trim()) out.push({ with: "Client", source: "Tracker", client: l.clientName, item: l.clientPendingItem, raised: (l.clientRaisedOn ?? l.createdAt).toISOString().slice(0, 10), closed: cleared(l.clientPendingStatus) ? (l.dateReceived ? l.dateReceived.toISOString().slice(0, 10) : isoDateInTz(l.updatedAt, s.tz)) : null, people: [] });
+    if (l.teamPendingItem?.trim()) out.push({ with: "Team", source: "Tracker", client: l.clientName, item: l.teamPendingItem, raised: (l.teamRaisedOn ?? l.createdAt).toISOString().slice(0, 10), closed: cleared(l.teamPendingStatus) ? isoDateInTz(l.updatedAt, s.tz) : null, people: [] });
   }
-  for (const t of tasks) out.push({ with: t.status === "AWAITING_CLIENT" ? "Client" : "Team", source: "Task", client: t.client?.tradeName ?? "Internal", item: t.title, raised: isoDateInTz(t.stageUpdatedAt ?? t.updatedAt, s.tz), closed: null });
+  for (const t of tasks) out.push({ with: t.status === "AWAITING_CLIENT" ? "Client" : "Team", source: "Task", client: t.client?.tradeName ?? "Internal", item: t.title, raised: isoDateInTz(t.stageUpdatedAt ?? t.updatedAt, s.tz), closed: null, people: [t.makerEmployeeId, t.checkerEmployeeId].filter((x): x is string => !!x) });
   return out;
 });
 const pendingAt = (p: Pend[], day: string) => p.filter((x) => x.raised <= day && (!x.closed || x.closed > day));
@@ -771,7 +805,10 @@ const approvalsOf = (s: Scope) => once(s, "approvals", async () => {
   const nm = (id: string) => staff.get(id)?.full ?? "—";
   const out: Appr[] = [];
   const days = new Map<string, Appr>();
-  for (const e of ts) {
+  // Staff / Department filter: only those people's own requests (client and staff approvals are left out).
+  const ids = await filterStaffIds(s);
+  const mine = <T extends { employeeId: string }>(rows: T[]) => (ids ? rows.filter((r) => ids.has(r.employeeId)) : rows);
+  for (const e of mine(ts)) {
     const k = `${e.employeeId}|${e.workDate.toISOString().slice(0, 10)}`;
     const decided = e.status === "SUBMITTED" ? null : e.reviewedAt;
     const cur = days.get(k);
@@ -779,13 +816,13 @@ const approvalsOf = (s: Scope) => once(s, "approvals", async () => {
     else { if (e.createdAt < cur.since) cur.since = e.createdAt; if (!decided) cur.decided = null; else if (cur.decided && decided > cur.decided) cur.decided = decided; }
   }
   out.push(...days.values());
-  for (const p of plans) out.push({ type: "Daily plans", who: nm(p.employeeId), since: p.planSubmittedAt!, decided: p.approvedAt });
-  for (const r of leave) out.push({ type: "Leave", who: nm(r.employeeId), since: r.createdAt, decided: r.status === "PENDING" ? null : r.decidedAt });
-  for (const r of att) out.push({ type: "Attendance", who: nm(r.employeeId), since: r.createdAt, decided: r.status === "PENDING" ? null : r.decidedAt });
-  for (const r of adv) out.push({ type: "Advance/Claim", who: `${nm(r.employeeId)} (advance)`, since: r.createdAt, decided: r.status === "PENDING" ? null : r.decidedAt });
-  for (const r of conv) out.push({ type: "Advance/Claim", who: `${nm(r.employeeId)} (travel claim)`, since: r.createdAt, decided: r.status === "PENDING" ? null : r.decidedAt });
-  for (const c of clients) out.push({ type: "Clients", who: c.tradeName, since: c.submittedAt ?? c.createdAt, decided: c.status === "PENDING_APPROVAL" ? null : (c.approvedAt ?? c.rejectedAt) });
-  for (const e of emps) out.push({ type: "Staff", who: `${e.firstName} ${e.lastName ?? ""}`.trim(), since: e.createdAt, decided: e.approvalStatus === "PENDING" || e.approvalStatus === "UNDER_REVIEW" ? null : (e.approvedAt ?? e.rejectedAt) });
+  for (const p of mine(plans)) out.push({ type: "Daily plans", who: nm(p.employeeId), since: p.planSubmittedAt!, decided: p.approvedAt });
+  for (const r of mine(leave)) out.push({ type: "Leave", who: nm(r.employeeId), since: r.createdAt, decided: r.status === "PENDING" ? null : r.decidedAt });
+  for (const r of mine(att)) out.push({ type: "Attendance", who: nm(r.employeeId), since: r.createdAt, decided: r.status === "PENDING" ? null : r.decidedAt });
+  for (const r of mine(adv)) out.push({ type: "Advance/Claim", who: `${nm(r.employeeId)} (advance)`, since: r.createdAt, decided: r.status === "PENDING" ? null : r.decidedAt });
+  for (const r of mine(conv)) out.push({ type: "Advance/Claim", who: `${nm(r.employeeId)} (travel claim)`, since: r.createdAt, decided: r.status === "PENDING" ? null : r.decidedAt });
+  for (const c of ids ? [] : clients) out.push({ type: "Clients", who: c.tradeName, since: c.submittedAt ?? c.createdAt, decided: c.status === "PENDING_APPROVAL" ? null : (c.approvedAt ?? c.rejectedAt) });
+  for (const e of ids ? [] : emps) out.push({ type: "Staff", who: `${e.firstName} ${e.lastName ?? ""}`.trim(), since: e.createdAt, decided: e.approvalStatus === "PENDING" || e.approvalStatus === "UNDER_REVIEW" ? null : (e.approvedAt ?? e.rejectedAt) });
   return out;
 });
 /** Waiting at the end of `day` (the 7-day window for timesheets and plans counted back from that day). */
@@ -1040,9 +1077,10 @@ type Fine = { employeeId: string; day: string; kind: "EOD not filed" | "Team Lea
 /** 4.7 — estimated penalties: EOD and Team Lead fines as payroll applies them, and late timesheets at the firm's timesheet penalty. */
 const finesIn = (s: Scope, r: Range) => once(s, `fines:${r.from}:${r.to}`, async () => {
   const months = [...new Set([r.from.slice(0, 7), r.to.slice(0, 7)])];
-  const [maps, policy, ts] = await Promise.all([Promise.all(months.map((m) => finesForMonth(s.orgId, s.tz, m))), policyOf(s), timesheetsIn(s, union(r, wide(s)))]);
+  const [maps, policy, ts, ids] = await Promise.all([Promise.all(months.map((m) => finesForMonth(s.orgId, s.tz, m))), policyOf(s), timesheetsIn(s, union(r, wide(s))), filterStaffIds(s)]);
   const out: Fine[] = [];
   for (const m of maps) for (const [id, f] of m) {
+    if (ids && !ids.has(id)) continue;
     for (const d of f.eodMissed) if (inRange(d, r)) out.push({ employeeId: id, day: d, kind: "EOD not filed", amount: policy.eodPenaltyRupees });
     for (const x of f.leadMissed) if (inRange(x.date, r)) out.push({ employeeId: id, day: x.date, kind: "Team Lead not escalating", amount: policy.leadPenaltyRupees });
   }
@@ -1113,3 +1151,15 @@ export async function dimStatus(s: Scope, dim: "1" | "2" | "3" | "4"): Promise<S
   const kpis = await Promise.all(LAYOUT[dim].kpis.map((k) => KPI_FNS[k](s)));
   return dimensionStatus(kpis.map((k) => k.status));
 }
+
+// ================================================================ shared with the second report (/new/dashboard2, compute2.ts)
+
+export {
+  once, onceBase, filterStaffIds, filterClient, D, endOf, inRange, wide, union, isoOf, ageDays, avgOf, sumMap,
+  policyOf, holidaysOf, offDay, staffOf, staffMap, leaveOf, timesheetsIn, tsWide, attendanceIn, plansIn, tasksOf, openAt, overdueAt,
+  round, hrs, pct, p0, num, inr, plural, delta, hi, lo, vs, legend, ageBucket,
+  utilisationIn, totalsOf, workingDays, utilDetail, givenIn, completedBy, finishedIn, onTime, taskTime, byWorkType, taskDetail, overdueDetail, scorecardIn,
+  clientHours, engagementsOf, closedIn, engDetail, pendingOf, pendingAt, pendDetail, approvalsOf, waitingAt, approvalDetail, APPROVAL_TYPES,
+  unallocatedAt, delayedAt, delayDetail, presentDays, missingIn, stageOf, stageAt, STAGES, exceptionsIn, excDetail, finesIn, fineSum,
+};
+export type { Staff, Ts, Att, Plan, TaskRow, Util, Card, Eng, Pend, Appr, Exc, Fine };

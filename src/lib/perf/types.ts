@@ -16,6 +16,8 @@ export type Kpi = {
   /** Change against the comparison period; null = no comparison possible. */
   delta: { text: string; dir: "up" | "down" | "flat"; good: boolean | null; prev: string } | null;
   detail?: Detail;
+  /** The figure as a number, for the sparkline (when `value` is not one, e.g. a stage name). */
+  n?: number | null;
 };
 
 export type Series = { name: string; color: string; values: number[]; light?: boolean };
@@ -25,11 +27,11 @@ export type Chart =
   | { type: "stackedColumns"; categories: string[]; stacks: Series[]; ticks?: number[] }
   | { type: "hbars"; categories: string[]; values: number[]; ticks?: number[]; color: string; unit?: string }
   | { type: "stackedHbars"; categories: string[]; stacks: Series[]; ticks?: number[] }
-  | { type: "donut"; slices: { label: string; value: number; color: string; deltaPts: number | null }[]; center: string; centerSub: string; percentCenter?: boolean }
-  | { type: "funnel"; stages: { label: string; value: number; prev: number }[]; color: string }
-  | { type: "gauge"; value: number | null; limits: [number, number] }
-  | { type: "line"; points: { label: string; value: number | null }[]; color: string; unit?: string; max?: number }
-  | { type: "heat"; rows: string[]; cols: string[]; values: (number | null)[][]; unit?: string; mode: "scale" | "missing" }
+  | { type: "donut"; slices: { label: string; value: number; color: string; deltaPts: number | null; deltaText?: string; up?: boolean }[]; center: string; centerSub: string; percentCenter?: boolean; pie?: boolean; valueText?: (string | null)[] }
+  | { type: "funnel"; stages: { label: string; value: number; prev: number }[]; color: string; shades?: string[]; prevLabel?: string }
+  | { type: "gauge"; value: number | null; limits: [number, number]; bands?: { to: number; color: string }[]; prev?: number | null; caption?: string }
+  | { type: "line"; points: { label: string; value: number | null; prev?: number | null }[]; color: string; unit?: string; max?: number; prevColor?: string }
+  | { type: "heat"; rows: string[]; cols: string[]; values: (number | null)[][]; unit?: string; mode: "scale" | "missing" | "calendar"; rgb?: string }
   | { type: "table"; columns: string[]; rows: { cells: (string | number)[]; tones: (Status | null)[] }[] }
   | { type: "empty"; text: string };
 
