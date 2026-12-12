@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { can } from "@/lib/permissions";
 import { prisma } from "@/lib/db";
 import { getContext } from "@/lib/session";
+import { lineIds, seesFirm } from "@/lib/hierarchy";
+import { allocatableClientWhere } from "@/lib/services/allocation-views";
 import { xlsxResponse } from "@/lib/xlsx";
 import { ALLOCATION_FIELDS, ALLOCATION_RESOURCE_TYPES, ALLOCATION_ROLES } from "@/lib/domain/allocation-import";
 import { FREQUENCIES } from "@/lib/domain/allocation-schedule";
@@ -12,9 +14,11 @@ export async function GET() {
   if (!ctx || ctx.role === "CLIENT" || ctx.mustChangePassword || ctx.access.state === "locked" || !can(ctx, "allocations.manage")) {
     return new NextResponse("Not found", { status: 404 });
   }
+  // The lists hold only the person's own team and the clients they may allocate (12 Dec 2026).
+  const line = seesFirm(ctx, "allocations.view_all") ? null : await lineIds(ctx);
   const [employees, clients] = await Promise.all([
-    prisma.employee.findMany({ where: { organizationId: ctx.organization.id, approvalStatus: "APPROVED", employmentStatus: { not: "EXITED" } }, orderBy: { firstName: "asc" }, select: { firstName: true, lastName: true } }),
-    prisma.client.findMany({ where: { organizationId: ctx.organization.id, status: { in: ["ACTIVE", "ON_HOLD"] } }, orderBy: { tradeName: "asc" }, select: { tradeName: true } }),
+    prisma.employee.findMany({ where: { organizationId: ctx.organization.id, approvalStatus: "APPROVED", employmentStatus: { not: "EXITED" }, ...(line ? { id: { in: line } } : {}) }, orderBy: { firstName: "asc" }, select: { firstName: true, lastName: true } }),
+    prisma.client.findMany({ where: allocatableClientWhere(ctx), orderBy: { tradeName: "asc" }, select: { tradeName: true } }),
   ]);
   const head = Object.values(ALLOCATION_FIELDS).map((f) => ("required" in f && f.required ? `${f.label} *` : f.label));
   const people = employees.map((e) => `${e.firstName} ${e.lastName ?? ""}`.trim());

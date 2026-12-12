@@ -12,6 +12,7 @@ import { hasFile, storeUpload } from "./files";
 import { notifyClientUsers, notifyEmployees, notifyUsers } from "./notifications";
 import { NoticeBatch } from "./notice-batch";
 import { deliverComplianceNotices } from "./compliance";
+import { clientScope } from "./clients";
 import { getPolicy } from "./office-rules";
 import { TIMER_WORK, taskWorkSegments } from "@/lib/domain/task-time";
 import { trackerStatus } from "@/lib/domain/trackers";
@@ -29,7 +30,9 @@ export function taskScope(ctx: AppContext): Prisma.TaskWhereInput {
     OR: [
       { assignments: { some: { employeeId: me, removedAt: null } } }, { makerEmployeeId: me }, { checkerEmployeeId: me }, { reviewerEmployeeId: me }, { createdById: ctx.user.id },
       { assignments: { some: { assignedById: ctx.user.id } } },
-      ...(line ? [{ assignments: { some: { removedAt: null, employee: line } } }, { maker: line }, { checker: line }] : []),
+      // A line member's task, when its client is one the lead sees (or it has no client) — 12 Dec 2026: an
+      // automatic compliance task for an unallocated client, sent to the rule's fallback person, stays out.
+      ...(line ? [{ AND: [{ OR: [{ assignments: { some: { removedAt: null, employee: line } } }, { maker: line }, { checker: line }] }, { OR: [{ clientId: null }, { client: clientScope(ctx) }] }] }] : []),
     ],
   };
 }

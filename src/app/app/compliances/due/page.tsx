@@ -4,6 +4,7 @@ import Link from "next/link";
 import { clsx } from "clsx";
 import { AlertTriangle, CalendarClock } from "lucide-react";
 import { prisma } from "@/lib/db";
+import { clientScope } from "@/lib/services/clients";
 import { formatDate, dateOnly } from "@/lib/dates";
 import { can } from "@/lib/permissions";
 import { requireCapability } from "@/lib/session";
@@ -28,7 +29,7 @@ export default async function ComplianceDuePage({ searchParams }: PageProps<"/ap
   const manage = can(ctx, "compliance.manage");
   const items = await prisma.complianceItem.findMany({ where: { AND: [itemsOf(ctx.organization.id), { isFirmOnly: false }] }, orderBy: { sortOrder: "asc" }, select: { id: true, name: true, department: true } });
   const departments = [...new Set([...items.map((i) => i.department), "Office"])];
-  const client = v.client ? await prisma.client.findFirst({ where: { id: v.client, organizationId: ctx.organization.id }, select: { tradeName: true } }) : null;
+  const client = v.client ? await prisma.client.findFirst({ where: { AND: [clientScope(ctx), { id: v.client }] }, select: { tradeName: true } }) : null;
 
   const filters = (
     <form className="mb-4 flex flex-wrap items-end gap-2" role="search">

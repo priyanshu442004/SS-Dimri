@@ -8,7 +8,7 @@ import { capacityFromPolicy, describeHours } from "@/lib/domain/allocation";
 import { describeSchedule } from "@/lib/domain/allocation-schedule";
 import { getPolicy } from "@/lib/services/office-rules";
 import { refreshAllocationStatuses } from "@/lib/services/allocations";
-import { allocationScope } from "@/lib/services/allocation-views";
+import { allocatableClientWhere, allocationScope } from "@/lib/services/allocation-views";
 import { employeeOptions } from "@/lib/services/lookups";
 import { Badge, Card, Notice, PageHeader, TabNav } from "@/components/ui";
 import { bulkAllocateAction, bulkTransferAction, createHandoverAction, endHandoverAction } from "./actions";
@@ -47,8 +47,9 @@ export default async function BulkAllocationPage({ searchParams }: { searchParam
   );
 
   async function Allocate() {
+    // Only clients the person may allocate: their line's and the ones nobody has yet (12 Dec 2026).
     const clients = await prisma.client.findMany({
-      where: { organizationId: ctx.organization.id, status: { in: ["ACTIVE", "ON_HOLD"] } },
+      where: allocatableClientWhere(ctx),
       orderBy: { tradeName: "asc" },
       select: {
         id: true, tradeName: true, clientCode: true,

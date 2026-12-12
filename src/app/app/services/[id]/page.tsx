@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
+import { clientScope } from "@/lib/services/clients";
 import { BusinessRuleError, parseForm, safeAction, zCheckbox, zMoney, zOptionalText, zRequiredText, type ActionState } from "@/lib/actions";
 import { actionContext, requireCapability } from "@/lib/session";
 import { audit } from "@/lib/services/audit";
@@ -66,7 +67,8 @@ export default async function ServiceEditPage({ params }: PageProps<"/app/servic
     prisma.service.findFirst({ where: { id, organizationId: ctx.organization.id } }),
     prisma.department.findMany({ where: { organizationId: ctx.organization.id, forStaff: false }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
     prisma.clientService.findMany({
-      where: { serviceId: id, status: "ACTIVE" },
+      // Only clients the person sees in Clients (12 Dec 2026).
+      where: { serviceId: id, status: "ACTIVE", client: clientScope(ctx) },
       take: 50,
       select: { id: true, client: { select: { id: true, tradeName: true } } },
     }),

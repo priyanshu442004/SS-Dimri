@@ -15,28 +15,37 @@ import { NoticeBatch } from "./notice-batch";
 
 /**
  * Rows the caller may see (hierarchy rule, client 4 Dec 2026: "only what is related to them"): the owner /
- * administrators (or the right given by name) every row; a Senior / Team Lead the rows of their own line —
- * someone in it is the maker, checker or reviewer — and of the clients they see; others only the rows where
- * they are the maker (responsible), checker or final reviewer.
+ * administrators (or the right given by name) every row; a Senior / Team Lead the rows of the clients they
+ * see, their own rows, and their line's rows without a client; others only the rows where they are the maker
+ * (responsible), checker or final reviewer.
  */
 export function complianceScope(ctx: AppContext): Prisma.ComplianceEntryWhereInput {
   if (seesFirm(ctx, "compliance.manage")) return { organizationId: ctx.organization.id };
+  const me = ctx.employee?.id ?? "00000000-0000-0000-0000-000000000000";
   if (can(ctx, "compliance.manage")) {
     const line = inLine(ctx);
-    return { organizationId: ctx.organization.id, OR: [{ responsible: line }, { checker: line }, { reviewer: line }, { client: clientScope(ctx) }] };
+    // A line member's row counts only for a client the lead sees, or one without a client (12 Dec 2026).
+    return {
+      organizationId: ctx.organization.id,
+      OR: [
+        { client: clientScope(ctx) },
+        { responsibleEmployeeId: me }, { checkerEmployeeId: me }, { reviewerEmployeeId: me },
+        { AND: [{ OR: [{ responsible: line }, { checker: line }, { reviewer: line }] }, { clientId: null }] },
+      ],
+    };
   }
-  const me = ctx.employee?.id ?? "00000000-0000-0000-0000-000000000000";
   return { organizationId: ctx.organization.id, OR: [{ responsibleEmployeeId: me }, { checkerEmployeeId: me }, { reviewerEmployeeId: me }] };
 }
 
 /**
  * Client notices the caller may see: the owner / administrators (or the right given by name) all; everyone
- * else the notices someone in their own line handles (just their own for a team member) and the notices of
- * the clients they see.
+ * else their own notices and the notices of the clients they see.
  */
 export function noticeScope(ctx: AppContext): Prisma.ClientNoticeWhereInput {
   if (seesFirm(ctx, "compliance.manage")) return { organizationId: ctx.organization.id };
-  return { organizationId: ctx.organization.id, OR: [{ responsible: inLine(ctx) }, { client: clientScope(ctx) }] };
+  // Notices of the clients the caller sees, and their own (12 Dec 2026: a line member's notice no longer
+  // brings in a client the caller does not see).
+  return { organizationId: ctx.organization.id, OR: [{ client: clientScope(ctx) }, { responsibleEmployeeId: ctx.employee?.id ?? "00000000-0000-0000-0000-000000000000" }] };
 }
 
 export const complianceEntrySchema = z.object({
