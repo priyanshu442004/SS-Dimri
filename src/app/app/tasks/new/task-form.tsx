@@ -5,6 +5,7 @@ import { ActionForm, Checkbox, SelectField, SubmitButton, TextArea, TextField } 
 import { PeoplePicker, SearchSelect } from "@/components/pickers";
 import { toast } from "@/components/toaster";
 import { VoiceRecorder } from "@/components/voice-note";
+import { dictationBusy, finishDictation } from "@/components/voice-typing";
 import { dateTimeLocalInTz } from "@/lib/dates";
 import { t } from "@/lib/i18n";
 import { createTaskAction } from "../actions";
@@ -58,6 +59,16 @@ export function TaskForm({ employees, clients, defaultClient, now: initialNow, t
     // Capture phase: a start in the past stops the submission before it reaches the server.
     <div
       onSubmitCapture={(e) => {
+        // Still listening or typing the last words: finish that first, then send the form as clicked.
+        if (dictationBusy()) {
+          e.preventDefault();
+          e.stopPropagation();
+          const form = e.target as HTMLFormElement;
+          const submitter = (e.nativeEvent as SubmitEvent).submitter as HTMLElement | null;
+          toast("Adding your last spoken words, then creating the task…", "info");
+          void finishDictation().then(() => form.isConnected && form.requestSubmit(submitter ?? undefined));
+          return;
+        }
         if (!start.tooEarly) return;
         e.preventDefault();
         e.stopPropagation();
@@ -75,7 +86,7 @@ export function TaskForm({ employees, clients, defaultClient, now: initialNow, t
               </select>
             </label>
           )}
-          <TextField label="Task" name="title" className="sm:col-span-2" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. GSTR-3B for September" hint="Pick a standard task above or type it; add the month / period. Can be left blank if you record a voice note." />
+          <TextField voice label="Task" name="title" className="sm:col-span-2" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. GSTR-3B for September" hint="Pick a standard task above or type it; add the month / period. Can be left blank if you record a voice note." />
           <div className="sm:col-span-2">
             <span className="mb-1 block text-sm font-medium text-ink">Voice note</span>
             <VoiceRecorder />
@@ -102,7 +113,7 @@ export function TaskForm({ employees, clients, defaultClient, now: initialNow, t
             {start.tooEarly && <p role="alert" className="app-rise mt-1 text-xs text-danger">The start cannot be earlier than now ({start.now.replace("T", " ")}).</p>}
           </div>
           <TextField label="Due by" name="dueAt" type="datetime-local" />
-          <TextArea label="Details / written work" name="description" rows={4} className="sm:col-span-2" />
+          <TextArea voice label="Details / written work" name="description" rows={4} className="sm:col-span-2" />
         </div>
 
         <PeoplePicker label="Assign to (one or more)" name="assigneeIds[]" options={employees} onChange={onAssignees} hint="Type part of a name, then press Enter or click" />
@@ -118,8 +129,8 @@ export function TaskForm({ employees, clients, defaultClient, now: initialNow, t
             hint="Follows the assignee when only one person is deputed"
           />
           <SearchSelect label="Checker" name="checkerEmployeeId" options={employees} emptyLabel="No checker" hint="Reviews and approves the work. The same person can be maker and checker" />
-          <TextArea label="Writing for (client side) — remark" name="writingForRemark" rows={2} />
-          <TextArea label="Writing from (team side) — remark" name="writingFromRemark" rows={2} />
+          <TextArea voice label="Writing for (client side) — remark" name="writingForRemark" rows={2} />
+          <TextArea voice label="Writing from (team side) — remark" name="writingFromRemark" rows={2} />
           <ReminderRows now={start.now} />
           <div>
             <label htmlFor="attachments" className="mb-1 block text-sm font-medium">Attach images or documents</label>

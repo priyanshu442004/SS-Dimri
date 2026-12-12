@@ -6,6 +6,7 @@ import { clsx } from "clsx";
 import { Copy, Eye, EyeOff } from "lucide-react";
 import { buttonClass } from "@/components/ui";
 import { toast } from "@/components/toaster";
+import { VoiceTypingField } from "@/components/voice-typing";
 import { joinMobile } from "@/lib/validation/identifiers";
 import { t } from "@/lib/i18n";
 
@@ -264,25 +265,28 @@ export function PasswordInput({ className, ...props }: Omit<ComponentProps<"inpu
   );
 }
 
-export function TextField({ label, name, hint, required, className, type, ...props }: FieldBase & Omit<ComponentProps<"input">, "name">) {
+export function TextField({ label, name, hint, required, className, type, voice, ...props }: FieldBase & Omit<ComponentProps<"input">, "name"> & { /** A mic inside the field for voice typing. */ voice?: boolean }) {
   const error = useFieldError(name);
   const id = `${name}-${useId()}`;
   const describedBy = error ? `${id}-error` : hint ? `${id}-hint` : undefined;
   const inputProps = { id, name, "aria-invalid": !!error, "aria-describedby": describedBy, "aria-required": required, className: inputCls, ...props };
   return (
     <FieldShell {...{ label, id, hint, required, className, error }}>
-      {type === "password" ? <PasswordInput {...inputProps} /> : <input type={type} {...inputProps} />}
+      {type === "password" ? <PasswordInput {...inputProps} />
+        : voice ? <VoiceTypingField label={label}>{(cls) => <input type={type} {...inputProps} className={clsx(inputCls, cls)} />}</VoiceTypingField>
+        : <input type={type} {...inputProps} />}
     </FieldShell>
   );
 }
 
-export function TextArea({ label, name, hint, required, className, rows = 3, ...props }: FieldBase & Omit<ComponentProps<"textarea">, "name">) {
+export function TextArea({ label, name, hint, required, className, rows = 3, voice, ...props }: FieldBase & Omit<ComponentProps<"textarea">, "name"> & { /** A mic inside the field for voice typing. */ voice?: boolean }) {
   const error = useFieldError(name);
   const id = `${name}-${useId()}`;
   const describedBy = error ? `${id}-error` : hint ? `${id}-hint` : undefined;
+  const area = (cls?: string) => <textarea id={id} name={name} rows={rows} aria-invalid={!!error} aria-describedby={describedBy} aria-required={required} className={clsx(inputCls, cls)} {...props} />;
   return (
     <FieldShell {...{ label, id, hint, required, className, error }}>
-      <textarea id={id} name={name} rows={rows} aria-invalid={!!error} aria-describedby={describedBy} aria-required={required} className={inputCls} {...props} />
+      {voice ? <VoiceTypingField label={label} multiline>{area}</VoiceTypingField> : area()}
     </FieldShell>
   );
 }
