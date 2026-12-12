@@ -1,3 +1,4 @@
+import { clientNameWhere, personNameWhere } from "./text-search";
 import "server-only";
 import type { Prisma } from "@/generated/prisma/client";
 import { FREQUENCY_KEYS, type Frequency } from "@/lib/domain/allocation-schedule";
@@ -67,7 +68,7 @@ export function parseAllocationFilters(sp: Record<string, string | string[] | un
   };
 }
 
-export function allocationWhere(organizationId: string, f: AllocationFilters, scope: Prisma.TeamAllocationWhereInput = {}): Prisma.TeamAllocationWhereInput {
+export async function allocationWhere(organizationId: string, f: AllocationFilters, scope: Prisma.TeamAllocationWhereInput = {}): Promise<Prisma.TeamAllocationWhereInput> {
   return {
     organizationId,
     // The person's view (see allocationScope) AND the filters.
@@ -79,10 +80,8 @@ export function allocationWhere(organizationId: string, f: AllocationFilters, sc
     ...(f.q
       ? {
           OR: [
-            { client: { tradeName: { contains: f.q, mode: "insensitive" } } },
-            { client: { clientCode: { contains: f.q, mode: "insensitive" } } },
-            { employee: { firstName: { contains: f.q, mode: "insensitive" } } },
-            { employee: { lastName: { contains: f.q, mode: "insensitive" } } },
+            { client: await clientNameWhere(organizationId, f.q) },
+            { employee: await personNameWhere(organizationId, f.q) },
             { remark: { contains: f.q, mode: "insensitive" } },
           ],
         }

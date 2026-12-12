@@ -1,5 +1,7 @@
 "use client";
 
+import { filterItems } from "@/lib/domain/search-match";
+import { SuggestField } from "@/components/suggest-input";
 import { IdValidate } from "@/components/id-validate";
 import { useId, useState } from "react";
 import { ActionForm, Checkbox, FormError, SelectField, SubmitButton, TextArea, TextField, type FormState } from "@/components/form";
@@ -59,8 +61,7 @@ export function DetailsForm({
         <TextField label="IT file no." name="itFileNo" defaultValue={d.itFileNo} />
         <TextArea label="Remark" name="masterRemark" rows={1} defaultValue={d.masterRemark} />
         <div>
-          <TextField label="Client group" name="groupName" defaultValue={d.groupName} list="client-groups" autoComplete="off" placeholder="e.g. DNS Group" hint="Clients of the same group (same promoters, or one PAN in several states) are linked. Pick a group or type a new one." />
-          <datalist id="client-groups">{(groups ?? []).map((g) => <option key={g} value={g} />)}</datalist>
+          <SuggestField label="Client group" name="groupName" defaultValue={d.groupName ?? ""} options={(groups ?? []).map((g) => ({ label: g }))} placeholder="e.g. DNS Group" hint="Clients of the same group (same promoters, or one PAN in several states) are linked. Pick a group or type a new one." />
         </div>
         <TextField label="Client's office opens at" name="officeOpensAt" type="time" defaultValue={d.officeOpensAt} hint="Staff who report straight to this client are late against this time, not the firm's office time. Leave blank to use the firm's time." />
       </fieldset>
@@ -204,7 +205,7 @@ export function RepresentativeForm({ action, defaultRole }: { action: Act; defau
 function ServiceChecklist({ services, active, canAddNew }: { services: Option[]; active: string[]; canAddNew: boolean }) {
   const [q, setQ] = useState("");
   const [picked, setPicked] = useState<Set<string>>(new Set());
-  const shown = services.filter((s) => !q.trim() || s.label.toLowerCase().includes(q.trim().toLowerCase()));
+  const shown = filterItems(services, q, (s) => s.label);
   return (
     <fieldset className="sm:col-span-3">
       <legend className="mb-1.5 text-sm font-medium">Nature of services <span className="font-normal text-muted">· tick one or more ({picked.size} ticked)</span></legend>

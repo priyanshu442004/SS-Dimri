@@ -1,5 +1,6 @@
 import "server-only";
 import type { Prisma } from "@/generated/prisma/client";
+import { clientNameWhere } from "./text-search";
 import { prisma } from "@/lib/db";
 import { dateOnly } from "@/lib/dates";
 import { capacityFromPolicy, describeHours, spanHours } from "@/lib/domain/allocation";
@@ -64,7 +65,7 @@ export async function clientAllocationReport(organizationId: string, f: ReportFi
       ...notHiddenClient(hide),
       ...(line ? { teamAllocations: { some: live } } : {}),
       ...statusWhere(f),
-      ...(f.q ? { OR: [{ tradeName: { contains: f.q, mode: "insensitive" } }, { clientCode: { contains: f.q, mode: "insensitive" } }] } : {}),
+      ...(f.q ? await clientNameWhere(organizationId, f.q) : {}),
       ...(f.allocated.length === 1 ? (f.allocated[0] === "yes" ? { teamAllocations: { some: live } } : { teamAllocations: { none: live } }) : {}),
     },
     orderBy: { tradeName: "asc" },
@@ -104,7 +105,7 @@ export async function teamAllocationReport(organizationId: string, f: ReportFilt
         hideE ? { employeeId: { notIn: hideE } } : {},
         hide.clientIds?.length ? { clientId: { notIn: [...hide.clientIds] } } : {},
       ],
-      ...(f.q ? { client: { tradeName: { contains: f.q, mode: "insensitive" } } } : {}),
+      ...(f.q ? { client: await clientNameWhere(organizationId, f.q) } : {}),
     },
     orderBy: [{ employee: { firstName: "asc" } }, { client: { tradeName: "asc" } }],
     take: 10000,

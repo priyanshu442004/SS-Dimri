@@ -1,3 +1,5 @@
+import { filterItems } from "@/lib/domain/search-match";
+import { SearchBox } from "@/components/suggest-input";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Package } from "lucide-react";
@@ -64,8 +66,8 @@ export default async function AssetsPage({ searchParams }: { searchParams: Promi
       byPerson.set(k, { name: person(x.issue.employee), items: [...(byPerson.get(k)?.items ?? []), x] });
     }
     const inStock = rows.filter((a) => a.status === "IN_STOCK");
-    const q = typeof sp.q === "string" ? sp.q.trim().toLowerCase() : "";
-    const people = [...byPerson.entries()].filter(([, v]) => !q || v.name.toLowerCase().includes(q)).sort((x, y) => x[1].name.localeCompare(y[1].name));
+    const q = typeof sp.q === "string" ? sp.q.trim() : "";
+    const people = filterItems([...byPerson.entries()], q, ([, v]) => v.name).sort((x, y) => x[1].name.localeCompare(y[1].name));
     return (
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <div className="space-y-4">
@@ -76,7 +78,7 @@ export default async function AssetsPage({ searchParams }: { searchParams: Promi
           </div>
           <form className="flex flex-wrap gap-2" role="search">
             <input type="hidden" name="tab" value="allocation" />
-            <input name="q" defaultValue={q} placeholder="Search a person" className={`${selectCls} w-64`} aria-label="Search a person" />
+            <SearchBox key={q} defaultValue={q} placeholder="Search a person" ariaLabel="Search a person" options={[...byPerson].map(([id, v]) => ({ id, label: v.name }))} />
             <button className="h-10 rounded-md border border-line bg-surface px-4 text-sm hover:bg-subtle">Search</button>
           </form>
           {people.length === 0 ? (
@@ -124,7 +126,7 @@ export default async function AssetsPage({ searchParams }: { searchParams: Promi
         <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
           <div className="space-y-3">
             <form className="flex flex-wrap items-end gap-2" role="search">
-              <input name="q" defaultValue={f.q} placeholder="Code, description, serial, person" className={`${selectCls} w-64`} aria-label="Search assets" />
+              <SearchBox key={f.q} defaultValue={f.q} placeholder="Code, description, serial, person" ariaLabel="Search assets" kinds={["assets", "staff"]} />
               <select name="category" defaultValue={f.category} className={selectCls} aria-label="Category"><option value="">All categories</option>{ASSET_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}</select>
               <select name="status" defaultValue={f.status} className={selectCls} aria-label="Status"><option value="">Any status</option>{Object.entries(ASSET_STATUSES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
               <button className="h-10 rounded-md border border-line bg-surface px-4 text-sm hover:bg-subtle">Apply</button>

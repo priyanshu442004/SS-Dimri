@@ -1,3 +1,4 @@
+import { clientNameWhere, personNameWhere } from "@/lib/services/text-search";
 import { employeeScope } from "@/lib/hierarchy";
 import Link from "next/link";
 import { prisma } from "@/lib/db";
@@ -23,22 +24,24 @@ export default async function SearchPage({ searchParams }: PageProps<"/app/searc
     );
   }
   const text = { contains: q, mode: "insensitive" as const };
+  const org = ctx.organization.id;
+  const [clientNames, staffNames] = await Promise.all([clientNameWhere(org, q), personNameWhere(org, q)]);
   const [clients, tasks, staff] = await Promise.all([
     prisma.client.findMany({
-      where: { AND: [can(ctx, "clients.use") ? clientScope(ctx) : { id: NO_EMPLOYEE }, { OR: [{ tradeName: text }, { legalName: text }, { clientCode: text }, { pan: q.toUpperCase() }, { gstRegistrations: { some: { gstin: { contains: q.toUpperCase() } } } }] }] },
+      where: { AND: [can(ctx, "clients.use") ? clientScope(ctx) : { id: NO_EMPLOYEE }, { OR: [clientNames, { pan: q.toUpperCase() }, { gstRegistrations: { some: { gstin: { contains: q.toUpperCase() } } } }] }] },
       take: 10,
       orderBy: { tradeName: "asc" },
       select: { id: true, tradeName: true, clientCode: true, status: true },
     }),
     prisma.task.findMany({
-      where: { AND: [can(ctx, "tasks.use") ? taskScope(ctx) : { id: NO_EMPLOYEE }, { OR: [{ title: text }, { description: text }] }] },
+      where: { AND: [can(ctx, "tasks.use") ? taskScope(ctx) : { id: NO_EMPLOYEE }, { OR: [{ title: text }, { description: text }, { client: clientNames }] }] },
       take: 10,
       orderBy: { updatedAt: "desc" },
       select: { id: true, title: true, status: true, dueAt: true, client: { select: { tradeName: true } } },
     }),
     can(ctx, "employees.view")
       ? prisma.employee.findMany({
-          where: { AND: [employeeScope(ctx), { OR: [{ firstName: text }, { lastName: text }, { permanentEmployeeCode: text }, { temporaryEmployeeCode: text }] }] },
+          where: { AND: [employeeScope(ctx), staffNames] },
           take: 10,
           orderBy: { firstName: "asc" },
           select: { id: true, firstName: true, lastName: true, permanentEmployeeCode: true, designation: { select: { name: true } } },

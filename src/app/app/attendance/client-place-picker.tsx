@@ -1,5 +1,6 @@
 "use client";
 
+import { searchItems } from "@/lib/domain/search-match";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { clsx } from "clsx";
 import { inputCls } from "@/components/form";
@@ -30,9 +31,7 @@ export function ClientPlacePicker({ clients, defaultValue, label, firmStart, nam
   const box = useRef<HTMLDivElement>(null);
   const id = useId();
   const shown = useMemo(() => {
-    const q = value.trim().toLowerCase();
-    const list = q ? clients.filter((c) => c.name.toLowerCase().includes(q)) : clients;
-    return list.slice(0, 60);
+    return searchItems(clients, value, (c) => c.name).slice(0, 60);
   }, [clients, value]);
   const picked = clients.find((c) => c.name.toLowerCase() === value.trim().toLowerCase());
   useEffect(() => {

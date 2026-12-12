@@ -1,3 +1,4 @@
+import { SearchBox } from "@/components/suggest-input";
 import { MultiSelect } from "@/components/multi-select";
 import Link from "next/link";
 import { clsx } from "clsx";
@@ -49,7 +50,7 @@ export default async function AllocationsPage({ searchParams }: PageProps<"/app/
   const todayDate = dateOnly(today);
 
   const allocations = await prisma.teamAllocation.findMany({
-    where: allocationWhere(ctx.organization.id, filters, scope.where),
+    where: await allocationWhere(ctx.organization.id, filters, scope.where),
     orderBy: [{ client: { tradeName: "asc" } }, { startDate: "asc" }],
     take: 2000,
     include: {
@@ -188,7 +189,7 @@ export default async function AllocationsPage({ searchParams }: PageProps<"/app/
       {view !== "free" && (
         <form className="mb-4 flex flex-wrap gap-2" role="search">
           {view !== "client" && <input type="hidden" name="view" value={view} />}
-          <input name="q" defaultValue={filters.q} placeholder="Search client, person or remark" aria-label="Search allocations" className="h-10 w-full max-w-xs rounded-md border border-line bg-surface px-3 text-sm" />
+          <SearchBox key={filters.q} defaultValue={filters.q} placeholder="Search client, person or remark" ariaLabel="Search allocations" kinds={["clients", "staff"]} className="w-full max-w-xs" />
           {viewAll && (
             <>
               <MultiSelect name="client" label="Client" allLabel="All clients" defaultValue={filters.client} options={clients} className="w-52" />

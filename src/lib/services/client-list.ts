@@ -1,3 +1,4 @@
+import { clientNameWhere } from "./text-search";
 import "server-only";
 import type { Prisma } from "@/generated/prisma/client";
 import type { AppContext } from "@/lib/session";
@@ -56,7 +57,7 @@ export function parseClientFilters(sp: Record<string, string | string[] | undefi
   };
 }
 
-export function clientListWhere(ctx: AppContext, f: ClientFilters): Prisma.ClientWhereInput {
+export async function clientListWhere(ctx: AppContext, f: ClientFilters): Promise<Prisma.ClientWhereInput> {
   const q = f.q;
   return {
     AND: [
@@ -65,9 +66,7 @@ export function clientListWhere(ctx: AppContext, f: ClientFilters): Prisma.Clien
       q
         ? {
             OR: [
-              { tradeName: { contains: q, mode: "insensitive" } },
-              { legalName: { contains: q, mode: "insensitive" } },
-              { clientCode: { contains: q, mode: "insensitive" } },
+              await clientNameWhere(ctx.organization.id, q),
               { pan: { contains: q.toUpperCase() } },
               { tan: { contains: q.toUpperCase() } },
               { itFileNo: { contains: q, mode: "insensitive" } },

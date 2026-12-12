@@ -1,3 +1,4 @@
+import { SearchBox } from "@/components/suggest-input";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
@@ -143,7 +144,7 @@ function Filters({ f, admin, tab, positions, showNone }: { f: ResumeFilters; adm
   return (
     <form className="flex flex-wrap items-end gap-2" role="search">
       <input type="hidden" name="tab" value={tab} />
-      <input name="q" defaultValue={f.q} placeholder={admin ? "Name, email, phone, referrer, position, uploader, ref" : "Name, email, phone, referrer, position"} aria-label="Search resumes" className={`${selectCls} w-full sm:w-72`} />
+      <SearchBox key={f.q} defaultValue={f.q} placeholder={admin ? "Name, email, phone, referrer, position, uploader, ref" : "Name, email, phone, referrer, position"} ariaLabel="Search resumes" kinds={["resumes"]} className="w-full sm:w-72" />
       {positions.length > 0 && (
         <select name="position" defaultValue={f.position} aria-label="Position" className={`${selectCls} max-w-[16rem]`}>
           <option value="">Any position</option>

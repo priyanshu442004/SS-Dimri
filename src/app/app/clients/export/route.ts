@@ -17,7 +17,7 @@ export async function GET(request: Request) {
   }
   const f = parseClientFilters(queryRecord(request.url));
   const clients = await prisma.client.findMany({
-    where: clientListWhere(ctx, f),
+    where: await clientListWhere(ctx, f),
     orderBy: clientListOrder(f.sort),
     take: 20_000,
     select: {

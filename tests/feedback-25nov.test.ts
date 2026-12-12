@@ -161,7 +161,7 @@ describe("Sunday at clients that work on Sunday (S.No. 109)", () => {
 describe("notifications vs observations & error reports (S.No. 108)", () => {
   it("puts missed / wrong things in the observations tab", () => {
     expect(notificationTab({ type: "observation.assigned", title: "x" })).toBe("observations");
-    expect(notificationTab({ type: "daily_plan.eod_missing", title: "x" })).toBe("observations");
+    expect(notificationTab({ type: "daily_plan.eod_missing", title: "x" })).toBe("exceptions");
     expect(notificationTab({ type: "task.assigned", title: "x" })).toBe("notifications");
     expect(notificationTab({ type: "timesheet.review", title: "Your timesheet entry needs correction" })).toBe("observations");
     expect(notificationTab({ type: "timesheet.review", title: "Your timesheet entry was reviewed" })).toBe("notifications");

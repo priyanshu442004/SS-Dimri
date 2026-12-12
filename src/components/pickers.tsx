@@ -1,5 +1,6 @@
 "use client";
 
+import { searchItems } from "@/lib/domain/search-match";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { clsx } from "clsx";
 import { Check, ChevronsUpDown, Search, X } from "lucide-react";
@@ -11,8 +12,6 @@ import { FieldShell, inputCls, useFieldError } from "@/components/form";
 export type PickerOption = { value: string; label: string; level?: string | null };
 
 const LEVEL: Record<string, string> = { JUNIOR: "Junior", MID_LEVEL: "Mid-level", SENIOR: "Senior" };
-
-const matches = (o: PickerOption, needle: string) => !needle || o.label.toLowerCase().includes(needle);
 
 /** Calls `fn` when the surrounding form is reset, so a picker returns to its starting value. */
 function useFormReset(ref: React.RefObject<HTMLElement | null>, fn: () => void) {
@@ -105,8 +104,8 @@ export function SearchSelect({
 
   const selected = options.find((o) => o.value === value);
   const shown = useMemo(() => {
-    const needle = (query ?? "").trim().toLowerCase();
-    const list = options.filter((o) => matches(o, needle));
+    const needle = (query ?? "").trim();
+    const list = searchItems(options, needle, (o) => o.label);
     return emptyLabel && !needle ? [{ value: "", label: emptyLabel }, ...list] : list;
   }, [options, query, emptyLabel]);
 
@@ -188,10 +187,7 @@ export function PeoplePicker({
   useFormReset(box, useMemo(() => () => { setValues(defaultValue); setQuery(""); onChange?.(defaultValue); }, [defaultValue, onChange]));
 
   const byValue = useMemo(() => new Map(options.map((o) => [o.value, o])), [options]);
-  const shown = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    return options.filter((o) => !values.includes(o.value) && matches(o, needle));
-  }, [options, query, values]);
+  const shown = useMemo(() => searchItems(options.filter((o) => !values.includes(o.value)), query, (o) => o.label), [options, query, values]);
 
   const add = (o: PickerOption) => {
     update([...values, o.value]);

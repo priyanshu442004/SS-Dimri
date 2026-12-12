@@ -1,3 +1,4 @@
+import { personNameWhere } from "./text-search";
 import "server-only";
 import { z } from "zod";
 import type { Prisma } from "@/generated/prisma/client";
@@ -148,7 +149,7 @@ export async function assetRegister(organizationId: string, f: AssetFilters) {
     organizationId,
     ...(f.status ? { status: f.status } : {}),
     ...(f.category ? { category: f.category } : {}),
-    ...(f.q ? { OR: [{ code: { contains: f.q, mode: "insensitive" } }, { description: { contains: f.q, mode: "insensitive" } }, { serialNo: { contains: f.q, mode: "insensitive" } }, { issues: { some: { returnedOn: null, employee: { OR: [{ firstName: { contains: f.q, mode: "insensitive" } }, { lastName: { contains: f.q, mode: "insensitive" } }] } } } }] } : {}),
+    ...(f.q ? { OR: [{ code: { contains: f.q, mode: "insensitive" } }, { description: { contains: f.q, mode: "insensitive" } }, { serialNo: { contains: f.q, mode: "insensitive" } }, { issues: { some: { returnedOn: null, employee: await personNameWhere(organizationId, f.q) } } }] } : {}),
   };
   return prisma.officeAsset.findMany({
     where, orderBy: { code: "asc" }, take: 2000,

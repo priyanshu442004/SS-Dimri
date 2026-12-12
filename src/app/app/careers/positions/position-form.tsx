@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { SuggestField } from "@/components/suggest-input";
 import { clsx } from "clsx";
 import { FileText, Paperclip } from "lucide-react";
 import { ActionForm, Checkbox, FormError, SelectField, SubmitButton, TextArea, TextField, inputCls, type FormState } from "@/components/form";
@@ -38,8 +39,7 @@ export function PositionForm({ action, designations, initial, isNew }: { action:
       <div className="grid gap-4 sm:grid-cols-2">
         <TextField label="Position / job title" name="title" required defaultValue={v.title} maxLength={200} placeholder="e.g. GST Executive – Naraina office" />
         <div>
-          <TextField label="Designation" name="designation" required defaultValue={v.designation} maxLength={200} list="position-designations" placeholder="e.g. Executive" hint="Pick from the firm's designations or type one" />
-          <datalist id="position-designations">{designations.map((d) => <option key={d} value={d} />)}</datalist>
+          <SuggestField label="Designation" name="designation" required defaultValue={v.designation} maxLength={200} options={designations.map((d) => ({ label: d }))} placeholder="e.g. Executive" hint="Pick from the firm's designations or type one" />
         </div>
       </div>
 

@@ -1,3 +1,6 @@
+import { matchesText } from "@/lib/domain/search-match";
+import { staffSuggestions } from "@/lib/services/suggest";
+import { SearchBox } from "@/components/suggest-input";
 import Link from "next/link";
 import { advancePolicyProblems } from "@/lib/domain/advance";
 import { DeleteFileButton } from "@/components/delete-file-button";
@@ -35,8 +38,9 @@ export default async function PayrollPage({ searchParams }: PageProps<"/app/payr
   const tab = sp.tab === "team" && manage ? "team" : sp.tab === "salaries" && salaries ? "salaries" : sp.tab === "conveyance" ? "conveyance" : sp.tab === "advances" && manage ? "advances" : "mine";
   // Employee search (tracker S.No. 102): by name or employee code, on every list of people.
   const q = typeof sp.q === "string" ? sp.q.trim().slice(0, 60) : "";
-  const matches = (name: string, code?: string | null) => !q || name.toLowerCase().includes(q.toLowerCase()) || (code ?? "").toLowerCase().includes(q.toLowerCase());
+  const matches = (name: string, code?: string | null) => !q || matchesText(`${name} ${code ?? ""}`, q);
   const searchable = tab === "team" || tab === "salaries" || tab === "advances" || (tab === "conveyance" && manage);
+  const nameChoices = searchable ? await staffSuggestions({ organizationId: ctx.organization.id, approvalStatus: "APPROVED", employmentStatus: { not: "EXITED" } }) : [];
   const requestLimit = (await getPolicy(ctx.organization.id)).row.requestMarksPerMonth;
   const advanceWaiting = manage ? await prisma.advanceRequest.count({ where: { organizationId: ctx.organization.id, status: "PENDING" } }) : 0;
 
@@ -75,7 +79,7 @@ export default async function PayrollPage({ searchParams }: PageProps<"/app/payr
           {searchable && (
             <label className="text-sm">
               <span className="mb-1 block font-medium">Employee</span>
-              <input name="q" defaultValue={q} placeholder="Search name or employee code" className="h-10 w-64 rounded-md border border-line bg-surface px-3 text-sm" />
+              <SearchBox key={q} defaultValue={q} placeholder="Search name or employee code" ariaLabel="Employee" options={nameChoices} />
             </label>
           )}
           <button className="h-10 rounded-md border border-line bg-surface px-4 text-sm hover:bg-subtle">{searchable ? "Search" : "Show"}</button>

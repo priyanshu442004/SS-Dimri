@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { clsx } from "clsx";
 import { BriefcaseBusiness, CircleAlert, FileText, MailCheck, RotateCcw, ScanText, Sparkles, TriangleAlert, UploadCloud, UserRound, X } from "lucide-react";
 import { inputCls, type FormState } from "@/components/form";
+import { SuggestInput } from "@/components/suggest-input";
 import { buttonClass } from "@/components/ui";
 import { toast } from "@/components/toaster";
 import type { EmailCandidate } from "@/lib/careers/email-extract";
@@ -304,8 +305,7 @@ export function UploadForm({ selfName, team, position }: { selfName: string; tea
               <div className="cv-reveal mt-3 space-y-3">
                 <label className="block text-sm">
                   <span className="mb-1 block font-medium">Their name <span className="text-danger">*</span></span>
-                  <input value={referrer} onChange={(e) => setReferrer(e.target.value)} list="careers-team" maxLength={200} placeholder="Who shared the resume" aria-invalid={!!errors.referrerName} className={inputCls} />
-                  <datalist id="careers-team">{team.map((t) => <option key={t} value={t} />)}</datalist>
+                  <SuggestInput value={referrer} onChange={setReferrer} options={team.map((t) => ({ label: t }))} maxLength={200} placeholder="Who shared the resume" invalid={!!errors.referrerName} />
                   {errors.referrerName && <span className="mt-1 block text-xs text-danger">{errors.referrerName}</span>}
                 </label>
                 <label className="block text-sm">

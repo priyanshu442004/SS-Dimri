@@ -1,3 +1,4 @@
+import { SearchBox } from "@/components/suggest-input";
 import type { Metadata } from "next";
 import { MultiSelect } from "@/components/multi-select";
 import Link from "next/link";
@@ -9,7 +10,6 @@ import { allocationScope } from "@/lib/services/allocation-views";
 import { Badge, DownloadButton, EmptyState, PageHeader, Stat, StatusBadge, TabNav, Table, Td, Th } from "@/components/ui";
 
 export const metadata: Metadata = { title: "Allocation reports" };
-const selectCls = "h-10 rounded-md border border-line bg-surface px-2 text-sm";
 
 // Client allocation (allocated / not allocated) and team-wise allocation reports (tracker S.No. 80, 81).
 export default async function AllocationReportPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
@@ -42,7 +42,7 @@ export default async function AllocationReportPage({ searchParams }: { searchPar
         </div>
         <form className="flex flex-wrap items-end gap-2" role="search">
           <input type="hidden" name="tab" value="clients" />
-          <input name="q" defaultValue={f.q} placeholder="Client name or code" className={`${selectCls} w-56`} aria-label="Search clients" />
+          <SearchBox key={f.q} defaultValue={f.q} placeholder="Client name or code" ariaLabel="Search clients" kinds={["clients"]} className="w-56" />
           <MultiSelect name="allocated" label="Allocation" allLabel="Allocated and not allocated" defaultValue={f.allocated} options={[{ value: "yes", label: "Allocated" }, { value: "no", label: "Not allocated" }]} className="w-56" />
           <MultiSelect name="status" label="Client status" allLabel="Any status" noneValue="all" defaultValue={f.status} options={Object.entries(REPORT_CLIENT_STATUSES).map(([value, label]) => ({ value, label }))} className="w-44" />
           <button className="h-10 rounded-md border border-line bg-surface px-4 text-sm hover:bg-subtle">Apply</button>
@@ -81,7 +81,7 @@ export default async function AllocationReportPage({ searchParams }: { searchPar
         <form className="flex flex-wrap items-end gap-2" role="search">
           <input type="hidden" name="tab" value="team" />
           <MultiSelect name="member" label="Team member" allLabel="Everyone" defaultValue={f.member} options={r.people} className="w-56" />
-          <input name="q" defaultValue={f.q} placeholder="Client name" className={`${selectCls} w-56`} aria-label="Search clients" />
+          <SearchBox key={f.q} defaultValue={f.q} placeholder="Client name" ariaLabel="Search clients" kinds={["clients"]} className="w-56" />
           <button className="h-10 rounded-md border border-line bg-surface px-4 text-sm hover:bg-subtle">Apply</button>
         </form>
         {groups.size === 0 ? <EmptyState kind="people" title="No allocations match">Change the filters.</EmptyState> : (

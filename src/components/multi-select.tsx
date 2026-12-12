@@ -1,5 +1,6 @@
 "use client";
 
+import { filterItems } from "@/lib/domain/search-match";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { clsx } from "clsx";
 import { ChevronDown, Search } from "lucide-react";
@@ -58,8 +59,7 @@ export function MultiSelect({
   }, []);
 
   const set = (next: Set<string>) => { setPicked(next); onChange?.([...next]); };
-  const needle = q.trim().toLowerCase();
-  const shown = needle ? options.filter((o) => o.label.toLowerCase().includes(needle)) : options;
+  const shown = filterItems(options, q, (o) => o.label);
   const all = picked.size === options.length && options.length > 0;
   const filtering = picked.size > 0 && !all;
   const text = !filtering ? allLabel : picked.size === 1 ? options.find((o) => picked.has(o.value))?.label ?? allLabel : `${label}: ${picked.size} selected`;

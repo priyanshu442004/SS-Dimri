@@ -9,7 +9,7 @@ import { getPolicy, leadsOf, plansApplyTo, reporteeIds } from "@/lib/services/of
 import { PLAN_PRIORITIES, sortByPriority, type EodState, type PlanPriority } from "@/lib/domain/daily-plan";
 import { ActionButton } from "@/components/action-button";
 import { Badge, Card, EmptyState, Notice, Stat, Table, Td, Th } from "@/components/ui";
-import { approvePlanAction, escalateAction, leadPlanAction, saveEodAction, savePlanAction, startTodoAction, stopTodoAction } from "./plan-actions";
+import { approvePlanAction, escalateAction, finishTodosAction, leadPlanAction, saveEodAction, savePlanAction, startTodoAction, stopTodoAction } from "./plan-actions";
 import { syncAssignedTasks } from "@/lib/services/plan-timer";
 import { Elapsed } from "./todo-timer";
 import { PlanEditor, type EditorLine } from "./plan-editor";
@@ -19,7 +19,7 @@ import { payBillAction } from "../utility-bills/actions";
 import { setTaskStageAction } from "../tasks/actions";
 import { PlanStepForm } from "./plan-line-forms";
 import { stageProgress } from "@/lib/domain/compliance-workflows";
-import { AlarmClock, ClipboardCheck, FileWarning, IndianRupee, ListTodo, Pause, Play, Send, Check } from "lucide-react";
+import { AlarmClock, CheckCheck, ChevronDown, ClipboardCheck, FileWarning, IndianRupee, ListTodo, Pause, Play, Send, Check } from "lucide-react";
 
 type SP = Record<string, string | string[] | undefined>;
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
@@ -39,11 +39,36 @@ function EodBadge({ state }: { state: EodState }) {
     : <Badge tone="neutral">Not needed</Badge>;
 }
 
-const toLines = (plan: PlanWithItems | null): EditorLine[] =>
-  (plan?.items ?? []).map((i) => ({
-    id: i.id, clientId: i.clientId, clientName: i.clientName, task: i.task, expectedBy: i.expectedBy ? toIsoDate(i.expectedBy) : null, priority: i.priority,
-    origin: i.origin, carriedFromId: i.carriedFromId, status: i.status, reason: i.reason,
+/** To-do lines of one compliance (same return, many clients) under one heading; anything else alone. */
+function todoGroups<T extends PlanWithItems["items"][number]>(items: T[]) {
+  const groups = new Map<string, T[]>();
+  for (const i of items) {
+    const k = i.linkedTask?.complianceEntry ? `c|${i.task}` : `i|${i.id}`;
+    groups.set(k, [...(groups.get(k) ?? []), i]);
+  }
+  return [...groups].map(([key, list]) => ({
+    key, items: list, title: list[0].task,
+    done: list.filter((i) => i.status === "DONE").length,
+    open: list.filter((i) => i.status !== "DONE" && !i.startedAt).map((i) => i.id),
+    due: list.map((i) => i.expectedBy).filter((d): d is Date => !!d).sort((x, y) => x.getTime() - y.getTime())[0] ?? null,
   }));
+}
+
+const FINISHED_TASK = ["PENDING_REVIEW", "COMPLETED"];
+
+/** Lines of the editor. In the EOD report, automatic lines come pre-answered: a task sent for review is Done; one due later is carried forward. */
+const toLines = (plan: PlanWithItems | null, eodOf?: string): EditorLine[] =>
+  (plan?.items ?? []).map((i) => {
+    const line: EditorLine = {
+      id: i.id, clientId: i.clientId, clientName: i.clientName, task: i.task, expectedBy: i.expectedBy ? toIsoDate(i.expectedBy) : null, priority: i.priority,
+      origin: i.origin, carriedFromId: i.carriedFromId, status: i.status, reason: i.reason, auto: !!i.taskId || !!i.utilityBillId,
+    };
+    if (!eodOf || i.status || !line.auto) return line;
+    if (i.linkedTask && FINISHED_TASK.includes(i.linkedTask.status)) return { ...line, status: "DONE" };
+    const due = i.linkedTask?.complianceEntry?.dueDate ?? i.expectedBy;
+    if (due && toIsoDate(due) > eodOf) return { ...line, status: "CARRIED_FORWARD", reason: `Not due yet (due ${formatDate(due)})` };
+    return line;
+  });
 
 function ItemsTable({ plan, withStatus }: { plan: PlanWithItems; withStatus: boolean }) {
   return (
@@ -92,45 +117,8 @@ export async function MyPlanTab({ ctx, sp }: { ctx: AppContext; sp: SP }) {
   const carryLines: EditorLine[] = v.carry.map((c) => ({ ...c, note: `From ${formatDate(dateOnly(c.from))}${c.lastStatus ? ` · ${STATUS_LABEL[c.lastStatus]}` : " · not reported"}${c.lastReason ? `: ${c.lastReason}` : ""}` }));
   const planLines = [...carryLines, ...toLines(plan)];
 
-  return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center gap-3 text-sm">
-        <Link href={dayHref(toIsoDate(addDays(dateOnly(iso), -1)))} className="rounded border border-line px-2 py-1 hover:bg-subtle">← Previous day</Link>
-        <strong>{formatDate(dateOnly(iso))}{iso === today && " · today"}</strong>
-        <Link href={dayHref(toIsoDate(addDays(dateOnly(iso), 1)))} className="rounded border border-line px-2 py-1 hover:bg-subtle">Next day →</Link>
-        <span className="ml-auto text-muted">Your Team Lead: <strong className="text-ink">{leadNames.length ? leadNames.join(", ") : "the administrators"}</strong></span>
-      </div>
-      {/* Short user guide (tracker S.No. 91): open by default until the plan is sent. */}
-      <details open={!submitted && iso === today} className="rounded-xl border border-info/30 bg-info-bg/40 px-4 py-3 text-sm">
-        <summary className="cursor-pointer font-semibold text-ink">How the morning plan works — 5 steps</summary>
-        <ol className="mt-2 list-decimal space-y-1.5 pl-5 text-ink/90">
-          <li><strong>Every morning, by {v.morningPlanBy}:</strong> under &ldquo;Morning plan&rdquo; below, add each piece of work you will do today — the client, what will be done, and when you expect to finish it. Work not finished yesterday is already carried over at the top. Tasks given to you — compliance tasks included — and utility bills you have to pay are added by themselves.</li>
-          <li><strong>Press &ldquo;Send plan to my Team Lead&rdquo;.</strong> Your Team Lead sees it, may edit it and approves it. A plan sent after {v.morningPlanBy} is marked late.</li>
-          <li><strong>During the day, use the To-do list:</strong> press <strong>Start</strong> on a line when you begin, <strong>Pause</strong> for a break and <strong>Resume</strong> to carry on. The time goes to your Timesheet by itself — one entry per task for the day — so you do not type it again. <strong>Done</strong> finishes the line (and sends a task for review).</li>
-          <li><strong>Before you leave: file the EOD report.</strong> Mark each line Done or Pending (with the reason), and add any work that was not in the plan. Pending lines come back in tomorrow&apos;s plan.</li>
-          <li><strong>Fines (office rule 2):</strong> an EOD not filed the same day may still be filed the next working morning within 1 hour of marking in; after that it costs ₹{v.penalty}; a Team Lead who does not escalate a missing EOD the same day is fined too.</li>
-        </ol>
-        <p className="mt-2 text-xs text-muted">Full rules: <Link href="/app/rules" className="underline">Office rules</Link>.</p>
-      </details>
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat label={`Morning plan (by ${v.morningPlanBy})`} value={submitted ? formatTime(plan!.planSubmittedAt, tz) : "Not sent"} hint={submitted ? (v.planLate ? "Sent late" : "On time") : now > v.planDueBy && !future ? "Overdue: your Team Lead is told" : "Send it to your Team Lead"} icon={<Send />} tone={submitted ? (v.planLate ? "warn" : "ok") : now > v.planDueBy && !future ? "danger" : "warn"} />
-        <Stat label="Team Lead" value={plan?.approvedAt ? "Approved" : submitted ? "Waiting" : "—"} hint={plan?.approvedBy ? `by ${plan.approvedBy.name}${plan.leadEditedAt ? " (with changes)" : ""}` : plan?.leadEditedAt ? "Edited by your Team Lead" : undefined} icon={<ClipboardCheck />} tone={plan?.approvedAt ? "ok" : "neutral"} />
-        <Stat label="EOD report" value={eodFiled ? "Filed" : v.state === "MISSED" ? "Not filed" : v.state === "NOT_NEEDED" ? "Not needed" : "Due"} hint={eodFiled ? formatDateTime(plan!.eodSubmittedAt, tz) : v.state === "NOT_NEEDED" ? "No work day recorded" : v.deadlines.openUntil > v.deadlines.fileBy ? "Today, or within 1 h of marking in next morning" : `File by ${formatDateTime(v.deadlines.fileBy, tz)}`} icon={<AlarmClock />} tone={eodFiled ? (v.state === "FILED_LATE" ? "danger" : "ok") : v.state === "MISSED" ? "danger" : "warn"} />
-        <Stat label="Daily log (detail)" value={minutesToHhmm(logged._sum.approxMinutes ?? 0)} hint={`${logged._count} entries · open the Daily Log`} href={`/app/timesheet?tab=daily&date=${iso}`} />
-      </div>
-      {v.fined && <Notice tone="danger">The EOD report for this day was not filed by {formatDateTime(v.deadlines.fileBy, tz)}: a fine of ₹{v.penalty} applies (office rule 2).{!eodFiled && " File it anyway so your Team Lead has the record."}</Notice>}
-      {plan?.escalatedAt && <Notice tone="warn">Your Team Lead escalated this missing EOD on {formatDateTime(plan.escalatedAt, tz)}.</Notice>}
-      {plan?.leadEditedAt && !eodFiled && <Notice tone="info">Your Team Lead edited this plan on {formatDateTime(plan.leadEditedAt, tz)}. The list below shows their version.</Notice>}
-
-      {/* Utility bills due / overdue (client, 3 Dec 2026): in the plan every morning until paid. */}
-      {iso === today && <BillsToday ctx={ctx} />}
-      {iso === today && !eodFiled && plan && plan.items.length > 0 && (
-        <Card title="To-do list" icon={<ListTodo />} padded={false}>
-          <p className="border-b border-line px-4 py-3 text-sm text-muted">
-            Press <strong className="text-ink">Start</strong> when you begin a task, <strong className="text-ink">Pause</strong> for a break and <strong className="text-ink">Resume</strong> to carry on: the time goes to your timesheet by itself, as one entry per task for the day with its total time (each start–pause is kept in its details) — no need to enter it again. Tasks given to you are added here automatically. <strong className="text-ink">Done</strong> stops the timer, marks the line done and sends a task for review. For a <strong className="text-ink">compliance</strong> task, use &ldquo;Update status&rdquo; to record the step reached — the Trackers follow it. For a <strong className="text-ink">utility bill</strong>, &ldquo;Mark paid&rdquo; records the payment (₹0 for a nil bill).
-          </p>
-          <ul className="divide-y divide-line">
-            {sortByPriority(plan.items).map((i) => {
+  type Item = NonNullable<typeof plan>["items"][number];
+  const row = (i: Item) => {
               // Compliance task: its work step can be moved from here (it feeds the Trackers). Bill: mark it paid here.
               const steps = i.linkedTask ? stageProgress(i.linkedTask.workflowCode, i.linkedTask.stageNo) : null;
               const stepOpen = !!steps && ["ASSIGNED", "IN_PROGRESS", "CHANGES_REQUESTED", "ON_HOLD", "PENDING_REVIEW", "AWAITING_CLIENT", "AWAITING_TEAM_MEMBER", "PENDING"].includes(i.linkedTask!.status);
@@ -183,7 +171,61 @@ export async function MyPlanTab({ ctx, sp }: { ctx: AppContext; sp: SP }) {
                 </span>
               </li>
               );
-            })}
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center gap-3 text-sm">
+        <Link href={dayHref(toIsoDate(addDays(dateOnly(iso), -1)))} className="rounded border border-line px-2 py-1 hover:bg-subtle">← Previous day</Link>
+        <strong>{formatDate(dateOnly(iso))}{iso === today && " · today"}</strong>
+        <Link href={dayHref(toIsoDate(addDays(dateOnly(iso), 1)))} className="rounded border border-line px-2 py-1 hover:bg-subtle">Next day →</Link>
+        <span className="ml-auto text-muted">Your Team Lead: <strong className="text-ink">{leadNames.length ? leadNames.join(", ") : "the administrators"}</strong></span>
+      </div>
+      {/* Short user guide (tracker S.No. 91): open by default until the plan is sent. */}
+      <details open={!submitted && iso === today} className="rounded-xl border border-info/30 bg-info-bg/40 px-4 py-3 text-sm">
+        <summary className="cursor-pointer font-semibold text-ink">How the morning plan works — 5 steps</summary>
+        <ol className="mt-2 list-decimal space-y-1.5 pl-5 text-ink/90">
+          <li><strong>Every morning, by {v.morningPlanBy}:</strong> under &ldquo;Morning plan&rdquo; below, add each piece of work you will do today — the client, what will be done, and when you expect to finish it. Work not finished yesterday is already carried over at the top. Tasks given to you — compliance tasks included — and utility bills you have to pay are added by themselves.</li>
+          <li><strong>Press &ldquo;Send plan to my Team Lead&rdquo;.</strong> Your Team Lead sees it, may edit it and approves it. A plan sent after {v.morningPlanBy} is marked late.</li>
+          <li><strong>During the day, use the To-do list:</strong> press <strong>Start</strong> on a line when you begin, <strong>Pause</strong> for a break and <strong>Resume</strong> to carry on. The time goes to your Timesheet by itself — one entry per task for the day — so you do not type it again. <strong>Done</strong> finishes the line (and sends a task for review).</li>
+          <li><strong>Before you leave: file the EOD report.</strong> Mark each line Done or Pending (with the reason), and add any work that was not in the plan. Pending lines come back in tomorrow&apos;s plan.</li>
+          <li><strong>Fines (office rule 2):</strong> an EOD not filed the same day may still be filed the next working morning within 1 hour of marking in; after that it costs ₹{v.penalty}; a Team Lead who does not escalate a missing EOD the same day is fined too.</li>
+        </ol>
+        <p className="mt-2 text-xs text-muted">Full rules: <Link href="/app/rules" className="underline">Office rules</Link>.</p>
+      </details>
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Stat label={`Morning plan (by ${v.morningPlanBy})`} value={submitted ? formatTime(plan!.planSubmittedAt, tz) : "Not sent"} hint={submitted ? (v.planLate ? "Sent late" : "On time") : now > v.planDueBy && !future ? "Overdue: your Team Lead is told" : "Send it to your Team Lead"} icon={<Send />} tone={submitted ? (v.planLate ? "warn" : "ok") : now > v.planDueBy && !future ? "danger" : "warn"} />
+        <Stat label="Team Lead" value={plan?.approvedAt ? "Approved" : submitted ? "Waiting" : "—"} hint={plan?.approvedBy ? `by ${plan.approvedBy.name}${plan.leadEditedAt ? " (with changes)" : ""}` : plan?.leadEditedAt ? "Edited by your Team Lead" : undefined} icon={<ClipboardCheck />} tone={plan?.approvedAt ? "ok" : "neutral"} />
+        <Stat label="EOD report" value={eodFiled ? "Filed" : v.state === "MISSED" ? "Not filed" : v.state === "NOT_NEEDED" ? "Not needed" : "Due"} hint={eodFiled ? formatDateTime(plan!.eodSubmittedAt, tz) : v.state === "NOT_NEEDED" ? "No work day recorded" : v.deadlines.openUntil > v.deadlines.fileBy ? "Today, or within 1 h of marking in next morning" : `File by ${formatDateTime(v.deadlines.fileBy, tz)}`} icon={<AlarmClock />} tone={eodFiled ? (v.state === "FILED_LATE" ? "danger" : "ok") : v.state === "MISSED" ? "danger" : "warn"} />
+        <Stat label="Daily log (detail)" value={minutesToHhmm(logged._sum.approxMinutes ?? 0)} hint={`${logged._count} entries · open the Daily Log`} href={`/app/timesheet?tab=daily&date=${iso}`} />
+      </div>
+      {v.fined && <Notice tone="danger">The EOD report for this day was not filed by {formatDateTime(v.deadlines.fileBy, tz)}: a fine of ₹{v.penalty} applies (office rule 2).{!eodFiled && " File it anyway so your Team Lead has the record."}</Notice>}
+      {plan?.escalatedAt && <Notice tone="warn">Your Team Lead escalated this missing EOD on {formatDateTime(plan.escalatedAt, tz)}.</Notice>}
+      {plan?.leadEditedAt && !eodFiled && <Notice tone="info">Your Team Lead edited this plan on {formatDateTime(plan.leadEditedAt, tz)}. The list below shows their version.</Notice>}
+
+      {/* Utility bills due / overdue (client, 3 Dec 2026): in the plan every morning until paid. */}
+      {iso === today && <BillsToday ctx={ctx} />}
+      {iso === today && !eodFiled && plan && plan.items.length > 0 && (
+        <Card title="To-do list" icon={<ListTodo />} padded={false}>
+          <p className="border-b border-line px-4 py-3 text-sm text-muted">
+            Press <strong className="text-ink">Start</strong> when you begin a task, <strong className="text-ink">Pause</strong> for a break and <strong className="text-ink">Resume</strong> to carry on: the time goes to your timesheet by itself, as one entry per task for the day with its total time (each start–pause is kept in its details) — no need to enter it again. Tasks given to you, bills to pay and yesterday&apos;s unfinished work are added here automatically. Lines of the same <strong className="text-ink">compliance</strong> for many clients are grouped: open the group to work client by client, or mark them all done at once. <strong className="text-ink">Done</strong> stops the timer, marks the line done and sends a task for review. For a <strong className="text-ink">compliance</strong> task, use &ldquo;Update status&rdquo; to record the step reached — the Trackers follow it. For a <strong className="text-ink">utility bill</strong>, &ldquo;Mark paid&rdquo; records the payment (₹0 for a nil bill).
+          </p>
+          <ul className="divide-y divide-line">
+            {todoGroups(sortByPriority(plan.items)).map((g) => g.items.length === 1 ? row(g.items[0]) : (
+              <li key={g.key}>
+                <details className="group">
+                  <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 hover:bg-paper">
+                    <ChevronDown className="size-4 shrink-0 text-muted transition-transform group-open:rotate-180" aria-hidden />
+                    <span className="min-w-0 flex-1 text-sm">
+                      <span className="font-medium">{g.title}</span> <span className="ml-1 align-middle"><Badge tone="info">Compliance · {g.items.length} clients</Badge></span>
+                      <span className="block text-xs text-muted">{g.done} of {g.items.length} done{g.due ? ` · expected ${formatDate(g.due)}` : ""} · open to work client by client</span>
+                    </span>
+                    {g.open.length > 0 && <ActionButton action={finishTodosAction.bind(null, g.open)} confirm={`Mark all ${g.open.length} open "${g.title}" lines done and send the tasks for review?`}><CheckCheck className="size-3.5" aria-hidden /> Mark all {g.open.length} done</ActionButton>}
+                  </summary>
+                  <ul className="divide-y divide-line border-t border-line bg-paper/50 pl-4">{g.items.map(row)}</ul>
+                </details>
+              </li>
+            ))}
           </ul>
         </Card>
       )}
@@ -220,7 +262,7 @@ export async function MyPlanTab({ ctx, sp }: { ctx: AppContext; sp: SP }) {
               ? <>the next working morning (<strong className="text-ink">{formatDate(dateOnly(v.deadlines.nextDay))}</strong>) within <strong className="text-ink">1 hour of marking in</strong></>
               : <>before <strong className="text-ink">{formatDateTime(v.deadlines.fileBy, tz)}</strong> (1 hour after you marked in)</>}; after that a ₹{v.penalty} fine applies.
           </p>
-          <PlanEditor action={saveEodAction.bind(null, iso)} mode="eod" lines={submitted || plan?.items.length ? toLines(plan) : planLines.map((l) => ({ ...l, status: null }))} clients={clients} today={iso} submitLabel="File EOD report" draftLabel="Save draft" note={plan?.eodNote} />
+          <PlanEditor action={saveEodAction.bind(null, iso)} mode="eod" lines={submitted || plan?.items.length ? toLines(plan, iso) : planLines.map((l) => ({ ...l, status: null }))} clients={clients} today={iso} submitLabel="File EOD report" draftLabel="Save draft" note={plan?.eodNote} />
         </Card>
       ))}
     </div>

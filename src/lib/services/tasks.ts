@@ -10,6 +10,7 @@ import type { AppContext } from "@/lib/session";
 import { audit } from "./audit";
 import { hasFile, storeUpload } from "./files";
 import { notifyClientUsers, notifyEmployees, notifyUsers } from "./notifications";
+import { NoticeBatch } from "./notice-batch";
 import { deliverComplianceNotices } from "./compliance";
 import { getPolicy } from "./office-rules";
 import { TIMER_WORK, taskWorkSegments } from "@/lib/domain/task-time";
@@ -485,12 +486,16 @@ async function deliverOverdueNotices(organizationId: string) {
     take: 50,
     select: { id: true, title: true, makerEmployeeId: true, checkerEmployeeId: true, assignments: { where: { removedAt: null }, select: { employeeId: true } } },
   });
-  for (const t of overdue) {
-    await prisma.$transaction(async (tx) => {
-      const claimed = await tx.task.updateMany({ where: { id: t.id, overdueNotifiedAt: null }, data: { overdueNotifiedAt: new Date() } });
-      if (claimed.count !== 1) return;
+  const batch = new NoticeBatch();
+  try {
+    for (const t of overdue) {
+      const claimed = await prisma.task.updateMany({ where: { id: t.id, overdueNotifiedAt: null }, data: { overdueNotifiedAt: new Date() } });
+      if (claimed.count !== 1) continue;
       const ids = [...t.assignments.map((a) => a.employeeId), t.makerEmployeeId, t.checkerEmployeeId].filter((x): x is string => !!x);
-      await notifyEmployees(tx, organizationId, [...new Set(ids)], { type: "task.overdue", title: `Overdue: ${t.title}`, link: `/app/tasks/${t.id}` });
-    });
+      for (const id of new Set(ids)) batch.add(id, { type: "task.overdue", title: `Overdue: ${t.title}`, link: `/app/tasks/${t.id}` });
+    }
+  } finally {
+    // One notice per person, however many of their tasks became overdue together.
+    await batch.send(organizationId, (_type, n) => ({ title: `${n} of your tasks are overdue`, link: "/app/tasks?scope=mine" }));
   }
 }

@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Briefcase, KeyRound, LayoutDashboard, ListChecks, Plus, Search, UserPlus, X } from "lucide-react";
 import { clsx } from "clsx";
+import { filterItems } from "@/lib/domain/search-match";
 
 export type Faq = { category: string; q: string; a: string };
 
@@ -29,8 +30,7 @@ export function HelpSearch({ faqs }: { faqs: Faq[] }) {
   const categories = [...new Set(faqs.map((f) => f.category))];
   const q = query.trim();
   const results = useMemo(() => {
-    const lq = q.toLowerCase();
-    return faqs.filter((f) => (category === "All" || f.category === category) && (!lq || `${f.q} ${f.a}`.toLowerCase().includes(lq)));
+    return filterItems(faqs.filter((f) => category === "All" || f.category === category), q, (f) => `${f.q} ${f.a}`);
   }, [faqs, q, category]);
 
   // "/" focuses the search box.

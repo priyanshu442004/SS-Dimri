@@ -1,3 +1,4 @@
+import { SearchBox } from "@/components/suggest-input";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { clsx } from "clsx";
@@ -42,7 +43,7 @@ export default async function RemindersPage({ searchParams }: { searchParams: Pr
         <option value="">All departments</option>
         {departments.map((d) => <option key={d} value={d}>{d}</option>)}
       </select>
-      <input name="q" defaultValue={f.q} placeholder="Client name or code" className={`${selectCls} w-56`} aria-label="Client" />
+      <SearchBox key={f.q} defaultValue={f.q} placeholder="Client name or code" ariaLabel="Client" kinds={["clients"]} className="w-56" />
       <button className="h-10 rounded-md border border-line bg-surface px-4 text-sm hover:bg-subtle">Apply</button>
     </form>
   );

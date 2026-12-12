@@ -28,7 +28,7 @@ const STATUS: Record<Status, { label: string; cls: string }> = {
   overdue: { label: "Overdue", cls: "text-danger" },
   open: { label: "In progress", cls: "text-info" },
   upcoming: { label: "Task on its date", cls: "text-muted" },
-  no_date: { label: "No date set", cls: "text-warn" },
+  no_date: { label: "Waits for a date", cls: "text-warn" },
   done: { label: "Done", cls: "text-ok" },
 };
 const ORDER: Status[] = ["overdue", "open", "upcoming", "no_date", "done"];

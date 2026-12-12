@@ -1,4 +1,7 @@
-import { CalendarCheck2, Clock, ListChecks } from "lucide-react";
+import { BirthdaysThisWeek } from "./birthdays-this-week";
+import { CalendarCheck2, Clock, ListChecks, ListTodo } from "lucide-react";
+import { plansApplyTo } from "@/lib/services/office-rules";
+import { syncTodoAtWork } from "@/lib/services/plan-timer";
 import { Stat } from "@/components/ui";
 import { prisma } from "@/lib/db";
 import { addDays, formatTime, minutesToHhmm, todayDateOnly, toIsoDate, zonedDateTime } from "@/lib/dates";
@@ -13,7 +16,7 @@ import { BillsToday } from "./utility-bills/bills-today";
  * figures, whatever their role.
  */
 export async function MyStrip({ ctx, children }: { ctx: AppContext; children?: React.ReactNode }) {
-  if (!ctx.employee) return children ? <div className="mb-6 flex justify-end">{children}</div> : null;
+  if (!ctx.employee) return <>{children && <div className="mb-6 flex justify-end">{children}</div>}<BirthdaysThisWeek ctx={ctx} /></>;
   const me = ctx.employee.id;
   const tz = ctx.organization.timezone;
   const today = todayDateOnly(tz);
@@ -21,20 +24,28 @@ export async function MyStrip({ ctx, children }: { ctx: AppContext; children?: R
   // Today ends at the start of tomorrow in the firm's time zone.
   const dayEnd = zonedDateTime(toIsoDate(addDays(today, 1)), 0, tz);
   const mineOpen = { organizationId: ctx.organization.id, status: { in: OPEN_STATUSES }, assignments: { some: { employeeId: me, removedAt: null } } };
-  const [attendance, logged, open, overdue, dueToday] = await Promise.all([
-    prisma.attendanceRecord.findFirst({ where: { employeeId: me, attendanceDate: today }, orderBy: { createdAt: "desc" }, select: { timeIn: true, timeOut: true, status: true } }),
+  const attendanceToday = await prisma.attendanceRecord.findFirst({ where: { employeeId: me, attendanceDate: today }, orderBy: { createdAt: "desc" }, select: { timeIn: true, timeOut: true, status: true } });
+  // The to-do list fills itself once the person is at work (tasks, compliances, bills, yesterday's leftovers).
+  const todoApplies = plansApplyTo(ctx);
+  if (todoApplies) await syncTodoAtWork(ctx, !!attendanceToday?.timeIn && !attendanceToday.timeOut).catch(() => undefined);
+  const [attendance, logged, open, overdue, dueToday, todo] = await Promise.all([
+    Promise.resolve(attendanceToday),
     prisma.timesheetEntry.aggregate({ where: { employeeId: me, workDate: today }, _sum: { approxMinutes: true }, _count: true }),
     prisma.task.count({ where: mineOpen }),
     prisma.task.count({ where: { ...mineOpen, dueAt: { lt: now } } }),
     prisma.task.count({ where: { ...mineOpen, dueAt: { gte: now, lt: dayEnd } } }),
+    todoApplies ? prisma.dailyPlanItem.groupBy({ by: ["status"], where: { plan: { employeeId: me, planDate: today } }, _count: true }) : Promise.resolve(null),
   ]);
+  const todoTotal = todo?.reduce((n, g) => n + g._count, 0) ?? 0;
+  const todoDone = todo?.find((g) => g.status === "DONE")?._count ?? 0;
   const marked = !!attendance?.timeIn;
   const absent = attendance?.status === "ABSENT" && !marked;
   const minutes = logged._sum.approxMinutes ?? 0;
   return (
     <>
+    <BirthdaysThisWeek ctx={ctx} />
     <div className="mb-6 flex flex-wrap items-stretch gap-3">
-      <div className="grid min-w-0 flex-1 grid-cols-1 gap-3 sm:grid-cols-3">
+      <div className={`grid min-w-0 flex-1 grid-cols-1 gap-3 ${todo ? "sm:grid-cols-2 xl:grid-cols-4" : "sm:grid-cols-3"}`}>
         <Stat
           label="My attendance"
           value={absent ? "Absent" : marked ? (attendance!.timeOut ? "Done for today" : `In ${formatTime(attendance!.timeIn!, tz)}`) : "Not marked"}
@@ -59,6 +70,16 @@ export async function MyStrip({ ctx, children }: { ctx: AppContext; children?: R
           icon={<ListChecks />}
           tone={overdue ? "danger" : dueToday ? "warn" : "neutral"}
         />
+        {todo && (
+          <Stat
+            label="My to-do today"
+            value={todoTotal ? `${todoDone} / ${todoTotal}` : "Empty"}
+            hint={todoTotal ? (todoDone === todoTotal ? "All done" : `${todoTotal - todoDone} to do · tasks and compliances join by themselves`) : marked ? "Nothing yet · add your plan" : "Fills itself when you mark in"}
+            href="/app/timesheet?tab=plan"
+            icon={<ListTodo />}
+            tone={todoTotal && todoDone === todoTotal ? "ok" : todoTotal ? "info" : "neutral"}
+          />
+        )}
       </div>
       {children && <div className="flex items-center">{children}</div>}
     </div>

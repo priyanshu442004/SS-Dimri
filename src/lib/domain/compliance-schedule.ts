@@ -150,7 +150,7 @@ export type Occurrence = {
   originalDue: Date;
   internalDue: Date;
   taskDate: Date;
-  /** false = no date entered for this client's compliance yet: shown on calendars, no task is created. */
+  /** false = waits for a date (AGM, event, optional or once-in-N-years rule): shown on calendars, no task is created. */
   scheduled: boolean;
 };
 
@@ -167,7 +167,27 @@ export type PlanInput = {
   stateCode?: string | null;
   /** Government extensions: period key → new due date. */
   extensions?: ReadonlyMap<string, Date>;
+  /** Without a date entered, periods follow the rule and are scheduled (see `automaticWithoutDate`). */
+  automatic?: boolean;
 };
+
+/**
+ * Client, 12 Dec 2026: compliances ticked for a client reach the to-do list by themselves, also when no first
+ * task date was entered. The date only moves the first task. It stays necessary where the rule alone cannot
+ * say when: an AGM or event date, a rule once in several years, and compliances that are optional.
+ */
+export const automaticWithoutDate = (s: Schedule, isOptional: boolean) => isPeriodic(s) && !isOptional && !(s.kind === "annual" && (s.everyYears ?? 1) > 1);
+
+/**
+ * Internal due date of a task created after its rule's task date (the compliance was ticked late): today or a
+ * day already gone would make it overdue at once, so it moves to the last working day before the statutory date
+ * that is still ahead, else to the statutory date.
+ */
+export function lateInternalDue(o: Pick<Occurrence, "due" | "internalDue">, today: Date, holidays: ReadonlySet<string> = new Set()): Date {
+  if (o.internalDue > today) return o.internalDue;
+  const eve = previousWorkingDay(plusDays(o.due, -1), holidays);
+  return eve > today ? eve : o.due;
+}
 
 const isPeriodic = (s: Schedule) => s.kind !== "agm" && s.kind !== "event";
 
@@ -223,7 +243,7 @@ export function planOccurrences(input: PlanInput, from: Date, to: Date): Occurre
   }
 
   if (!input.startDate) {
-    return periodsBetween(s, from, to, input.stateCode).map((p) => finish(p, ruleTaskDate(p.due), input, false));
+    return periodsBetween(s, from, to, input.stateCode).map((p) => finish(p, ruleTaskDate(p.due), input, !!input.automatic));
   }
   const first = firstPeriod(input);
   if (!first) return [];

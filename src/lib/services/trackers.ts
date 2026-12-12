@@ -1,5 +1,6 @@
 import "server-only";
 import type { Prisma } from "@/generated/prisma/client";
+import { clientNameWhere } from "./text-search";
 import { prisma } from "@/lib/db";
 import { zonedDateTime } from "@/lib/dates";
 import { employeeScope } from "@/lib/hierarchy";
@@ -52,7 +53,7 @@ export async function trackerView(ctx: AppContext, f: TrackerFilters) {
       f.q ? {
         OR: [
           { title: { contains: f.q, mode: "insensitive" } },
-          { client: { tradeName: { contains: f.q, mode: "insensitive" } } },
+          { client: await clientNameWhere(ctx.organization.id, f.q) },
           { client: { pan: { contains: f.q.toUpperCase() } } },
           { client: { gstRegistrations: { some: { gstin: { contains: f.q.toUpperCase() } } } } },
         ],

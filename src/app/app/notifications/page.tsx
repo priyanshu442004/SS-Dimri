@@ -8,6 +8,7 @@ import { EmptyState, PageHeader, TabNav } from "@/components/ui";
 import { Bell } from "lucide-react";
 import { requestsWaitingCount } from "@/lib/services/requests-inbox";
 import { RequestsTab } from "./requests-tab";
+import { ExceptionSummary } from "./exception-summary";
 
 const LIMIT = 300;
 
@@ -28,7 +29,7 @@ async function markRead(tab: NotificationTab | "all") {
 export default async function NotificationsPage({ searchParams }: PageProps<"/app/notifications">) {
   const ctx = await requireCapability("app.use"); // locked (awaiting approval) accounts cannot read notifications
   const sp = await searchParams;
-  const tab: NotificationTab | "requests" = sp.tab === "observations" ? "observations" : sp.tab === "requests" ? "requests" : "notifications";
+  const tab: NotificationTab | "requests" = sp.tab === "observations" || sp.tab === "exceptions" || sp.tab === "requests" ? sp.tab : "notifications";
   const waiting = await requestsWaitingCount(ctx);
   const all = await prisma.notification.findMany({
     where: { userId: ctx.user.id, organizationId: ctx.organization.id },
@@ -45,17 +46,19 @@ export default async function NotificationsPage({ searchParams }: PageProps<"/ap
         current={tab}
         tabs={[
           { key: "notifications", label: "Notifications", href: "/app/notifications", ...(unreadIn("notifications") ? { count: unreadIn("notifications") } : {}) },
+          { key: "exceptions", label: "Exception reports", href: "/app/notifications?tab=exceptions", ...(unreadIn("exceptions") ? { count: unreadIn("exceptions") } : {}) },
           { key: "observations", label: "Observations & error reports", href: "/app/notifications?tab=observations", ...(unreadIn("observations") ? { count: unreadIn("observations") } : {}) },
           { key: "requests", label: "Requests", href: "/app/notifications?tab=requests", ...(waiting ? { count: waiting } : {}) },
         ]}
       />
       {tab === "requests" && <RequestsTab ctx={ctx} />}
-      {tab === "observations" && <p className="mb-3 text-sm text-muted">Things that went wrong or need correcting: client observations, a missed morning plan or EOD report, an automatic absent mark, a missed mark-out, overdue work, memos and corrections asked for.</p>}
-      {tab === "requests" ? null : items.length === 0 ? <EmptyState kind="inbox" title={tab === "observations" ? "No observations or error reports" : "No notifications yet"} /> : (
+      {tab === "observations" && <p className="mb-3 text-sm text-muted">Things that went wrong or need correcting: client observations, an automatic absent mark, a missed mark-out, overdue work, memos and corrections asked for.</p>}
+      {tab === "exceptions" && <ExceptionSummary ctx={ctx} />}
+      {tab === "requests" ? null : items.length === 0 ? <EmptyState kind="inbox" title={tab === "observations" ? "No observations or error reports" : tab === "exceptions" ? "No exception notices" : "No notifications yet"} /> : (
         <ul className="divide-y divide-line rounded-lg border border-line bg-surface">
           {items.map((n) => (
-            <li key={n.id} className={`flex gap-3 px-4 py-3 ${n.readAt ? "" : tab === "observations" ? "bg-warn-bg/60" : "bg-brand-50/50"}`}>
-              <span aria-hidden className={`mt-1.5 size-2 shrink-0 rounded-full ${n.readAt ? "bg-transparent" : tab === "observations" ? "bg-warn" : "bg-brand-700"}`} />
+            <li key={n.id} className={`flex gap-3 px-4 py-3 ${n.readAt ? "" : tab !== "notifications" ? "bg-warn-bg/60" : "bg-brand-50/50"}`}>
+              <span aria-hidden className={`mt-1.5 size-2 shrink-0 rounded-full ${n.readAt ? "bg-transparent" : tab !== "notifications" ? "bg-warn" : "bg-brand-700"}`} />
               <div className="min-w-0 flex-1">
                 {n.link ? <a href={`/api/notifications/${n.id}`} className="font-medium text-ink hover:underline">{n.title}</a> : <p className="font-medium">{n.title}</p>}
                 {n.body && <p className="text-sm text-muted">{n.body}</p>}

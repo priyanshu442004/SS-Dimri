@@ -3165,6 +3165,8 @@ model DailyPlan {
   eodFlaggedAt    DateTime? @map("eod_flagged_at") @db.Timestamptz(3)
   /// One-time reminder to the approver: plan sent but not approved by the set time (tracker S.No. 175).
   approvalRemindedAt DateTime? @map("approval_reminded_at") @db.Timestamptz(3)
+  /// When the last working day's unfinished lines were added to this plan (once; a removed line stays away).
+  carriedAt       DateTime? @map("carried_at") @db.Timestamptz(3)
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 

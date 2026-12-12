@@ -129,8 +129,9 @@ test("1. client details: first task dates with live preview; saving creates the 
   const r3b = rows.find((r) => r.code === "GSTR3B")!;
   expect(r3b).toMatchObject({ period_key: first3b.key, due: iso(first3b.due), internal: iso(first3b.internalDue), maker: ids.junior, checker: ids.mid, reviewer: ids.senior, status: "ASSIGNED", wf: "WF_GST", unallocated: false });
   expect(rows.find((r) => r.code === "TDSPAY")).toMatchObject({ period_key: firstTds.key, due: iso(firstTds.due), wf: "WF_TDSPAY" });
-  // Nothing created for compliances without a date.
-  expect(rows.map((r) => r.code).sort()).toEqual(["GSTR3B", "TDSPAY"]);
+  // Since 12 Dec 2026 the other ticked compliances follow their rule without a date: never twice for a period.
+  expect(rows.map((r) => r.code)).toEqual(expect.arrayContaining(["GSTR3B", "TDSPAY"]));
+  expect(new Set(rows.map((r) => `${r.code}|${r.period_key}`)).size).toBe(rows.length);
 });
 
 test("2. client overview lists each compliance with its date, next due and the filing's task", async () => {
@@ -139,7 +140,7 @@ test("2. client overview lists each compliance with its date, next due and the f
   const card = page.locator("section", { hasText: /^Compliances \(/ }).first();
   await expect(card.getByText("GSTR-3B (monthly)")).toBeVisible();
   await expect(card.getByText(/First task date/).first()).toBeVisible();
-  await expect(card.getByText(/no date — no automatic task/).first()).toBeVisible();
+  await expect(card.getByText(/waits for a date|automatic/).first()).toBeVisible();
   await expect(card.getByRole("link", { name: "Task" }).first()).toBeVisible();
   await shot(page, "02-client-overview");
 });

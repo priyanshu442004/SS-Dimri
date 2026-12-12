@@ -1,8 +1,9 @@
 import "server-only";
 import { Prisma } from "@/generated/prisma/client";
+import { clientNameWhere } from "./text-search";
 import { prisma } from "@/lib/db";
 import { addDays, todayDateOnly, toIsoDate } from "@/lib/dates";
-import { planOccurrences } from "@/lib/domain/compliance-schedule";
+import { automaticWithoutDate, planOccurrences } from "@/lib/domain/compliance-schedule";
 import { stageProgress } from "@/lib/domain/compliance-workflows";
 import type { AppContext } from "@/lib/session";
 import { clientScope } from "./clients";
@@ -20,10 +21,10 @@ export type AgendaKind = "compliance" | "notice" | "utility";
  * overdue   — created, not done, internal due date passed (notice: reply date passed)
  * open      — created (task running), not yet overdue
  * upcoming  — date entered: its task is created on the task date
- * no_date   — no date entered for this client's compliance: no automatic task
+ * no_date   — no automatic task: the rule waits for a date (AGM, event, optional), or is switched off
  */
 export type AgendaStatus = "done" | "overdue" | "open" | "upcoming" | "no_date";
-export const AGENDA_STATUS_LABELS: Record<AgendaStatus, string> = { done: "Done", overdue: "Overdue", open: "In progress", upcoming: "Task on its date", no_date: "No date set" };
+export const AGENDA_STATUS_LABELS: Record<AgendaStatus, string> = { done: "Done", overdue: "Overdue", open: "In progress", upcoming: "Task on its date", no_date: "Waits for a date" };
 
 export type AgendaItem = {
   key: string;
@@ -53,12 +54,12 @@ export type AgendaFilters = { clientId?: string; department?: string; itemId?: s
 const person = (e: { firstName: string; lastName: string | null } | null) => (e ? `${e.firstName} ${e.lastName ?? ""}`.trim() : null);
 
 
-function clientWhere(ctx: AppContext, f: AgendaFilters): Prisma.ClientWhereInput {
+async function clientWhere(ctx: AppContext, f: AgendaFilters): Promise<Prisma.ClientWhereInput> {
   return {
     AND: [
       clientScope(ctx),
       f.clientId ? { id: f.clientId } : {},
-      f.q ? { OR: [{ tradeName: { contains: f.q, mode: "insensitive" } }, { clientCode: { contains: f.q, mode: "insensitive" } }] } : {},
+      f.q ? await clientNameWhere(ctx.organization.id, f.q) : {},
     ],
   };
 }
@@ -118,7 +119,7 @@ export async function agendaBetween(ctx: AppContext, from: Date, to: Date, f: Ag
         AND: [
           complianceScope(ctx), { dueDate: { gte: from, lte: to } },
           f.department ? { department: f.department } : {}, f.itemId ? { complianceItemId: f.itemId } : {},
-          f.clientId || f.q ? { client: clientWhere(ctx, f) } : {},
+          f.clientId || f.q ? { client: await clientWhere(ctx, f) } : {},
         ],
       },
       take: 20_000,
@@ -128,7 +129,7 @@ export async function agendaBetween(ctx: AppContext, from: Date, to: Date, f: Ag
     // members see the clients they work on; the filings they make / check / review come from the rows above.
     futureFrom > to ? Promise.resolve([]) : prisma.clientCompliance.findMany({
       where: {
-        client: { AND: [clientWhere(ctx, f), { status: "ACTIVE" }] },
+        client: { AND: [await clientWhere(ctx, f), { status: "ACTIVE" }] },
         item: { schedule: { not: Prisma.DbNull }, isFirmOnly: false, isActive: true, ...(f.department ? { department: f.department } : {}) },
         ...(f.itemId ? { complianceItemId: f.itemId } : {}),
       },
@@ -136,7 +137,7 @@ export async function agendaBetween(ctx: AppContext, from: Date, to: Date, f: Ag
       select: { clientId: true, complianceItemId: true, startDate: true, client: { select: { tradeName: true, gstRegistrations: { orderBy: { createdAt: "asc" }, take: 1, select: { gstin: true } } } } },
     }),
     f.itemId ? Promise.resolve([]) : prisma.clientNotice.findMany({
-      where: { AND: [noticeScope(ctx), { replyDueDate: { gte: from, lte: to }, status: { not: "CLOSED" } }, f.department ? { department: f.department } : {}, f.clientId || f.q ? { client: clientWhere(ctx, f) } : {}] },
+      where: { AND: [noticeScope(ctx), { replyDueDate: { gte: from, lte: to }, status: { not: "CLOSED" } }, f.department ? { department: f.department } : {}, f.clientId || f.q ? { client: await clientWhere(ctx, f) } : {}] },
       take: 2000,
       select: noticeSelect,
     }),
@@ -155,7 +156,7 @@ export async function agendaBetween(ctx: AppContext, from: Date, to: Date, f: Ag
   for (const l of links) {
     const rule = rules.get(l.complianceItemId);
     if (!rule?.schedule) continue;
-    const occ = planOccurrences({ schedule: rule.schedule, startDate: l.startDate, leadDays: rule.leadDays, internalDays: rule.internalDays, holidays, stateCode: stateCodeOf(l.client), extensions: extensions.get(rule.itemId) }, futureFrom, to);
+    const occ = planOccurrences({ schedule: rule.schedule, startDate: l.startDate, leadDays: rule.leadDays, internalDays: rule.internalDays, holidays, stateCode: stateCodeOf(l.client), extensions: extensions.get(rule.itemId), automatic: automaticWithoutDate(rule.schedule, rule.isOptional) }, futureFrom, to);
     for (const o of occ) {
       if (seen.has(`${l.clientId}|${rule.itemId}|${o.key}`) || seen.has(`${l.clientId}|${rule.itemId}|due:${toIsoDate(o.due)}`) || seen.has(`${l.clientId}|${rule.itemId}|due:${toIsoDate(o.originalDue)}`)) continue;
       out.push({
@@ -209,14 +210,14 @@ export async function agendaOverdue(ctx: AppContext, f: AgendaFilters = {}): Pro
           complianceScope(ctx), { actionTaken: false },
           { OR: [{ internalDueDate: { lt: today } }, { internalDueDate: null, dueDate: { lt: today } }] },
           f.department ? { department: f.department } : {}, f.itemId ? { complianceItemId: f.itemId } : {},
-          f.clientId || f.q ? { client: clientWhere(ctx, f) } : {},
+          f.clientId || f.q ? { client: await clientWhere(ctx, f) } : {},
         ],
       },
       take: 5000,
       select: entrySelect,
     }),
     f.itemId ? Promise.resolve([]) : prisma.clientNotice.findMany({
-      where: { AND: [noticeScope(ctx), { status: "OPEN", replyDueDate: { lt: today } }, f.department ? { department: f.department } : {}, f.clientId || f.q ? { client: clientWhere(ctx, f) } : {}] },
+      where: { AND: [noticeScope(ctx), { status: "OPEN", replyDueDate: { lt: today } }, f.department ? { department: f.department } : {}, f.clientId || f.q ? { client: await clientWhere(ctx, f) } : {}] },
       take: 1000,
       select: noticeSelect,
     }),

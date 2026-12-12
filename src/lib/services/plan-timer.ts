@@ -8,7 +8,8 @@ import { TIMER_WORK } from "@/lib/domain/task-time";
 import { taskPlanPriority } from "@/lib/domain/daily-plan";
 import { billState, needsAction } from "@/lib/domain/utility-bills";
 import type { AppContext } from "@/lib/session";
-import { getPolicy, plansApplyTo } from "./office-rules";
+import { carryCandidates } from "./daily-plans";
+import { getPolicy, plansApplyTo, ruleSubjects } from "./office-rules";
 import { loadTaskForCtx, performTaskAction, taskActionsFor } from "./tasks";
 
 // The to-do list (client feedback, 17 Nov 2026): every line of today's morning plan — and every open
@@ -18,73 +19,110 @@ import { loadTaskForCtx, performTaskAction, taskActionsFor } from "./tasks";
 
 const OPEN_FOR_TODO = ["ASSIGNED", "IN_PROGRESS", "CHANGES_REQUESTED"] as const;
 
-/**
- * Adds today's open tasks of the person to today's plan (once each) — compliance tasks from the rules
- * included — and every utility bill they must pay (Maker, or Owner when there is no Maker) once its
- * internal due date has come, until it is paid (client, 8 Dec 2026). Returns how many lines were added.
- */
+/** Lines added at a time: compliance tasks are counted apart, so filing season does not hide other work. */
+const MAX_TASK_LINES = 40;
+const MAX_COMPLIANCE_LINES = 200;
+const taskSelect = { id: true, title: true, clientId: true, dueAt: true, priority: true, isAsap: true, client: { select: { tradeName: true } } } satisfies Prisma.TaskSelect;
+
+export type TodoOwner = { organizationId: string; tz: string; employeeId: string };
+
+/** The signed-in person's to-do list of today, brought up to date. Returns how many lines were added. */
 export async function syncAssignedTasks(ctx: AppContext): Promise<number> {
   if (!ctx.employee || !plansApplyTo(ctx)) return 0;
-  const tz = ctx.organization.timezone;
+  return syncTodo({ organizationId: ctx.organization.id, tz: ctx.organization.timezone, employeeId: ctx.employee.id });
+}
+
+const SYNC_PAUSE_MS = 3 * 60_000;
+const lastSync = new Map<string, number>();
+
+/** The same from pages opened often (the dashboard): only once marked in, and at most every few minutes. */
+export async function syncTodoAtWork(ctx: AppContext, atWork: boolean): Promise<void> {
+  if (!ctx.employee || !atWork || Date.now() - (lastSync.get(ctx.employee.id) ?? 0) < SYNC_PAUSE_MS) return;
+  lastSync.set(ctx.employee.id, Date.now());
+  await syncAssignedTasks(ctx);
+}
+
+/** From the scheduled call: everyone at work gets new tasks, bills and old work without opening a page. */
+export async function syncTodosOfFirm(organizationId: string, tz: string): Promise<number> {
+  const day = todayDateOnly(tz);
+  const subjects = await ruleSubjects(organizationId);
+  const present = await prisma.attendanceRecord.findMany({
+    where: { organizationId, attendanceDate: day, timeIn: { not: null }, timeOut: null, employeeId: { in: [...subjects.values()].filter((s) => s.plans).map((s) => s.employeeId) } },
+    select: { employeeId: true },
+  });
+  let added = 0;
+  for (const { employeeId } of present) added += await syncTodo({ organizationId, tz, employeeId });
+  return added;
+}
+
+/**
+ * Today's to-do list fills itself (client, 12 Dec 2026): the person's open tasks — compliance tasks from the
+ * rules included —, every utility bill they must pay (Maker, or Owner when there is no Maker) once its internal
+ * due date has come, until it is paid, and, once per day, the lines left unfinished on their last day. Each is
+ * added once; lines typed by hand stay as they are. Nothing is added after the EOD report is filed.
+ */
+export async function syncTodo({ organizationId, tz, employeeId }: TodoOwner): Promise<number> {
   const day = todayDateOnly(tz);
   const endOfDay = zonedDateTime(toIsoDate(addDays(day, 1)), 0, tz);
-  const me = ctx.employee.id;
-  const [tasks, bills] = await Promise.all([
-    prisma.task.findMany({
-      where: {
-        organizationId: ctx.organization.id,
-        status: { in: [...OPEN_FOR_TODO] },
-        OR: [{ assignments: { some: { employeeId: me, removedAt: null } } }, { makerEmployeeId: me }],
-        AND: [{ OR: [{ startAt: null }, { startAt: { lt: endOfDay } }] }],
-      },
-      orderBy: [{ isAsap: "desc" }, { dueAt: { sort: "asc", nulls: "last" } }],
-      take: 40,
-      select: { id: true, title: true, clientId: true, dueAt: true, priority: true, isAsap: true, client: { select: { tradeName: true } } },
-    }),
+  const mine = {
+    organizationId,
+    status: { in: [...OPEN_FOR_TODO] },
+    OR: [{ assignments: { some: { employeeId, removedAt: null } } }, { makerEmployeeId: employeeId }],
+    AND: [{ OR: [{ startAt: null }, { startAt: { lt: endOfDay } }] }],
+  } satisfies Prisma.TaskWhereInput;
+  const orderBy = [{ isAsap: "desc" }, { dueAt: { sort: "asc", nulls: "last" } }] satisfies Prisma.TaskOrderByWithRelationInput[];
+  const [ordinary, compliance, bills, existing] = await Promise.all([
+    prisma.task.findMany({ where: { ...mine, complianceEntry: null }, orderBy, take: MAX_TASK_LINES, select: taskSelect }),
+    prisma.task.findMany({ where: { ...mine, complianceEntry: { isNot: null } }, orderBy, take: MAX_COMPLIANCE_LINES, select: taskSelect }),
     prisma.utilityBill.findMany({
-      where: { organizationId: ctx.organization.id, isActive: true, nextDueDate: { not: null, lte: addDays(day, 60) }, OR: [{ makerId: me }, { makerId: null, ownerId: me }] },
+      where: { organizationId, isActive: true, nextDueDate: { not: null, lte: addDays(day, 60) }, OR: [{ makerId: employeeId }, { makerId: null, ownerId: employeeId }] },
       select: { id: true, name: true, nextDueDate: true, leadDays: true },
     }),
+    prisma.dailyPlan.findUnique({ where: { employeeId_planDate: { employeeId, planDate: day } }, select: { eodSubmittedAt: true, planSubmittedAt: true, carriedAt: true } }),
   ]);
+  if (existing?.eodSubmittedAt) return 0;
+  const tasks = [...ordinary, ...compliance];
   const dueBills = bills.filter((b) => needsAction(billState(b, day)));
-  if (!tasks.length && !dueBills.length) return 0;
+  const carry = existing?.carriedAt || existing?.planSubmittedAt ? [] : await carryCandidates(employeeId, day);
+  if (!tasks.length && !dueBills.length && !carry.length) return 0;
   return prisma.$transaction(async (tx) => {
-    const plan = await tx.dailyPlan.upsert({
-      where: { employeeId_planDate: { employeeId: me, planDate: day } },
+    const { id: planId } = await tx.dailyPlan.upsert({
+      where: { employeeId_planDate: { employeeId, planDate: day } },
       update: {},
-      create: { organizationId: ctx.organization.id, employeeId: me, planDate: day },
-      include: { items: { select: { taskId: true, utilityBillId: true, billDueDate: true, sortOrder: true } } },
+      create: { organizationId, employeeId, planDate: day },
+      select: { id: true },
     });
+    // Two pages opened together, or a page and the scheduled call, wait for each other: no line twice.
+    await tx.$queryRaw`SELECT id FROM daily_plans WHERE id = ${planId}::uuid FOR UPDATE`;
+    const plan = await tx.dailyPlan.findUniqueOrThrow({ where: { id: planId }, include: { items: { select: { taskId: true, utilityBillId: true, billDueDate: true, sortOrder: true, carriedFromId: true } } } });
     if (plan.eodSubmittedAt) return 0;
     const have = new Set(plan.items.map((i) => i.taskId).filter(Boolean));
     const haveBill = new Set(plan.items.filter((i) => i.utilityBillId && i.billDueDate).map((i) => `${i.utilityBillId}|${toIsoDate(i.billDueDate!)}`));
-    const fresh = tasks.filter((t) => !have.has(t.id));
-    const freshBills = dueBills.filter((b) => !haveBill.has(`${b.id}|${toIsoDate(b.nextDueDate!)}`));
+    const haveOld = new Set(plan.items.map((i) => i.carriedFromId).filter(Boolean));
     let order = Math.max(0, ...plan.items.map((i) => i.sortOrder)) + 1;
     const origin = plan.planSubmittedAt ? "NEW" : "PLANNED";
-    for (const t of fresh) {
-      await tx.dailyPlanItem.create({
-        data: {
-          planId: plan.id, taskId: t.id, clientId: t.clientId, clientName: t.client?.tradeName ?? null, task: t.title,
-          expectedBy: t.dueAt ? dateOnly(isoDateInTz(t.dueAt, tz)) : null,
-          priority: taskPlanPriority(t),
-          origin, sortOrder: order++,
-        },
-      });
-    }
-    for (const b of freshBills) {
-      const overdue = b.nextDueDate! < day;
-      await tx.dailyPlanItem.create({
-        data: {
-          planId: plan.id, utilityBillId: b.id, billDueDate: b.nextDueDate,
-          task: `Pay utility bill: ${b.name}`, expectedBy: overdue ? day : b.nextDueDate,
-          priority: overdue || b.nextDueDate!.getTime() === day.getTime() ? "URGENT" : "HIGH",
-          origin, sortOrder: order++,
-        },
-      });
-    }
-    return fresh.length + freshBills.length;
-  });
+    const takeOld = !plan.carriedAt && !plan.planSubmittedAt;
+    const lines: Prisma.DailyPlanItemCreateManyInput[] = [
+      ...(takeOld ? carry.filter((c) => !haveOld.has(c.carriedFromId)) : []).map((c) => ({
+        planId, clientId: c.clientId, clientName: c.clientName, task: c.task, expectedBy: c.expectedBy ? dateOnly(c.expectedBy) : null,
+        priority: c.priority, origin: "CARRIED" as const, carriedFromId: c.carriedFromId, sortOrder: order++,
+      })),
+      ...tasks.filter((t) => !have.has(t.id)).map((t) => ({
+        planId, taskId: t.id, clientId: t.clientId, clientName: t.client?.tradeName ?? null, task: t.title,
+        expectedBy: t.dueAt ? dateOnly(isoDateInTz(t.dueAt, tz)) : null, priority: taskPlanPriority(t), origin, sortOrder: order++,
+      } as const)),
+      ...dueBills.filter((b) => !haveBill.has(`${b.id}|${toIsoDate(b.nextDueDate!)}`)).map((b) => {
+        const overdue = b.nextDueDate! < day;
+        return {
+          planId, utilityBillId: b.id, billDueDate: b.nextDueDate, task: `Pay utility bill: ${b.name}`, expectedBy: overdue ? day : b.nextDueDate,
+          priority: overdue || b.nextDueDate!.getTime() === day.getTime() ? "URGENT" : "HIGH", origin, sortOrder: order++,
+        } as const;
+      }),
+    ];
+    if (lines.length) await tx.dailyPlanItem.createMany({ data: lines });
+    if (takeOld) await tx.dailyPlan.update({ where: { id: planId }, data: { carriedAt: new Date() } });
+    return lines.length;
+  }, { timeout: 20_000 });
 }
 
 type TimerItem = { id: string; task: string; clientId: string | null; clientName: string | null; taskId: string | null; startedAt: Date | null };
@@ -211,4 +249,35 @@ export async function stopTodo(ctx: AppContext, itemId: string, done: boolean): 
   }
   const logged = minutes ? `${Math.floor(minutes / 60) ? `${Math.floor(minutes / 60)} h ` : ""}${minutes % 60} min added to your timesheet.` : "";
   return `${done ? "Marked Done." : "Paused."} ${logged}${extra}`.trim();
+}
+
+/** Most lines finished in one go from the to-do list. */
+export const MAX_BULK_DONE = 100;
+
+/**
+ * Finishes several of today's lines at once (one return filed for many clients). Task lines are started when
+ * needed and sent for review; a line that cannot be finished is left as it is and counted.
+ */
+export async function finishTodos(ctx: AppContext, itemIds: string[]): Promise<{ done: number; failed: number }> {
+  const today = todayDateOnly(ctx.organization.timezone);
+  let done = 0;
+  let failed = 0;
+  for (const id of itemIds.slice(0, MAX_BULK_DONE)) {
+    try {
+      const item = await myItem(ctx, id);
+      if (item.plan.planDate.getTime() !== today.getTime() || item.plan.eodSubmittedAt || item.utilityBillId) throw new BusinessRuleError("This line cannot be finished here.");
+      if (item.status !== "DONE") {
+        if (item.taskId) {
+          const task = await loadTaskForCtx(ctx, item.taskId);
+          if (task && (await taskActionsFor(ctx, task)).includes("start")) await performTaskAction(ctx, task.id, "start");
+        }
+        await stopTodo(ctx, id, true);
+      }
+      done++;
+    } catch (e) {
+      if (!(e instanceof BusinessRuleError)) console.error("to-do line not finished", id, e instanceof Error ? e.message : e);
+      failed++;
+    }
+  }
+  return { done, failed };
 }

@@ -1,3 +1,4 @@
+import { SearchBox } from "@/components/suggest-input";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ListChecks } from "lucide-react";
@@ -85,7 +86,7 @@ export default async function TrackersPage({ searchParams }: { searchParams: Pro
             <option value="">Everyone I can see</option>
             {owners.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
           </select>
-          <input name="q" defaultValue={f.q ?? ""} placeholder="Client, GSTIN or PAN" className={`${selectCls} w-56`} aria-label="Search client, GSTIN or PAN" />
+          <SearchBox key={f.q ?? ""} defaultValue={f.q ?? ""} placeholder="Client, GSTIN or PAN" ariaLabel="Search client, GSTIN or PAN" kinds={["clients"]} className="w-56" />
           <button className="h-10 rounded-md border border-line bg-surface px-4 text-sm hover:bg-subtle">Apply</button>
           {!f.month && <Link href={qs({ month: thisMonth })} className="text-xs text-muted hover:text-ink">This month only</Link>}
           {f.step && v.workflow && <Badge tone="info">Waiting at step {f.step}: {v.workflow.stages[f.step - 1]?.name} · <Link href={qs({ step: undefined })} className="underline">show all steps</Link></Badge>}
@@ -95,7 +96,7 @@ export default async function TrackersPage({ searchParams }: { searchParams: Pro
           {(["done", "working", "overdue", "todo", "na"] as CellState[]).map((c) => <span key={c} className="inline-flex items-center gap-1"><span className={clsx("grid size-4 place-items-center rounded text-[10px]", CELL_CLS[c])}>{CELL_MARK[c]}</span>{CELL_LABELS[c]}</span>)}
         </div>
         {v.total === 0 ? (
-          <EmptyState kind="documents" title="Nothing to track here yet">Tasks with these work steps appear here as soon as they are created — automatically from the compliance rules (each client&apos;s first task date), or when a task is given the steps.</EmptyState>
+          <EmptyState kind="documents" title="Nothing to track here yet">Tasks with these work steps appear here as soon as they are created — automatically from the compliances ticked for each client, or when a task is given the steps.</EmptyState>
         ) : v.groups.every((g) => g.rows.length === 0) ? (
           <EmptyState kind="documents" title="Nothing matches">Try another filter.</EmptyState>
         ) : v.groups.filter((g) => g.rows.length).map((g) => (

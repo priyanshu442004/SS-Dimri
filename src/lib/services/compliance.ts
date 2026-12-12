@@ -11,7 +11,7 @@ import type { AppContext } from "@/lib/session";
 import { inLine, seesFirm } from "@/lib/hierarchy";
 import { clientScope } from "./clients";
 import { audit } from "./audit";
-import { notifyEmployees, notifyRoles } from "./notifications";
+import { NoticeBatch } from "./notice-batch";
 
 /**
  * Rows the caller may see (hierarchy rule, client 4 Dec 2026: "only what is related to them"): the owner /
@@ -213,48 +213,44 @@ export async function deliverComplianceNotices(organizationId: string) {
     take: 300,
     include: { client: { select: { tradeName: true } } },
   });
-  for (const e of open) {
-    const who = e.client?.tradeName ?? "the firm";
-    const link = e.taskId ? `/app/tasks/${e.taskId}` : `/app/compliances?tab=tracker&dept=${encodeURIComponent(e.department)}`;
-    if (e.internalDueDate) {
-      // Rows of the compliance rules (sheet, point 5): remind the maker 2 days before the internal due
-      // date; escalate to the final reviewer (HOD) — or the owner / administrators — after the statutory date.
-      const toInternal = daysRemaining(e.internalDueDate, today);
-      const pastDue = -daysRemaining(e.dueDate, today);
-      if (!e.reminderSentAt && toInternal <= 2) {
-        await prisma.$transaction(async (tx) => {
-          const claimed = await tx.complianceEntry.updateMany({ where: { id: e.id, reminderSentAt: null }, data: { reminderSentAt: new Date() } });
-          if (claimed.count !== 1 || !e.responsibleEmployeeId) return;
-          const when = toInternal < 0 ? `internal due date passed ${-toInternal} day${toInternal === -1 ? "" : "s"} ago` : toInternal === 0 ? "internal due today" : `internal due in ${toInternal} day${toInternal === 1 ? "" : "s"}`;
-          await notifyEmployees(tx, organizationId, [e.responsibleEmployeeId], { type: "compliance.reminder", title: `${e.complianceType} for ${who}: ${when}`, body: `Statutory due date ${formatDate(e.dueDate)}`, link });
-        });
+  // Claimed one by one (never twice), told once per person.
+  const batch = new NoticeBatch();
+  try {
+    for (const e of open) {
+      const who = e.client?.tradeName ?? "the firm";
+      const link = e.taskId ? `/app/tasks/${e.taskId}` : `/app/compliances?tab=tracker&dept=${encodeURIComponent(e.department)}`;
+      if (e.internalDueDate) {
+        // Rows of the compliance rules (sheet, point 5): remind the maker 2 days before the internal due
+        // date; escalate to the final reviewer (HOD) — or the owner / administrators — after the statutory date.
+        const toInternal = daysRemaining(e.internalDueDate, today);
+        const pastDue = -daysRemaining(e.dueDate, today);
+        if (!e.reminderSentAt && toInternal <= 2) {
+          const claimed = await prisma.complianceEntry.updateMany({ where: { id: e.id, reminderSentAt: null }, data: { reminderSentAt: new Date() } });
+          if (claimed.count === 1 && e.responsibleEmployeeId) {
+            const when = toInternal < 0 ? `internal due date passed ${-toInternal} day${toInternal === -1 ? "" : "s"} ago` : toInternal === 0 ? "internal due today" : `internal due in ${toInternal} day${toInternal === 1 ? "" : "s"}`;
+            batch.add(e.responsibleEmployeeId, { type: "compliance.reminder", title: `${e.complianceType} for ${who}: ${when}`, body: `Statutory due date ${formatDate(e.dueDate)}`, link });
+          }
+        }
+        if (!e.escalatedAt && pastDue > 0) {
+          const claimed = await prisma.complianceEntry.updateMany({ where: { id: e.id, escalatedAt: null }, data: { escalatedAt: new Date() } });
+          if (claimed.count === 1) batch.add(e.reviewerEmployeeId ?? null, { type: "compliance.escalated", title: `Escalated: ${e.complianceType} for ${who} is past its statutory due date (${formatDate(e.dueDate)})`, link });
+        }
+        continue;
       }
-      if (!e.escalatedAt && pastDue > 0) {
-        await prisma.$transaction(async (tx) => {
-          const claimed = await tx.complianceEntry.updateMany({ where: { id: e.id, escalatedAt: null }, data: { escalatedAt: new Date() } });
-          if (claimed.count !== 1) return;
-          const note = { type: "compliance.escalated", title: `Escalated: ${e.complianceType} for ${who} is past its statutory due date (${formatDate(e.dueDate)})`, link };
-          if (e.reviewerEmployeeId) await notifyEmployees(tx, organizationId, [e.reviewerEmployeeId], note);
-          else await notifyRoles(tx, organizationId, ["OWNER", "ADMIN"], note);
-        });
+      const days = daysRemaining(e.dueDate, today);
+      const when = days < 0 ? `overdue by ${-days} ${days === -1 ? "day" : "days"}` : days === 0 ? "due today" : `due in ${days} ${days === 1 ? "day" : "days"}`;
+      if (!e.reminderSentAt && days <= e.reminderLeadDays) {
+        const claimed = await prisma.complianceEntry.updateMany({ where: { id: e.id, reminderSentAt: null }, data: { reminderSentAt: new Date() } });
+        if (claimed.count === 1 && e.responsibleEmployeeId) batch.add(e.responsibleEmployeeId, { type: "compliance.reminder", title: `${e.complianceType} for ${who}: ${when}`, link: `/app/compliances?tab=tracker&dept=${encodeURIComponent(e.department)}` });
       }
-      continue;
+      if (!e.escalatedAt && days <= ESCALATION_DAYS && complianceStatus(e, today) !== "COMPLETED") {
+        const claimed = await prisma.complianceEntry.updateMany({ where: { id: e.id, escalatedAt: null }, data: { escalatedAt: new Date() } });
+        if (claimed.count === 1) batch.add(null, { type: "compliance.escalated", title: `Escalated: ${e.complianceType} for ${who}, ${when}`, link: `/app/compliances?tab=tracker&dept=${encodeURIComponent(e.department)}` });
+      }
     }
-    const days = daysRemaining(e.dueDate, today);
-    const when = days < 0 ? `overdue by ${-days} ${days === -1 ? "day" : "days"}` : days === 0 ? "due today" : `due in ${days} ${days === 1 ? "day" : "days"}`;
-    if (!e.reminderSentAt && days <= e.reminderLeadDays) {
-      await prisma.$transaction(async (tx) => {
-        const claimed = await tx.complianceEntry.updateMany({ where: { id: e.id, reminderSentAt: null }, data: { reminderSentAt: new Date() } });
-        if (claimed.count !== 1 || !e.responsibleEmployeeId) return;
-        await notifyEmployees(tx, organizationId, [e.responsibleEmployeeId], { type: "compliance.reminder", title: `${e.complianceType} for ${who}: ${when}`, link: `/app/compliances?tab=tracker&dept=${encodeURIComponent(e.department)}` });
-      });
-    }
-    if (!e.escalatedAt && days <= ESCALATION_DAYS && complianceStatus(e, today) !== "COMPLETED") {
-      await prisma.$transaction(async (tx) => {
-        const claimed = await tx.complianceEntry.updateMany({ where: { id: e.id, escalatedAt: null }, data: { escalatedAt: new Date() } });
-        if (claimed.count !== 1) return;
-        await notifyRoles(tx, organizationId, ["OWNER", "ADMIN"], { type: "compliance.escalated", title: `Escalated: ${e.complianceType} for ${who}, ${when}`, link: `/app/compliances?tab=tracker&dept=${encodeURIComponent(e.department)}` });
-      });
-    }
+  } finally {
+    await batch.send(organizationId, (type, n) => type === "compliance.reminder"
+      ? { title: `${n} compliances coming due: work on them now`, link: "/app/compliances/due" }
+      : { title: `Escalated: ${n} compliances past their statutory due date`, link: "/app/compliances/due?status=overdue" });
   }
 }

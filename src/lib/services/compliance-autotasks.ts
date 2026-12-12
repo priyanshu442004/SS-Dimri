@@ -3,45 +3,58 @@ import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { addDays, formatDate, hhmmToMinutes, todayDateOnly, toIsoDate, zonedDateTime } from "@/lib/dates";
 import { defaultAuthority, normalizeFrequency } from "@/lib/domain/compliance";
-import { planOccurrences, type Occurrence } from "@/lib/domain/compliance-schedule";
+import { automaticWithoutDate, lateInternalDue, planOccurrences, type Occurrence } from "@/lib/domain/compliance-schedule";
 import { resolveComplianceTeam, type TeamAllocationLite } from "@/lib/domain/compliance-team";
 import { workflowFor } from "@/lib/domain/compliance-workflows";
 import { extensionMap, holidaySet, loadRules, stateCodeOf, type EffectiveRule } from "./compliance-rules";
 import { notifyEmployees, notifyRoles } from "./notifications";
 
 // Automatic compliance tasks (sheet "How ERP should use this"):
-//  1. only the compliances chosen for a client, and only once a date is entered for it;
+//  1. only the compliances chosen for a client. A first task date is optional since 12 Dec 2026: without one the
+//     rule's own dates are followed (AGM / event / optional rules still wait for their date);
 //  2. on the task date one task per client + compliance + period, never twice (a row added by hand for the
 //     same period counts);
 //  3. to the client's team (maker / checker / final reviewer), else to the "if not allocated" person, with a
 //     warning to allocate;
 //  4. carrying the compliance's work steps; it shows in the compliance tracker from the day it is created.
-// Runs from the 15-minute cron and after page loads (at most once a minute per firm), and at once for a
-// client whose compliances were just saved. Periods already past their due date when the date was entered
-// are not created.
+// Runs from the 15-minute cron and after page loads, and at once for a client whose compliances were just
+// saved. Periods already past their due date (when the date was entered, or today without one) are not created.
+// People get one notification per run, however many tasks they received.
 
 const BATCH_MS = 25_000;
+/** The cron has no page waiting for it. */
+const CRON_BATCH_MS = 90_000;
+/** Tasks written at the same time. */
+const PARALLEL = 4;
+/** Page loads look for new tasks again after this long once nothing was left to create. */
+const IDLE_INTERVAL_SECONDS = 600;
+/** Days past the rule's lead time that a due date is looked for, without a first task date. */
+const LOOK_AHEAD_MARGIN = 40;
 const running = new Set<string>();
-const lastRun = new Map<string, number>();
+const lastRun = new Map<string, { at: number; pending: number }>();
 
 export type GenerateResult = { created: number; unallocated: number; pending: number };
 
-/** Run for a firm unless it ran in the last `minIntervalSeconds` (or is running in this process). */
+/** Run for a firm unless it ran in the last `minIntervalSeconds` (longer when all was done), or is running in this process. */
 export async function generateIfDue(organizationId: string, minIntervalSeconds = 60): Promise<GenerateResult | null> {
-  const last = lastRun.get(organizationId) ?? 0;
-  if (running.has(organizationId) || Date.now() - last < minIntervalSeconds * 1000) return null;
+  const last = lastRun.get(organizationId);
+  const wait = last && !last.pending ? Math.max(minIntervalSeconds, IDLE_INTERVAL_SECONDS) : minIntervalSeconds;
+  if (running.has(organizationId) || (last && Date.now() - last.at < wait * 1000)) return null;
   return generateComplianceTasks(organizationId);
 }
 
-export async function generateComplianceTasks(organizationId: string, opts: { clientId?: string } = {}): Promise<GenerateResult> {
+export async function generateComplianceTasks(organizationId: string, opts: { clientId?: string; batchMs?: number } = {}): Promise<GenerateResult> {
   const lockKey = opts.clientId ? `${organizationId}:${opts.clientId}` : organizationId;
   if (running.has(lockKey)) return { created: 0, unallocated: 0, pending: 0 };
   running.add(lockKey);
+  let pending = 0;
   try {
-    return await run(organizationId, opts.clientId);
+    const r = await run(organizationId, opts.batchMs ?? BATCH_MS, opts.clientId);
+    pending = r.pending;
+    return r;
   } finally {
     running.delete(lockKey);
-    if (!opts.clientId) lastRun.set(organizationId, Date.now());
+    if (!opts.clientId) lastRun.set(organizationId, { at: Date.now(), pending });
   }
 }
 
@@ -50,7 +63,7 @@ type LinkRow = Awaited<ReturnType<typeof loadLinks>>[number];
 
 function loadLinks(organizationId: string, clientId?: string) {
   return prisma.clientCompliance.findMany({
-    where: { startDate: { not: null }, client: { organizationId, status: "ACTIVE", ...(clientId ? { id: clientId } : {}) }, item: { schedule: { not: Prisma.DbNull }, isActive: true } },
+    where: { client: { organizationId, status: "ACTIVE", ...(clientId ? { id: clientId } : {}) }, item: { schedule: { not: Prisma.DbNull }, isActive: true } },
     select: {
       id: true, clientId: true, complianceItemId: true, startDate: true, scheduledOn: true, makerEmployeeId: true, checkerEmployeeId: true, reviewerEmployeeId: true,
       client: { select: { tradeName: true, gstRegistrations: { orderBy: { createdAt: "asc" }, select: { gstin: true } } } },
@@ -58,7 +71,7 @@ function loadLinks(organizationId: string, clientId?: string) {
   });
 }
 
-async function run(organizationId: string, clientId?: string): Promise<GenerateResult> {
+async function run(organizationId: string, batchMs: number, clientId?: string): Promise<GenerateResult> {
   const started = Date.now();
   const org = await prisma.organization.findUnique({ where: { id: organizationId }, select: { timezone: true, attendancePolicy: { select: { officeStart: true, officeEnd: true } } } });
   if (!org) return { created: 0, unallocated: 0, pending: 0 };
@@ -69,15 +82,21 @@ async function run(organizationId: string, clientId?: string): Promise<GenerateR
   const [rules, holidays, extensions] = await Promise.all([loadRules(organizationId), holidaySet(organizationId), extensionMap(organizationId)]);
 
   // Occurrences whose task date has come, due on or after the day the date was entered.
+  // Without a date, the same rule gives every client (of the same GST state) the same dates: worked out once.
   const candidates: Candidate[] = [];
+  const byRule = new Map<string, Occurrence[]>();
   for (const link of links) {
     const rule = rules.get(link.complianceItemId);
     if (!rule?.schedule || !rule.autoTasks || rule.isFirmOnly) continue;
-    const from = link.scheduledOn ?? link.startDate!;
-    const occ = planOccurrences(
-      { schedule: rule.schedule, startDate: link.startDate, leadDays: rule.leadDays, internalDays: rule.internalDays, holidays, stateCode: stateCodeOf(link.client), extensions: extensions.get(rule.itemId) },
-      from, addDays(today, 800),
-    );
+    const input = { schedule: rule.schedule, startDate: link.startDate, leadDays: rule.leadDays, internalDays: rule.internalDays, holidays, stateCode: stateCodeOf(link.client), extensions: extensions.get(rule.itemId) };
+    let occ: Occurrence[];
+    if (link.startDate) occ = planOccurrences(input, link.scheduledOn ?? link.startDate, addDays(today, 800));
+    else {
+      if (!automaticWithoutDate(rule.schedule, rule.isOptional)) continue;
+      const k = `${rule.itemId}|${input.stateCode ?? ""}`;
+      occ = byRule.get(k) ?? planOccurrences({ ...input, automatic: true }, today, addDays(today, rule.leadDays + LOOK_AHEAD_MARGIN)).map((o) => ({ ...o, internalDue: o.taskDate < today ? lateInternalDue(o, today, holidays) : o.internalDue }));
+      byRule.set(k, occ);
+    }
     for (const o of occ) if (o.taskDate <= today) candidates.push({ link, rule, occ: o });
   }
   if (!candidates.length) return { created: 0, unallocated: 0, pending: 0 };
@@ -96,26 +115,68 @@ async function run(organizationId: string, clientId?: string): Promise<GenerateR
   const teams = await teamsOf(organizationId, [...new Set(todo.map((c) => c.link.clientId))], today);
   const officeStart = hhmmToMinutes(org.attendancePolicy?.officeStart ?? "09:30");
   const officeEnd = hhmmToMinutes(org.attendancePolicy?.officeEnd ?? "18:30");
-  let created = 0;
-  let unallocated = 0;
-  const warned = new Set<string>();
-  for (const c of todo) {
-    if (!clientId && Date.now() - started > BATCH_MS) break;
-    const team = resolveComplianceTeam(teams.get(c.link.clientId) ?? [], c.rule.department, { makerId: c.link.makerEmployeeId, checkerId: c.link.checkerEmployeeId, reviewerId: c.link.reviewerEmployeeId }, c.rule.fallbackId);
-    try {
-      await createOne(organizationId, c, team, { tz, today, officeStart, officeEnd, warnAdmins: !warned.has(c.link.clientId) });
-      created++;
-      if (team.unallocated) {
-        unallocated++;
-        warned.add(c.link.clientId);
+  const made: Made[] = [];
+  try {
+    for (let i = 0; i < todo.length; i += PARALLEL) {
+      if (!clientId && Date.now() - started > batchMs) break;
+      const results = await Promise.allSettled(todo.slice(i, i + PARALLEL).map(async (c): Promise<Made> => {
+        const team = resolveComplianceTeam(teams.get(c.link.clientId) ?? [], c.rule.department, { makerId: c.link.makerEmployeeId, checkerId: c.link.checkerEmployeeId, reviewerId: c.link.reviewerEmployeeId }, c.rule.fallbackId);
+        return { ...c, team, ...(await createOne(organizationId, c, team, { tz, today, officeStart, officeEnd })) };
+      }));
+      for (const r of results) {
+        if (r.status === "fulfilled") made.push(r.value);
+        // Created at the same moment by another run: the unique period key stopped the duplicate.
+        else if (!(r.reason instanceof Prisma.PrismaClientKnownRequestError && r.reason.code === "P2002")) throw r.reason;
       }
-    } catch (e) {
-      // Created at the same moment by another run: the unique period key stopped the duplicate.
-      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") continue;
-      throw e;
     }
+  } finally {
+    await tellPeople(organizationId, made);
   }
-  return { created, unallocated, pending: todo.length - created };
+  return { created: made.length, unallocated: made.filter((m) => m.team.unallocated).length, pending: todo.length - made.length };
+}
+
+type Made = Candidate & { team: ReturnType<typeof resolveComplianceTeam>; taskId: string; title: string };
+
+/** One notification per person for everything this run gave them, and one to the administrators for clients without a team. */
+async function tellPeople(organizationId: string, made: Made[]) {
+  if (!made.length) return;
+  const byPerson = new Map<string, Made[]>();
+  for (const m of made) for (const id of new Set([m.team.makerId, m.team.checkerId])) if (id) byPerson.set(id, [...(byPerson.get(id) ?? []), m]);
+  const loose = made.filter((m) => m.team.unallocated);
+  await prisma.$transaction(async (tx) => {
+    for (const [employeeId, mine] of byPerson) await notifyEmployees(tx, organizationId, [employeeId], assignedNote(mine, employeeId));
+    if (loose.length) await notifyRoles(tx, organizationId, ["OWNER", "ADMIN"], unallocatedNote(loose));
+  }, { timeout: 30_000 });
+}
+
+function assignedNote(mine: Made[], employeeId: string) {
+  const type = "task.assigned";
+  if (mine.length === 1) {
+    const [m] = mine;
+    return { type, title: `New compliance task: ${m.title} — ${m.link.client.tradeName}`, body: `Internal due ${formatDate(m.occ.internalDue)} · statutory due ${formatDate(m.occ.due)}`, link: `/app/tasks/${m.taskId}` };
+  }
+  const toDo = mine.filter((m) => m.team.makerId === employeeId).length;
+  const toCheck = mine.length - toDo;
+  return {
+    type, title: `${mine.length} new compliance tasks${toDo && toCheck ? ` (${toDo} to do, ${toCheck} to check)` : toCheck ? " to check" : " in your to-do list"}`,
+    body: countsByTitle(mine), link: toDo ? "/app/timesheet?tab=plan" : "/app/tasks",
+  };
+}
+
+function unallocatedNote(loose: Made[]) {
+  const type = "compliance.unallocated";
+  const body = "Allocate a team to each client so its compliance tasks reach the right people.";
+  const clients = new Map(loose.map((m) => [m.link.clientId, m.link.client.tradeName]));
+  if (clients.size === 1) return { type, title: `No team for ${loose[0].link.client.tradeName}: ${loose.length === 1 ? loose[0].title : `${loose.length} compliance tasks`} went to ${loose[0].rule.fallbackName ?? "nobody"}`, body, link: `/app/clients/${loose[0].link.clientId}` };
+  const names = [...clients.values()];
+  return { type, title: `${clients.size} clients have no team: ${loose.length} compliance tasks went to the "if not allocated" person`, body: `${body} ${names.slice(0, 10).join(", ")}${names.length > 10 ? ` and ${names.length - 10} more` : ""}`, link: "/app/allocations/report" };
+}
+
+/** "Advance tax · 15 Dec × 29 · GSTR-3B · Nov-2026 × 12" */
+function countsByTitle(mine: Made[]) {
+  const n = new Map<string, number>();
+  for (const m of mine) n.set(m.title, (n.get(m.title) ?? 0) + 1);
+  return [...n].sort((a, b) => b[1] - a[1]).map(([t, c]) => `${t} × ${c}`).join(" · ");
 }
 
 /** Current team allocations of these clients (approved, not exited employees). */
@@ -140,8 +201,8 @@ async function createOne(
   organizationId: string,
   { link, rule, occ }: Candidate,
   team: ReturnType<typeof resolveComplianceTeam>,
-  o: { tz: string; today: Date; officeStart: number; officeEnd: number; warnAdmins: boolean },
-) {
+  o: { tz: string; today: Date; officeStart: number; officeEnd: number },
+): Promise<{ taskId: string; title: string }> {
   const wf = workflowFor(rule.workflowCode);
   const gstins = link.client.gstRegistrations.map((g) => g.gstin);
   const title = `${rule.name} · ${occ.label}`;
@@ -157,7 +218,7 @@ async function createOne(
   const startAt = zonedDateTime(toIsoDate(occ.taskDate < o.today ? o.today : occ.taskDate), o.officeStart, o.tz);
   const dueAt = zonedDateTime(toIsoDate(occ.internalDue), o.officeEnd, o.tz);
 
-  await prisma.$transaction(async (tx) => {
+  return prisma.$transaction(async (tx) => {
     const task = await tx.task.create({
       data: {
         organizationId, clientId: link.clientId, title, description,
@@ -180,23 +241,14 @@ async function createOne(
         reminderLeadDays: rule.internalDays + 2, periodKey: occ.key, periodLabel: occ.label, taskId: task.id, autoCreated: true, unallocated: team.unallocated,
       },
     });
-    const note = { type: "task.assigned", title: `New compliance task: ${title} — ${link.client.tradeName}`, body: `Internal due ${formatDate(occ.internalDue)} · statutory due ${formatDate(occ.due)}`, link: `/app/tasks/${task.id}` };
-    await notifyEmployees(tx, organizationId, [team.makerId, team.checkerId].filter((x): x is string => !!x), note);
-    if (team.unallocated && o.warnAdmins) {
-      await notifyRoles(tx, organizationId, ["OWNER", "ADMIN"], {
-        type: "compliance.unallocated",
-        title: `No team for ${link.client.tradeName}: ${title} went to ${rule.fallbackName ?? "nobody"}`,
-        body: "Allocate a team to this client so its compliance tasks reach the right people.",
-        link: `/app/clients/${link.clientId}`,
-      });
-    }
+    return { taskId: task.id, title };
   }, { timeout: 20_000 });
 }
 
 /** Every firm (cron): create what is due. */
 export async function generateForAllFirms() {
-  const firms = await prisma.organization.findMany({ where: { clients: { some: { compliances: { some: { startDate: { not: null } } } } } }, select: { id: true } });
+  const firms = await prisma.organization.findMany({ where: { clients: { some: { compliances: { some: {} } } } }, select: { id: true } });
   const out: Record<string, GenerateResult> = {};
-  for (const f of firms) out[f.id] = await generateComplianceTasks(f.id);
+  for (const f of firms) out[f.id] = await generateComplianceTasks(f.id, { batchMs: CRON_BATCH_MS });
   return out;
 }

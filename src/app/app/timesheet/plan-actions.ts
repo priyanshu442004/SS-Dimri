@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { BusinessRuleError, safeAction, type ActionState } from "@/lib/actions";
 import { actionContext } from "@/lib/session";
 import { escalateEod, leadReviewPlan, parseLines, saveMyEod, saveMyPlan } from "@/lib/services/daily-plans";
-import { startTodo, stopTodo } from "@/lib/services/plan-timer";
+import { finishTodos, startTodo, stopTodo } from "@/lib/services/plan-timer";
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const checkDate = (d: string) => {
@@ -87,5 +87,17 @@ export async function stopTodoAction(itemId: string, done: boolean): Promise<Act
     revalidatePath("/app/timesheet");
     revalidatePath("/app/tasks");
     return { ok: true, message };
+  });
+}
+
+/** To-do list: several lines of one compliance finished at once (tasks go for review). */
+export async function finishTodosAction(itemIds: string[]): Promise<ActionState> {
+  return safeAction(async () => {
+    const ctx = await actionContext("timesheet.fill_own");
+    const r = await finishTodos(ctx, itemIds);
+    revalidatePath("/app/timesheet");
+    revalidatePath("/app/tasks");
+    if (!r.done) return { ok: false, message: "None of these lines could be finished. Open them one by one." };
+    return { ok: true, message: `${r.done} line${r.done === 1 ? "" : "s"} marked done${r.failed ? `; ${r.failed} could not be (open them one by one)` : ""}. Tasks are sent for review.` };
   });
 }

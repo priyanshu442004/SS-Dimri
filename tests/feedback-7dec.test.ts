@@ -93,12 +93,12 @@ describe("multi-value filters", () => {
     const back = parseClientFilters(queryRecord(`https://x.test/${clientFiltersQuery(f)}`));
     expect(back).toEqual(f);
   });
-  it("clients: hidden clients are left out of the list", () => {
+  it("clients: hidden clients are left out of the list", async () => {
     const ctx = { organization: { id: "org" }, role: "OWNER", grantedCapabilities: [], hiddenClientIds: [C], user: { id: "u" }, employee: null } as unknown as AppContext;
-    const where = clientListWhere(ctx, parseClientFilters({}));
+    const where = await clientListWhere(ctx, parseClientFilters({}));
     expect(JSON.stringify(where)).toContain(C);
   });
-  it("allocations: several clients and people; status defaults to current, none ticked = all", () => {
+  it("allocations: several clients and people; status defaults to current, none ticked = all", async () => {
     const f = parseAllocationFilters({ client: [A, B], person: C, freq: ["WEEKLY", "nope"] });
     expect(f.client).toEqual([A, B]);
     expect(f.person).toEqual([C]);
@@ -106,7 +106,7 @@ describe("multi-value filters", () => {
     expect(parseAllocationFilters({ status: "all" }).status).toEqual([]);
     expect(parseAllocationFilters({ status: "current" }).status).toEqual(["ACTIVE", "PLANNED"]);
     expect(parseAllocationFilters({ status: ["ENDED", "ACTIVE"] }).status).toEqual(["ENDED", "ACTIVE"]);
-    const w = allocationWhere("org", parseAllocationFilters({ status: "all" }));
+    const w = await allocationWhere("org", parseAllocationFilters({ status: "all" }));
     expect(w.status).toEqual({ not: "CANCELLED" });
     const again = parseAllocationFilters(queryRecord(`https://x.test/${filtersQuery({ ...f, status: [] })}`));
     expect(again.client).toEqual([A, B]);

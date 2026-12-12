@@ -1,3 +1,5 @@
+import { filterItems } from "@/lib/domain/search-match";
+import { SearchBox } from "@/components/suggest-input";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { clsx } from "clsx";
@@ -23,7 +25,7 @@ export default async function AccessPage({ searchParams }: { searchParams: Promi
   const all = [...roles, ...teams, ...people];
   const current = all.find((s) => s.kind === picked.kind && s.key === picked.key) ?? roles[2];
   const rule = await accessRule(ctx, current.kind, current.key);
-  const q = typeof sp.q === "string" ? sp.q.trim().toLowerCase() : "";
+  const q = typeof sp.q === "string" ? sp.q.trim() : "";
   const active = all.filter((s) => s.hiddenEmployees || s.hiddenClients);
 
   return (
@@ -39,10 +41,10 @@ export default async function AccessPage({ searchParams }: { searchParams: Promi
             <h2 className="flex items-center gap-2 border-b border-line px-3 py-2 text-xs font-semibold uppercase tracking-wide text-muted [&_svg]:size-3.5"><UserRound />By person</h2>
             <form className="border-b border-line p-2" role="search">
               <input type="hidden" name="kind" value={current.kind} /><input type="hidden" name="key" value={current.key} />
-              <input name="q" defaultValue={q} placeholder="Find a person" aria-label="Find a person" className="h-8 w-full rounded-md border border-line bg-surface px-2 text-sm" />
+              <SearchBox key={q} defaultValue={q} placeholder="Find a person" ariaLabel="Find a person" options={people.map((p) => ({ id: p.key, label: p.label }))} className="w-full" inputClassName="h-8 w-full rounded-md border border-line bg-surface px-2 text-sm" />
             </form>
             <ul className="max-h-72 overflow-y-auto p-1">
-              {people.filter((p) => !q || p.label.toLowerCase().includes(q)).map((s) => <ScopeLink key={s.key} s={s} current={current} />)}
+              {filterItems(people, q, (p) => p.label).map((s) => <ScopeLink key={s.key} s={s} current={current} />)}
             </ul>
           </div>
         </nav>

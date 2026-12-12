@@ -1,6 +1,7 @@
 import "server-only";
 import { z } from "zod";
 import type { Prisma } from "@/generated/prisma/client";
+import { clientNameWhere } from "./text-search";
 import { prisma } from "@/lib/db";
 import { BusinessRuleError, zCheckbox, zIsoDate, zOptionalText } from "@/lib/actions";
 import { addDays, dateOnly, formatDate, hhmmToMinutes, todayDateOnly, toIsoDate, zonedDateTime } from "@/lib/dates";
@@ -47,7 +48,6 @@ export function reminderQuery(f: ReminderFilters, extra: Record<string, string> 
 
 
 const person = (e: { firstName: string; lastName: string | null } | null) => (e ? `${e.firstName} ${e.lastName ?? ""}`.trim() : "—");
-const clientText = (q: string): Prisma.ClientWhereInput => ({ OR: [{ tradeName: { contains: q, mode: "insensitive" } }, { clientCode: { contains: q, mode: "insensitive" } }] });
 
 export type DueRow = { kind: "Compliance" | "Notice reply"; id: string; due: Date; daysLeft: number; client: string; clientId: string | null; item: string; department: string; responsible: string; href: string };
 
@@ -57,13 +57,13 @@ export async function dueDateReport(ctx: AppContext, f: ReminderFilters) {
   const until = addDays(today, f.days);
   const [entries, notices] = await Promise.all([
     prisma.complianceEntry.findMany({
-      where: { AND: [complianceScope(ctx), { actionTaken: false, dueDate: { lte: until } }, f.dept ? { department: f.dept } : {}, f.q ? { client: clientText(f.q) } : {}] },
+      where: { AND: [complianceScope(ctx), { actionTaken: false, dueDate: { lte: until } }, f.dept ? { department: f.dept } : {}, f.q ? { client: await clientNameWhere(ctx.organization.id, f.q) } : {}] },
       orderBy: { dueDate: "asc" },
       take: 2000,
       select: { id: true, dueDate: true, complianceType: true, department: true, clientId: true, client: { select: { tradeName: true } }, responsible: { select: { firstName: true, lastName: true } } },
     }),
     prisma.clientNotice.findMany({
-      where: { AND: [noticeScope(ctx), { status: "OPEN", replyDueDate: { lte: until } }, f.dept ? { department: f.dept } : {}, f.q ? { client: clientText(f.q) } : {}] },
+      where: { AND: [noticeScope(ctx), { status: "OPEN", replyDueDate: { lte: until } }, f.dept ? { department: f.dept } : {}, f.q ? { client: await clientNameWhere(ctx.organization.id, f.q) } : {}] },
       orderBy: { replyDueDate: "asc" },
       take: 1000,
       select: { id: true, replyDueDate: true, department: true, section: true, reference: true, clientId: true, client: { select: { tradeName: true } }, responsible: { select: { firstName: true, lastName: true } } },
@@ -81,7 +81,7 @@ export async function pendingComplianceReport(ctx: AppContext, f: ReminderFilter
   const today = todayDateOnly(ctx.organization.timezone);
   const until = addDays(today, f.days);
   const entries = await prisma.complianceEntry.findMany({
-    where: { AND: [complianceScope(ctx), { actionTaken: false, dueDate: { lte: until } }, f.dept ? { department: f.dept } : {}, f.q ? { client: clientText(f.q) } : {}] },
+    where: { AND: [complianceScope(ctx), { actionTaken: false, dueDate: { lte: until } }, f.dept ? { department: f.dept } : {}, f.q ? { client: await clientNameWhere(ctx.organization.id, f.q) } : {}] },
     orderBy: { dueDate: "asc" },
     take: 5000,
     select: { id: true, dueDate: true, complianceType: true, department: true, clientId: true, client: { select: { tradeName: true, clientCode: true } }, responsible: { select: { firstName: true, lastName: true } } },
@@ -101,7 +101,7 @@ export async function pendingComplianceReport(ctx: AppContext, f: ReminderFilter
 
 export async function noticeList(ctx: AppContext, f: ReminderFilters) {
   return prisma.clientNotice.findMany({
-    where: { AND: [noticeScope(ctx), f.status === "all" ? {} : { status: f.status }, f.dept ? { department: f.dept } : {}, f.q ? { client: clientText(f.q) } : {}] },
+    where: { AND: [noticeScope(ctx), f.status === "all" ? {} : { status: f.status }, f.dept ? { department: f.dept } : {}, f.q ? { client: await clientNameWhere(ctx.organization.id, f.q) } : {}] },
     orderBy: [{ status: "asc" }, { replyDueDate: "asc" }],
     take: 500,
     include: { client: { select: { id: true, tradeName: true } }, responsible: { select: { firstName: true, lastName: true } } },

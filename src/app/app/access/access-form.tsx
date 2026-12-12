@@ -1,5 +1,6 @@
 "use client";
 
+import { filterItems } from "@/lib/domain/search-match";
 import { useState } from "react";
 import { clsx } from "clsx";
 import { Search } from "lucide-react";
@@ -21,8 +22,8 @@ function Picker({ title, noun, modeName, showName, items, initialHidden, initial
   // Ticked = may see it. A manual selection already saved opens as it was; a new one starts empty.
   const [picked, setPicked] = useState<Set<string>>(() => (initialManual ? new Set(items.filter((i) => !initialHidden.includes(i.id)).map((i) => i.id)) : new Set()));
   const [q, setQ] = useState("");
-  const needle = q.trim().toLowerCase();
-  const shown = items.filter((i) => !needle || i.label.toLowerCase().includes(needle) || i.hint.toLowerCase().includes(needle));
+  const needle = q.trim();
+  const shown = filterItems(items, q, (i) => `${i.label} ${i.hint}`);
   const update = (fn: (s: Set<string>) => void) => { const s = new Set(picked); fn(s); setPicked(s); };
   // Only the ticked ones are sent; everything else in the firm is hidden from them.
   const show = mode === "MANUAL" ? [...picked] : [];

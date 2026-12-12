@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { SuggestField } from "@/components/suggest-input";
 import { ActionForm, SelectField, SubmitButton, TextField, type FormState } from "@/components/form";
 
 type Act = (p: FormState, fd: FormData) => Promise<FormState>;
@@ -38,7 +39,7 @@ export function RuleSettingsForm({ action, name, defaults, people, hint }: {
 export function BulkStartForm({ action, suggested, pending }: { action: Act; suggested: string; pending: number }) {
   return (
     <ActionForm action={action} className="flex flex-wrap items-end gap-2 space-y-0">
-      <label className="text-xs"><span className="mb-0.5 block text-muted">First task date for the {pending} client{pending === 1 ? "" : "s"} without one</span>
+      <label className="text-xs"><span className="mb-0.5 block text-muted">Start on another day: first task date for the {pending} client{pending === 1 ? "" : "s"} without one</span>
         <input name="startDate" type="date" defaultValue={suggested} required className={small} aria-label="First task date for clients without one" />
       </label>
       <SubmitButton size="sm" variant="secondary">Set for all</SubmitButton>
@@ -83,8 +84,7 @@ export function CustomComplianceForm({ action, departments, workflows, people }:
   return (
     <ActionForm action={action} resetOnSuccess>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <TextField label="Department" name="department" required list="compliance-departments" placeholder="e.g. GST" />
-        <datalist id="compliance-departments">{departments.map((d) => <option key={d} value={d} />)}</datalist>
+        <SuggestField label="Department" name="department" required options={departments.map((d) => ({ label: d }))} placeholder="e.g. GST" />
         <TextField label="Compliance name" name="name" required className="lg:col-span-2" placeholder="e.g. Professional tax return" />
         <TextField label="Code (optional)" name="code" placeholder="e.g. PTAX" maxLength={20} />
         <TextField label="Form / return" name="form" placeholder="e.g. Form V" />

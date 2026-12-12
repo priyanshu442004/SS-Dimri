@@ -1,3 +1,6 @@
+import { BirthdaysOnLanding } from "../birthdays-this-week";
+import { staffSuggestions } from "@/lib/services/suggest";
+import { SearchBox } from "@/components/suggest-input";
 import { NO_EMPLOYEE } from "@/lib/ids";
 import { LocationCell, VisitFence } from "./location-cell";
 import { withOverride, recentOverrides } from "@/lib/services/reporting-overrides";
@@ -97,6 +100,7 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
       {passCount > 0 && tab !== "location" && (
         <div className="mb-4"><Notice tone="warn">{passCount === 1 ? "1 person asks" : `${passCount} people ask`} to mark attendance away from the set location. <Link href="/app/attendance?tab=location" className="font-medium underline">Decide now</Link></Notice></div>
       )}
+      {tab === "mine" && <BirthdaysOnLanding ctx={ctx} page="/app/attendance" />}
       {tab === "mine" && <Mine />}
       {tab === "requests" && <Requests />}
       {tab === "others" && <OthersTab ctx={ctx} />}
@@ -592,6 +596,7 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
     }
     const person = f.employeeId ? rows[0]?.employee : null;
     const singleDay = f.from === f.to;
+    const nameChoices = await staffSuggestions({ organizationId: ctx.organization.id, approvalStatus: "APPROVED", employmentStatus: { not: "EXITED" }, ...(f.onlyEmployeeIds ? { id: { in: f.onlyEmployeeIds } } : {}) });
 
     const query = (extra: Record<string, string>) => {
       const p = new URLSearchParams({ tab: scope, from: f.from, to: f.to, ...(f.q && { q: f.q }), ...(f.departmentId && { department: f.departmentId }), ...(f.employeeId && { employee: f.employeeId }), ...(f.status && { status: f.status }), ...extra });
@@ -618,7 +623,7 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
           </label>
           <label className="min-w-44 flex-1 text-sm sm:max-w-xs">
             <span className="mb-1 block font-medium">Employee name</span>
-            <input type="search" name="q" defaultValue={f.q} placeholder="Search by name or ID" className="h-10 w-full rounded-md border border-line bg-surface px-3 text-sm" />
+            <SearchBox key={f.q} defaultValue={f.q} placeholder="Search by name or ID" ariaLabel="Employee name" options={nameChoices} className="w-full" />
           </label>
           <label className="text-sm">
             <span className="mb-1 block font-medium">Status</span>

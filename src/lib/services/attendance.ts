@@ -1,3 +1,4 @@
+import { personNameWhere } from "./text-search";
 import "server-only";
 import { overridesOn, withOverride } from "@/lib/services/reporting-overrides";
 import { z } from "zod";
@@ -403,7 +404,7 @@ export async function teamAttendanceRows(ctx: AppContext, policy: Policy, f: Tea
   const lunchAllowance = lunchAllowanceMinutes(policyRow.lunchStart, policyRow.lunchEnd);
   const from = dateOnly(f.from);
   const to = dateOnly(f.to);
-  const text = f.q ? { contains: f.q, mode: "insensitive" as const } : undefined;
+  const named = f.q ? await personNameWhere(organizationId, f.q) : undefined;
   const [employees, records, leaves, requests, holidays] = await Promise.all([
     prisma.employee.findMany({
       where: {
@@ -412,8 +413,7 @@ export async function teamAttendanceRows(ctx: AppContext, policy: Policy, f: Tea
         employmentStatus: { not: "EXITED" },
         ...(f.departmentId ? { departmentId: f.departmentId } : {}),
         ...(f.employeeId ? { id: f.employeeId } : {}),
-        ...(f.onlyEmployeeIds ? { AND: [{ id: { in: f.onlyEmployeeIds } }] } : {}),
-        ...(text ? { OR: [{ firstName: text }, { lastName: text }, { permanentEmployeeCode: text }] } : {}),
+        AND: [f.onlyEmployeeIds ? { id: { in: f.onlyEmployeeIds } } : {}, named ?? {}],
       },
       orderBy: { firstName: "asc" },
       select: { id: true, firstName: true, lastName: true, permanentEmployeeCode: true, temporaryEmployeeCode: true, attendanceProfile: true, siteReportingTime: true, siteDayMinutes: true, siteName: true, dateOfJoining: true, designation: { select: { name: true } }, department: { select: { name: true } } },

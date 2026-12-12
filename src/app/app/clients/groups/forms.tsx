@@ -1,5 +1,6 @@
 "use client";
 
+import { filterItems } from "@/lib/domain/search-match";
 import { useState } from "react";
 import { ActionForm, FormError, SubmitButton, TextField, type FormState } from "@/components/form";
 
@@ -10,8 +11,7 @@ export type PickClient = { id: string; name: string; code: string | null; group?
 function ClientChecklist({ clients }: { clients: PickClient[] }) {
   const [q, setQ] = useState("");
   const [picked, setPicked] = useState<Set<string>>(new Set());
-  const t = q.trim().toLowerCase();
-  const shown = clients.filter((c) => !t || c.name.toLowerCase().includes(t) || (c.code ?? "").toLowerCase().includes(t)).slice(0, 300);
+  const shown = filterItems(clients, q, (c) => `${c.name} ${c.code ?? ""}`).slice(0, 300);
   return (
     <fieldset>
       <legend className="mb-1.5 text-sm font-medium">Clients <span className="font-normal text-muted">· {picked.size} ticked</span></legend>

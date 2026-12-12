@@ -1,31 +1,32 @@
 "use server";
 
 import { prisma } from "@/lib/db";
+import { AuthorizationError, actionContext } from "@/lib/session";
 import { BusinessRuleError, safeAction, type ActionState } from "@/lib/actions";
-import { actionContext } from "@/lib/session";
 import { audit } from "@/lib/services/audit";
-import { birthdaysToday } from "@/lib/services/birthdays";
+import { birthdaysToday, wishedToday } from "@/lib/services/birthdays";
 import { notifyEmployees } from "@/lib/services/notifications";
 
-/** An administrator wishes a colleague a happy birthday from the pop-up: they get it as a notification. */
+/**
+ * Any colleague wishes a happy birthday (dashboard card, and the administrators' pop-up): the person gets it
+ * as a notification. Their own birthday is not in the list, so nobody can wish themselves.
+ */
 export async function sendBirthdayWishAction(employeeId: string): Promise<ActionState> {
   return safeAction(async () => {
-    const ctx = await actionContext("org.manage");
+    const ctx = await actionContext("app.use");
+    if (ctx.role === "CLIENT") throw new AuthorizationError();
     const person = (await birthdaysToday(ctx)).find((p) => p.id === employeeId);
     if (!person) throw new BusinessRuleError("It is not their birthday today.");
+    // One wish per colleague per person per day, even if the button is pressed again.
+    if ((await wishedToday(ctx, [employeeId])).size) return { ok: true, message: "Already wished today." };
     const from = ctx.employee ? `${ctx.employee.firstName} ${ctx.employee.lastName ?? ""}`.trim() : ctx.user.name;
     const title = `Happy birthday, ${person.name.split(" ")[0]}! 🎂`;
-    const body = `Warm wishes from ${from} and everyone at ${ctx.organization.tradeName}. Have a wonderful year ahead!`;
-    // One wish per administrator per person per day, even if the button is pressed again.
-    const membership = await prisma.organizationMembership.findFirst({ where: { organizationId: ctx.organization.id, employeeId, status: "ACTIVE" }, select: { userId: true } });
-    const since = new Date(Date.now() - 20 * 3600_000);
-    if (membership && (await prisma.notification.findFirst({ where: { userId: membership.userId, type: "birthday.wish", body, createdAt: { gte: since } }, select: { id: true } }))) {
-      return { ok: true, message: "Already wished today." };
-    }
+    const body = `Warm wishes from ${from}. Have a wonderful year ahead!`;
+    const hasLogin = (await prisma.organizationMembership.count({ where: { organizationId: ctx.organization.id, employeeId, status: "ACTIVE" } })) > 0;
     await prisma.$transaction(async (tx) => {
       await notifyEmployees(tx, ctx.organization.id, [employeeId], { type: "birthday.wish", title, body, link: "/app/notifications" });
       await audit(tx, ctx, "birthday.wished", "employee", employeeId);
     });
-    return { ok: true, message: membership ? `Wishes sent to ${person.name}.` : `${person.name} has no login yet, so the wish could not be delivered.` };
+    return { ok: true, message: hasLogin ? `Wishes sent to ${person.name}.` : `${person.name} has no login yet, so the wish could not be delivered.` };
   });
 }

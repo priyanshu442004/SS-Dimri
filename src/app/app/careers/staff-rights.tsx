@@ -1,5 +1,6 @@
 "use client";
 
+import { filterItems } from "@/lib/domain/search-match";
 import { useMemo, useState } from "react";
 import { clsx } from "clsx";
 import { Lock, Search } from "lucide-react";
@@ -20,8 +21,7 @@ export function StaffRightsForm({ action, rows }: { action: Act; rows: Row[] }) 
   const [q, setQ] = useState("");
   const [dept, setDept] = useState("");
   const departments = useMemo(() => [...new Set(rows.map((r) => r.department).filter((d): d is string => !!d))].sort(), [rows]);
-  const needle = q.trim().toLowerCase();
-  const shown = rows.filter((r) => (!needle || r.name.toLowerCase().includes(needle) || r.email.toLowerCase().includes(needle)) && (!dept || r.department === dept));
+  const shown = filterItems(rows.filter((r) => !dept || r.department === dept), q, (r) => `${r.name} ${r.email}`);
   const shownEditable = shown.filter((r) => !r.locked);
 
   const setAll = (which: "upload" | "download", on: boolean) => {

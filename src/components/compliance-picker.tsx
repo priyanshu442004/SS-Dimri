@@ -5,7 +5,7 @@ import { clsx } from "clsx";
 import { CalendarClock, Check, ChevronDown, Users, Wand2 } from "lucide-react";
 import { GST_TYPE_KEYS, GST_TYPE_NOTE, GST_TYPES, gstItemApplies, isGstType, type GstType } from "@/lib/domain/gst-type";
 import {
-  daysBetween, describeSchedule, FREQUENCY_OF_KIND, formatDay, fromIso, iso, planOccurrences, plusDays, startDateLabel, suggestedStartDate, type Schedule,
+  automaticWithoutDate, daysBetween, describeSchedule, FREQUENCY_OF_KIND, formatDay, fromIso, iso, planOccurrences, plusDays, startDateLabel, suggestedStartDate, type Schedule,
 } from "@/lib/domain/compliance-schedule";
 
 export type ComplianceOption = {
@@ -22,8 +22,8 @@ const EMPTY: ScheduleValue = { start: "", maker: "", checker: "", reviewer: "" }
 /**
  * Departments the client is with (GST, Income Tax, TDS…). Picking one lists every compliance of that
  * department from the master data, ticked (except the optional / event-based ones), to untick what does not
- * apply. Each ticked compliance with a fixed due date takes the date its automatic tasks start from (the
- * first task date — later ones repeat every period), and optionally its own maker / checker / final reviewer.
+ * apply. Each ticked compliance creates its tasks by its own rule; a first task date may be entered to start it
+ * on another day (AGM, event and optional ones need their date), and its own maker / checker / final reviewer.
  * Posts departments[], complianceItemIds[] and complianceSchedule (JSON).
  */
 export function CompliancePicker({ items: allItems, departments, defaultDepartments = [], defaultIds, defaultGstType = "", gstinTypes = [], holidays = [], people = [], defaultSchedule = {}, today, stateCode }: {
@@ -105,7 +105,7 @@ export function CompliancePicker({ items: allItems, departments, defaultDepartme
   const posted = Object.fromEntries(
     items.filter((i) => ids.has(i.id) && chosen.has(i.department) && i.schedule).map((i) => [i.id, sched[i.id] ?? EMPTY]),
   );
-  const scheduledCount = Object.values(posted).filter((v) => v.start).length;
+  const automaticCount = items.filter((i) => posted[i.id] && i.autoTasks !== false && (posted[i.id].start || automaticWithoutDate(i.schedule!, !!i.optional))).length;
   const tickedWithRule = items.filter((i) => ids.has(i.id) && chosen.has(i.department) && i.schedule && i.schedule.kind !== "agm" && i.schedule.kind !== "event");
 
   return (
@@ -142,9 +142,9 @@ export function CompliancePicker({ items: allItems, departments, defaultDepartme
           <p className="flex items-start gap-2 text-ink">
             <CalendarClock className="mt-0.5 size-4 shrink-0 text-brand-700" aria-hidden />
             <span>
-              <strong>Automatic tasks:</strong> enter the <em>first task date</em> of each compliance. Its task is created on that date and then every period,
-              the same number of days before the due date (internal due = due date − 2 days). Leave blank for no automatic task.
-              <span className="block text-xs text-muted">{scheduledCount} of {Object.keys(posted).length} compliance{Object.keys(posted).length === 1 ? "" : "s"} with a fixed due date have a date.</span>
+              <strong>Automatic tasks:</strong> every ticked compliance creates its task each period by itself, some days before the due date, and it goes into the team&apos;s to-do list
+              (internal due = due date − 2 days). Enter a <em>first task date</em> only to start on another day.
+              <span className="block text-xs text-muted">{automaticCount} of {Object.keys(posted).length} start by themselves{automaticCount < Object.keys(posted).length ? "; the others wait for their date (AGM, event or optional)" : ""}.</span>
             </span>
           </p>
           {tickedWithRule.some((i) => !sched[i.id]?.start) && (
@@ -217,6 +217,7 @@ function ScheduleRow({ item, value, onChange, suggested, people, holidays, today
   const [team, setTeam] = useState(!!(value.maker || value.checker || value.reviewer));
   const start = value.start ? fromIso(value.start) : null;
   const plan = start ? planOccurrences({ schedule: s, startDate: start, leadDays: item.leadDays ?? 10, internalDays: item.internalDays ?? 2, holidays, stateCode }, start < today ? start : today, plusDays(today, 900)) : [];
+  const usual = start ? undefined : planOccurrences({ schedule: s, startDate: null, leadDays: item.leadDays ?? 10, internalDays: item.internalDays ?? 2, holidays, stateCode }, today, plusDays(today, 400))[0];
   // Periods already past their due date on the day the date is entered are not created.
   const live = plan.filter((o) => o.due >= today);
   const first = live[0];
@@ -264,7 +265,7 @@ function ScheduleRow({ item, value, onChange, suggested, people, holidays, today
           {first.internalDue.getTime() === first.taskDate.getTime() && first.due > first.taskDate && <span className="block text-warn">This is after the usual internal due date: the first task is due the same day.</span>}
         </p>
       ) : <p className="text-xs text-muted">No due date after this date.</p>)}
-      {!start && <p className="text-xs text-muted">{s.kind === "agm" ? "Enter the AGM date: the form is due " + describeSchedule(s).replace("AGM date + ", "") + " after it." : s.kind === "event" ? `Enter the ${label.toLowerCase()} when it arises: one task is created.` : "No date: no automatic task yet (due dates still show on the calendar)."}</p>}
+      {!start && <p className="text-xs text-muted">{s.kind === "agm" ? "Enter the AGM date: the form is due " + describeSchedule(s).replace("AGM date + ", "") + " after it." : s.kind === "event" ? `Enter the ${label.toLowerCase()} when it arises: one task is created.` : item.autoTasks === false ? "Automatic tasks are switched off for this compliance (Compliances → Rules)." : automaticWithoutDate(s, !!item.optional) ? <>No date needed: {usual ? <>next task <strong className="text-ink">{formatDay(usual.taskDate < today ? today : usual.taskDate)}</strong> for {usual.label}, due {formatDay(usual.due)}.</> : "its tasks follow the rule."}</> : "Optional: enter a date to start its automatic tasks."}</p>}
       {team && (
         <div className="grid gap-2 rounded-md border border-line bg-surface p-2 sm:grid-cols-3">
           {pick("maker", "Compliance maker")}

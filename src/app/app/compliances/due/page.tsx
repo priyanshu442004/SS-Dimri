@@ -1,3 +1,4 @@
+import { SearchBox } from "@/components/suggest-input";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { clsx } from "clsx";
@@ -53,7 +54,7 @@ export default async function ComplianceDuePage({ searchParams }: PageProps<"/ap
           {(Object.keys(AGENDA_STATUS_LABELS) as AgendaStatus[]).map((s) => <option key={s} value={s}>{AGENDA_STATUS_LABELS[s]}</option>)}
         </select>
       )}
-      {!v.client && <input name="q" defaultValue={v.q} placeholder="Client name or code" className={clsx(selectCls, "w-52")} aria-label="Client" />}
+      {!v.client && <SearchBox key={v.q} defaultValue={v.q} placeholder="Client name or code" ariaLabel="Client" kinds={["clients"]} className="w-56" />}
       <button className="h-10 rounded-md border border-line bg-surface px-4 text-sm hover:bg-subtle">Apply</button>
       {(v.dept || v.item || v.status || v.q || v.client || v.from) && <Link href={`/app/compliances/due${dueQuery({ ...v, dept: "", item: "", status: "", q: "", client: "", from: "", to: "" })}`} className="h-10 px-2 text-sm leading-10 text-muted hover:text-ink">Clear</Link>}
     </form>
@@ -93,7 +94,7 @@ export default async function ComplianceDuePage({ searchParams }: PageProps<"/ap
             <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
               <Stat label="In progress (task created)" value={count("open")} tone="info" href={`/app/compliances/due${dueQuery({ ...v, status: v.status === "open" ? "" : "open" })}`} active={v.status === "open"} />
               <Stat label="Task on its date" value={count("upcoming")} href={`/app/compliances/due${dueQuery({ ...v, status: v.status === "upcoming" ? "" : "upcoming" })}`} active={v.status === "upcoming"} />
-              <Stat label="No date set (no task)" value={count("no_date")} tone={count("no_date") ? "warn" : "neutral"} href={`/app/compliances/due${dueQuery({ ...v, status: v.status === "no_date" ? "" : "no_date" })}`} active={v.status === "no_date"} />
+              <Stat label="Waits for a date" value={count("no_date")} tone={count("no_date") ? "warn" : "neutral"} href={`/app/compliances/due${dueQuery({ ...v, status: v.status === "no_date" ? "" : "no_date" })}`} active={v.status === "no_date"} />
               <Stat label="Done" value={count("done")} tone="ok" href={`/app/compliances/due${dueQuery({ ...v, status: v.status === "done" ? "" : "done" })}`} active={v.status === "done"} />
             </div>
           </>

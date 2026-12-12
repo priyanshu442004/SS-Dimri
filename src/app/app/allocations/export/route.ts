@@ -16,7 +16,7 @@ export async function GET(request: Request) {
   }
   const filters = parseAllocationFilters(queryRecord(request.url));
   const rows = await prisma.teamAllocation.findMany({
-    where: allocationWhere(ctx.organization.id, filters, (await allocationScope(ctx)).where),
+    where: await allocationWhere(ctx.organization.id, filters, (await allocationScope(ctx)).where),
     orderBy: [{ client: { tradeName: "asc" } }, { startDate: "asc" }],
     take: 20_000,
     include: {

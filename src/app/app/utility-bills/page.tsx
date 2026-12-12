@@ -1,3 +1,5 @@
+import { filterItems } from "@/lib/domain/search-match";
+import { SearchBox } from "@/components/suggest-input";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -44,10 +46,9 @@ export default async function UtilityBillsPage({ searchParams }: { searchParams:
   async function Bills() {
     const filter = typeof sp.show === "string" && sp.show in FILTERS ? (sp.show as keyof typeof FILTERS) : "all";
     const all = await listBills(ctx, { includeStopped: filter === "stopped" });
-    const q = typeof sp.q === "string" ? sp.q.trim().toLowerCase() : "";
-    const rows = all
-      .filter((b) => filter === "all" ? b.isActive : filter === "stopped" ? !b.isActive : filter === "action" ? b.isActive && ["DUE", "FINAL_DAY", "OVERDUE"].includes(b.state) : b.isActive && b.state === filter)
-      .filter((b) => !q || [b.name, b.provider, b.accountNumber, b.location, b.makerName, b.checkerName].some((x) => x?.toLowerCase().includes(q)));
+    const q = typeof sp.q === "string" ? sp.q.trim() : "";
+    const rows = filterItems(all, q, (b) => [b.name, b.provider, b.accountNumber, b.location, b.makerName, b.checkerName].filter(Boolean).join(" "))
+      .filter((b) => filter === "all" ? b.isActive : filter === "stopped" ? !b.isActive : filter === "action" ? b.isActive && ["DUE", "FINAL_DAY", "OVERDUE"].includes(b.state) : b.isActive && b.state === filter);
     const href = (show: string) => `/app/utility-bills?show=${show}`;
     return (
       <div className="space-y-5">
@@ -61,7 +62,7 @@ export default async function UtilityBillsPage({ searchParams }: { searchParams:
         {counts.noDate > 0 && manage && <Notice tone="warn">{counts.noDate} bill{counts.noDate === 1 ? " has" : "s have"} no due date yet (e.g. IGL every 45 days): open {counts.noDate === 1 ? "it" : "each"} and enter the last due date, or no reminder can go out. <Link className="font-medium underline" href={href("NO_DATE")}>Show them</Link></Notice>}
         <form className="flex flex-wrap items-center gap-2" role="search">
           <input type="hidden" name="show" value={filter} />
-          <input name="q" defaultValue={q} placeholder="Bill, provider, account no., person" className="h-10 w-72 rounded-md border border-line bg-surface px-2 text-sm" aria-label="Search bills" />
+          <SearchBox key={q} defaultValue={q} placeholder="Bill, provider, account no., person" ariaLabel="Search bills" options={all.map((b) => ({ id: b.id, label: b.name, sub: b.accountNumber ?? b.provider }))} className="w-72" />
           <button className="h-10 rounded-md border border-line bg-surface px-4 text-sm hover:bg-subtle">Search</button>
           <span className="text-xs text-muted">Showing: {FILTERS[filter]} ({rows.length})</span>
           {manage && <Link href={href("stopped")} className="ml-auto text-xs text-muted hover:text-ink">Stopped bills</Link>}

@@ -231,7 +231,7 @@ export function BusinessWizard({ constitutions, natures, services, compliances }
       ["ESI / PF", [v("esiNumber"), v("pfNumber")].filter(Boolean).join(" / "), 3],
       ["Portal logins", [v("gstUserId") && `GST: ${v("gstUserId")}`, `Income Tax: ${v("incomeTaxUserId") || v("pan").toUpperCase() || "—"}`, v("tracesUserId") && `TRACES: ${v("tracesUserId")}`, v("ewayBillUserId") && `E-way bill: ${v("ewayBillUserId")}`].filter(Boolean).join(" · "), 3],
       ["Departments", fd.getAll("departments[]").join(", "), 3],
-      ["Compliances", fd.getAll("complianceItemIds[]").length ? `${fd.getAll("complianceItemIds[]").length} selected${(() => { try { const n = Object.values(JSON.parse(String(fd.get("complianceSchedule") ?? "{}")) as Record<string, { start?: string }>).filter((s) => s.start).length; return n ? ` · ${n} with a first task date (tasks start once the client is approved)` : ""; } catch { return ""; } })()}` : "", 3],
+      ["Compliances", fd.getAll("complianceItemIds[]").length ? `${fd.getAll("complianceItemIds[]").length} selected${(() => { try { const n = Object.values(JSON.parse(String(fd.get("complianceSchedule") ?? "{}")) as Record<string, { start?: string }>).filter((s) => s.start).length; return ` · their tasks start by themselves once the client is approved${n ? ` (${n} with a first task date)` : ""}`; } catch { return ""; } })()}` : "", 3],
       ["Documents", files.join(", "), 3],
       ["Services", chosenNames.join(", "), 4],
     ]);

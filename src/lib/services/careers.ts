@@ -1,3 +1,4 @@
+import { filterItems } from "@/lib/domain/search-match";
 import "server-only";
 import { randomBytes, randomInt } from "node:crypto";
 import { Resolver } from "node:dns/promises";
@@ -461,7 +462,13 @@ export function parseResumeFilters(sp: Record<string, string | string[] | undefi
   };
 }
 
-function whereFor(ctx: AppContext, f: ResumeFilters, all: boolean): Prisma.ResumeSubmissionWhereInput {
+/** Candidates and referrers matched like the suggestions (word order, similar spelling). */
+async function resumeNameWhere(ctx: AppContext, q: string, all: boolean): Promise<Prisma.ResumeSubmissionWhereInput> {
+  const rows = await prisma.resumeSubmission.findMany({ where: { organizationId: ctx.organization.id, ...(all ? {} : { uploadedById: ctx.user.id }) }, select: { id: true, candidateName: true, referrerName: true } });
+  return { id: { in: filterItems(rows, q, (r) => `${r.candidateName ?? ""} ${r.referrerName}`).map((r) => r.id) } };
+}
+
+async function whereFor(ctx: AppContext, f: ResumeFilters, all: boolean): Promise<Prisma.ResumeSubmissionWhereInput> {
   const q = f.q;
   return {
     organizationId: ctx.organization.id,
@@ -471,9 +478,8 @@ function whereFor(ctx: AppContext, f: ResumeFilters, all: boolean): Prisma.Resum
     ...(f.replied === "yes" ? { replyCount: { gt: 0 } } : f.replied === "no" ? { replyCount: 0 } : {}),
     ...(f.position === "none" ? { positionId: null } : f.position ? { positionId: f.position } : {}),
     ...(q ? { OR: [
-      { candidateName: { contains: q, mode: "insensitive" } }, { candidateEmail: { contains: q, mode: "insensitive" } },
-      { candidatePhone: { contains: q.replace(/\s/g, "") } }, { referrerName: { contains: q, mode: "insensitive" } },
-      { ref: { contains: q, mode: "insensitive" } }, { referrerPhone: { contains: q.replace(/\s/g, "") } },
+      await resumeNameWhere(ctx, q, all), { candidateEmail: { contains: q, mode: "insensitive" } },
+      { candidatePhone: { contains: q.replace(/\s/g, "") } }, { ref: { contains: q, mode: "insensitive" } }, { referrerPhone: { contains: q.replace(/\s/g, "") } },
       { position: { title: { contains: q, mode: "insensitive" } } }, ...(all ? [{ uploadedBy: { name: { contains: q, mode: "insensitive" as const } } }] : []),
     ] } : {}),
   };
@@ -482,7 +488,7 @@ function whereFor(ctx: AppContext, f: ResumeFilters, all: boolean): Prisma.Resum
 export const PAGE_SIZE = 15;
 
 export async function listResumes(ctx: AppContext, f: ResumeFilters, opts: { all: boolean; take?: number }) {
-  const where = whereFor(ctx, f, opts.all);
+  const where = await whereFor(ctx, f, opts.all);
   const [rows, total] = await Promise.all([
     prisma.resumeSubmission.findMany({
       where, orderBy: { createdAt: "desc" }, skip: opts.take ? 0 : (f.page - 1) * PAGE_SIZE, take: opts.take ?? PAGE_SIZE,

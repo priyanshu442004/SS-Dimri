@@ -16,6 +16,9 @@ import { actsAsLeadFor, getPolicy, holidaySet, isOffDay, leadScopeIds, leadsOf, 
 // Pending / Carried Forward → unfinished lines come back the next morning as old work.
 // Fines (₹100 person, ₹200 Team Lead) are worked out from these rows, never stored.
 
+/** A day in filing season can hold a compliance task for every client of the person. */
+const MAX_LINES = 300;
+
 const nameOf = (e: { firstName: string; lastName: string | null }) => `${e.firstName} ${e.lastName ?? ""}`.trim();
 
 const lineSchema = z.object({
@@ -40,7 +43,7 @@ export function parseLines(raw: FormDataEntryValue | null): PlanLine[] {
   } catch {
     throw new BusinessRuleError("The list could not be read. Reload the page and try again.");
   }
-  const parsed = z.array(lineSchema).max(60, "At most 60 lines a day").safeParse(data);
+  const parsed = z.array(lineSchema).max(MAX_LINES, `At most ${MAX_LINES} lines a day`).safeParse(data);
   if (!parsed.success) throw new BusinessRuleError(parsed.error.issues[0]?.message ?? "Check the lines.");
   return parsed.data;
 }
@@ -63,7 +66,7 @@ const include = {
     orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
     // Compliance tasks show their work step, bills their cycle, on the to-do list (client, 8 Dec 2026).
     include: {
-      linkedTask: { select: { workflowCode: true, stageNo: true, status: true, complianceEntry: { select: { id: true } } } },
+      linkedTask: { select: { workflowCode: true, stageNo: true, status: true, complianceEntry: { select: { id: true, dueDate: true } } } },
       utilityBill: { select: { name: true, nextDueDate: true, usualAmount: true } },
     },
   },
@@ -71,8 +74,8 @@ const include = {
 export type PlanWithItems = Prisma.DailyPlanGetPayload<{ include: typeof include }>;
 
 /** Lines not finished on the person's last plan before this day: they start the new plan as old work. */
-async function carryCandidates(employeeId: string, day: Date) {
-  const last = await prisma.dailyPlan.findFirst({
+export async function carryCandidates(employeeId: string, day: Date, db: Prisma.TransactionClient = prisma) {
+  const last = await db.dailyPlan.findFirst({
     where: { employeeId, planDate: { lt: day, gte: addDays(day, -14) }, items: { some: {} } },
     orderBy: { planDate: "desc" },
     include: { items: { orderBy: { sortOrder: "asc" } } },
@@ -84,6 +87,12 @@ async function carryCandidates(employeeId: string, day: Date) {
     origin: "CARRIED" as const, carriedFromId: i.id, from: toIsoDate(last.planDate), lastStatus: i.status, lastReason: i.reason,
   }));
 }
+
+/**
+ * Did the person plan this day themselves? Lines the ERP added by itself (tasks, bills, old work) do not turn a
+ * day off into a day whose EOD report is missing.
+ */
+const plannedByPerson = (plan: PlanWithItems | null) => !!plan && (!!plan.planSubmittedAt || plan.items.some((i) => !i.taskId && !i.utilityBillId && i.origin !== "CARRIED") || plan.items.some((i) => i.workedMinutes > 0));
 
 export type DayView = Awaited<ReturnType<typeof dayView>>;
 
@@ -105,8 +114,8 @@ export async function dayView(ctx: AppContext, employeeId: string, iso: string) 
   const planDueBy = zonedDateTime(iso, hhmmToMinutes(policy.row.morningPlanBy), tz);
   const worked = !!record && (record.status === "PRESENT" || record.status === "HALF_DAY");
   const now = new Date();
-  const state = eodState({ day: iso, worked: worked || !!plan?.items.length, submittedAt: plan?.eodSubmittedAt ?? null, fileBy: deadlines.fileBy, openUntil: deadlines.openUntil, now });
-  const carry = plan?.planSubmittedAt ? [] : (await carryCandidates(employeeId, day)).filter((c) => !plan?.items.some((i) => i.carriedFromId === c.carriedFromId));
+  const state = eodState({ day: iso, worked: worked || plannedByPerson(plan), submittedAt: plan?.eodSubmittedAt ?? null, fileBy: deadlines.fileBy, openUntil: deadlines.openUntil, now });
+  const carry = plan?.planSubmittedAt || plan?.carriedAt ? [] : (await carryCandidates(employeeId, day)).filter((c) => !plan?.items.some((i) => i.carriedFromId === c.carriedFromId));
   return {
     employee: emp, plan, record, worked, carry, deadlines, planDueBy, state, off: isOffDay(iso, holidays),
     planLate: planIsLate(iso, plan?.planSubmittedAt ?? null, planDueBy),
@@ -118,8 +127,10 @@ export async function dayView(ctx: AppContext, employeeId: string, iso: string) 
 // ---------------------------------------------------------------- writing
 
 async function writeLines(tx: Prisma.TransactionClient, planId: string, lines: PlanLine[], clients: Map<string, string>, mode: "plan" | "eod") {
-  const existing = await tx.dailyPlanItem.findMany({ where: { planId }, select: { id: true, taskId: true, utilityBillId: true, startedAt: true, workedMinutes: true } });
-  const keep = new Set(lines.map((l) => l.id).filter(Boolean));
+  const existing = await tx.dailyPlanItem.findMany({ where: { planId }, select: { id: true, taskId: true, utilityBillId: true, startedAt: true, workedMinutes: true, carriedFromId: true } });
+  // An old-work line offered by the page may have been added to the plan by itself meanwhile: the same line, not a second one.
+  const idOf = (l: PlanLine) => (l.id && existing.some((e) => e.id === l.id) ? l.id : l.carriedFromId ? existing.find((e) => e.carriedFromId === l.carriedFromId)?.id : undefined);
+  const keep = new Set(lines.map(idOf).filter(Boolean));
   // Lines of assigned tasks and of bills to pay, and lines already timed, stay even if a form left them out.
   const gone = existing.filter((e) => !keep.has(e.id) && !e.taskId && !e.utilityBillId && !e.startedAt && !e.workedMinutes).map((e) => e.id);
   if (gone.length) await tx.dailyPlanItem.deleteMany({ where: { id: { in: gone }, planId } });
@@ -135,7 +146,8 @@ async function writeLines(tx: Prisma.TransactionClient, planId: string, lines: P
       sortOrder: i,
       ...(mode === "eod" ? { status: l.status ?? null, reason: l.status && l.status !== "DONE" ? l.reason?.trim() || null : null } : {}),
     };
-    if (l.id && existing.some((e) => e.id === l.id)) await tx.dailyPlanItem.update({ where: { id: l.id }, data: base });
+    const id = idOf(l);
+    if (id) await tx.dailyPlanItem.update({ where: { id }, data: base });
     else await tx.dailyPlanItem.create({ data: { ...base, planId, origin: mode === "eod" && l.origin !== "CARRIED" ? "NEW" : l.origin, carriedFromId: l.carriedFromId ?? null } });
   }
 }
@@ -216,6 +228,13 @@ export async function leadReviewPlan(ctx: AppContext, planId: string, lines: Pla
   return plan.employee.firstName;
 }
 
+async function refreshCarriedLines(tx: Prisma.TransactionClient, employeeId: string, planId: string, today: Date) {
+  const done = await tx.dailyPlanItem.findMany({ where: { planId, status: "DONE" }, select: { id: true } });
+  const untouched = { plan: { employeeId, planDate: today, planSubmittedAt: null, eodSubmittedAt: null }, startedAt: null, workedMinutes: 0, status: null } satisfies Prisma.DailyPlanItemWhereInput;
+  await tx.dailyPlanItem.deleteMany({ where: { carriedFromId: { in: done.map((d) => d.id) }, ...untouched } });
+  await tx.dailyPlan.updateMany({ where: { employeeId, planDate: today, planSubmittedAt: null, eodSubmittedAt: null }, data: { carriedAt: null } });
+}
+
 /** The EOD report (§2): every line Done / Pending / Carried Forward, a reason for unfinished ones, and new work. */
 export async function saveMyEod(ctx: AppContext, iso: string, lines: PlanLine[], submit: boolean, note?: string) {
   if (!ctx.employee || !plansApplyTo(ctx)) throw new BusinessRuleError("The EOD report is for staff who fill the timesheet.");
@@ -241,12 +260,16 @@ export async function saveMyEod(ctx: AppContext, iso: string, lines: PlanLine[],
     const now = new Date();
     await tx.dailyPlan.update({ where: { id: plan.id }, data: { eodNote: note || null, ...(submit ? { eodSubmittedAt: now } : {}) } });
     await audit(tx, ctx, submit ? "daily_plan.eod_filed" : "daily_plan.eod_saved", "daily_plan", plan.id);
+    // An EOD filed the next morning: today's copies of the lines it finished go, and its new unfinished lines come.
+    if (submit && day < today) await refreshCarriedLines(tx, employeeId, plan.id, today);
     const late = submit && eodRuleApplies(iso) && now > view.deadlines.fileBy;
+    // Filed after marking out (inside the window): listed in the Exception reports, so the Team Lead hears of it there too.
+    const afterCheckout = submit && !late && eodRuleApplies(iso) && !!view.record?.timeOut && now > view.record.timeOut;
     if (submit) {
       const done = lines.filter((l) => l.status === "DONE").length;
       await notifyMyLeads(tx, ctx, employeeId, {
-        type: "daily_plan.eod",
-        title: `EOD report from ${ctx.employee!.firstName} (${formatDate(day)})${late ? " — filed late" : ""}`,
+        type: late ? "daily_plan.eod_late" : afterCheckout ? "daily_plan.eod_after_checkout" : "daily_plan.eod",
+        title: `EOD report from ${ctx.employee!.firstName} (${formatDate(day)})${late ? " — filed late" : afterCheckout ? " — filed after check-out" : ""}`,
         body: `${done} done · ${lines.length - done} pending / carried forward`,
         link: `/app/timesheet?tab=team-plans&date=${iso}`,
       });
@@ -327,7 +350,7 @@ async function plansFor(organizationId: string, tz: string, ids: string[], iso: 
     const rec = records.find((r) => r.employeeId === e.id) ?? null;
     const worked = !!rec && (rec.status === "PRESENT" || rec.status === "HALF_DAY");
     const d = eodDeadlines(iso, holidays, scheduleOf(policy, e, rec).start, hhmmToMinutes(policy.row.officeEnd), tz, markInAfter(ins, e.id, iso, holidays));
-    const state = eodState({ day: iso, worked: worked || !!plan?.items.length, submittedAt: plan?.eodSubmittedAt ?? null, fileBy: d.fileBy, openUntil: d.openUntil, now });
+    const state = eodState({ day: iso, worked: worked || plannedByPerson(plan), submittedAt: plan?.eodSubmittedAt ?? null, fileBy: d.fileBy, openUntil: d.openUntil, now });
     return {
       employee: { id: e.id, firstName: e.firstName, lastName: e.lastName }, plan, attendance: rec?.status ?? null, worked,
       planLate: planIsLate(iso, plan?.planSubmittedAt ?? null, planDueBy), state,

@@ -1,3 +1,4 @@
+import { SearchBox } from "@/components/suggest-input";
 import { MultiSelect } from "@/components/multi-select";
 import Link from "next/link";
 import { prisma } from "@/lib/db";
@@ -23,7 +24,7 @@ export default async function ClientsPage({ searchParams }: PageProps<"/app/clie
   // Hierarchy (tracker S.No. 111): the firm for owners / administrators, a lead's own line, or one's own clients.
   const firm = seesFirm(ctx, "clients.view_all");
   const viewAll = can(ctx, "clients.view_all");
-  const where = clientListWhere(ctx, f);
+  const where = await clientListWhere(ctx, f);
   const line = new Set(viewAll && !seesFirm(ctx, "clients.view_all") ? await lineIds(ctx) : []);
 
   const [clients, total, services, pendingCount, constitutions, states, departments, team, groups] = await Promise.all([
@@ -82,7 +83,7 @@ export default async function ClientsPage({ searchParams }: PageProps<"/app/clie
       />
       <form className="mb-4 flex flex-wrap gap-2" role="search">
         {f.status !== "all" && <input type="hidden" name="status" value={f.status} />}
-        <input name="q" defaultValue={f.q} placeholder="Search name, code, PAN, GSTIN, contact" aria-label="Search clients" className="h-10 w-full max-w-xs rounded-md border border-line bg-surface px-3 text-sm" />
+        <SearchBox key={f.q} defaultValue={f.q} placeholder="Search name, code, PAN, GSTIN, contact" ariaLabel="Search clients" kinds={["clients"]} className="w-full max-w-xs" />
         <MultiSelect name="dept" label="Department" allLabel="All departments" defaultValue={f.department} options={departments.map((d) => ({ value: d, label: d }))} className="w-44" />
         <MultiSelect name="service" label="Service" allLabel="All services" defaultValue={f.service} options={services.map((s) => ({ value: s.id, label: s.name }))} className="w-44" />
         <MultiSelect name="gst" label="GST type" allLabel="Any GST type" defaultValue={f.gstType} options={[...GST_TYPE_KEYS.map((k) => ({ value: k, label: GST_TYPES[k] })), { value: "none", label: "GST type not set" }]} className="w-40" />

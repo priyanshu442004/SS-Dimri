@@ -7,10 +7,10 @@ import type { AppContext } from "@/lib/session";
 import { checkFence, distanceText, isGeofenceMode, outsideMessage, parseCoordinates, type GeofenceMode, type Place, type Point } from "@/lib/domain/geofence";
 import { revalidatePath } from "next/cache";
 import { todayDateOnly } from "@/lib/dates";
-import { notifyUsers } from "./notifications";
+import { notifyEmployees, notifyRoles, notifyUsers } from "./notifications";
 import { audit } from "./audit";
 import { clientScope } from "./clients";
-import { getPolicy } from "./office-rules";
+import { getPolicy, leadsOf } from "./office-rules";
 
 // Attendance geofence (client feedback 8 Dec 2026): attendance is marked only within the range of the place
 // chosen. Office places (client_id null) are kept in Settings; a client's places on the client's page.
@@ -65,6 +65,32 @@ const day = (ctx: AppContext) => todayDateOnly(ctx.organization.timezone);
  * can ask an administrator to allow it once; an approval lets exactly one such mark through that day.
  */
 export async function checkMark(ctx: AppContext, target: Target, at: Point | null, accuracyM: number | null | undefined, what: string, kind: PassKind): Promise<FenceResult> {
+  const result = await fenceForMark(ctx, target, at, accuracyM, what, kind);
+  if ((result.fence === "OUT" || result.fence === "PASS") && ctx.employee) await flagOutOfRange(ctx, what, result).catch((e) => console.error("out-of-range notice failed", e instanceof Error ? e.message : e));
+  return result;
+}
+
+/**
+ * A mark let through outside the range (flag-only setting, the owner, or a one-time permission) goes to the
+ * person's Team Lead — the administrators when they have none — under Notifications → Exception reports (12 Dec 2026).
+ */
+async function flagOutOfRange(ctx: AppContext, what: string, r: FenceResult) {
+  const me = ctx.employee!;
+  const leads = (await leadsOf([me.id])).get(me.id) ?? [];
+  const name = `${me.firstName} ${me.lastName ?? ""}`.trim();
+  const note = {
+    type: "attendance.out_of_range",
+    title: `${name}: ${what} outside the range${r.placeName ? ` of ${r.placeName}` : ""}`,
+    body: `${r.distanceM != null ? `${distanceText(r.distanceM)} away. ` : ""}${r.fence === "PASS" ? "Allowed once by an administrator." : "Let through and flagged."}`,
+    link: "/app/exceptions?tab=location",
+  };
+  await prisma.$transaction(async (tx) => {
+    if (leads.length) await notifyEmployees(tx, ctx.organization.id, leads.filter((id) => id !== me.id), note);
+    else await notifyRoles(tx, ctx.organization.id, ["OWNER", "ADMIN"], note, ctx.user.id);
+  });
+}
+
+async function fenceForMark(ctx: AppContext, target: Target, at: Point | null, accuracyM: number | null | undefined, what: string, kind: PassKind): Promise<FenceResult> {
   const org = ctx.organization.id;
   const policy = await getPolicy(org);
   const mode: GeofenceMode = isGeofenceMode(policy.row.geofenceMode) ? policy.row.geofenceMode : "ENFORCE";

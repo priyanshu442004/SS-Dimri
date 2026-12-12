@@ -3,7 +3,13 @@
 import { useEffect, useMemo, useRef, useState, useTransition, type ComponentType } from "react";
 import { useRouter } from "next/navigation";
 import { clsx } from "clsx";
-import { CornerDownLeft, LogOut, Search } from "lucide-react";
+import { Building2, CornerDownLeft, ListChecks, LogOut, Search, UserRound } from "lucide-react";
+import { useSuggestions } from "@/components/suggest-input";
+import { searchItems } from "@/lib/domain/search-match";
+import type { SuggestKind } from "@/lib/domain/suggest";
+
+const RECORD_KINDS: SuggestKind[] = ["clients", "staff", "tasks"];
+const RECORD_HINT: Record<string, { label: string; icon: ComponentType<{ className?: string }> }> = { clients: { label: "Client", icon: Building2 }, staff: { label: "Staff", icon: UserRound }, tasks: { label: "Task", icon: ListChecks } };
 
 export type PaletteItem = { href: string; label: string; section: string; icon: ComponentType<{ className?: string }> };
 
@@ -26,19 +32,22 @@ export function CommandPalette({ onClose, items, searchHref, signOut }: {
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
 
+  // Clients, staff and tasks that match, offered beside the pages (only where the portal has a record search).
+  const { items: records } = useSuggestions(searchHref ? RECORD_KINDS : undefined, q);
+
   type Row = { key: string; label: string; hint: string; icon: ComponentType<{ className?: string }>; run: () => void };
   const rows = useMemo<Row[]>(() => {
-    const needle = q.trim().toLowerCase();
+    const needle = q.trim();
     const go = (href: string) => () => { onClose(); router.push(href); };
-    const out: Row[] = items
-      .filter((i) => !needle || `${i.label} ${i.section}`.toLowerCase().includes(needle))
+    const out: Row[] = searchItems(items, needle, (i) => `${i.label} ${i.section}`)
       .map((i) => ({ key: i.href, label: i.label, hint: i.section, icon: i.icon, run: go(i.href) }));
+    for (const r of records) if (r.href) out.push({ key: `${r.kind}-${r.id}`, label: r.label, hint: [RECORD_HINT[r.kind ?? ""]?.label, r.sub].filter(Boolean).join(" · "), icon: RECORD_HINT[r.kind ?? ""]?.icon ?? Search, run: go(r.href) });
     if (needle && searchHref) out.push({ key: "search", label: `Search records for “${q.trim()}”`, hint: "Clients, tasks, staff", icon: Search, run: go(searchHref(q.trim())) });
-    if (signOut && (!needle || "sign out log out".includes(needle))) {
+    if (signOut && (!needle || "sign out log out".includes(needle.toLowerCase()))) {
       out.push({ key: "signout", label: "Sign out", hint: "Account", icon: LogOut, run: () => { onClose(); startTransition(() => signOut()); } });
     }
     return out;
-  }, [q, items, searchHref, signOut, onClose, router]);
+  }, [q, items, records, searchHref, signOut, onClose, router]);
 
   useEffect(() => input.current?.focus(), []);
 

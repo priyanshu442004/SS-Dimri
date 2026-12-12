@@ -1,5 +1,6 @@
 "use client";
 
+import { filterItems } from "@/lib/domain/search-match";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ChartWidget, Detail, Kpi, Status } from "@/lib/perf/types";
@@ -90,7 +91,7 @@ export function DetailModal({ detail, onClose }: { detail: Detail; onClose: () =
     document.body.style.overflow = "hidden";
     return () => { document.removeEventListener("keydown", onKey); document.body.style.overflow = prev; };
   }, [onClose]);
-  const rows = q ? detail.rows.filter((r) => r.some((c) => String(c).toLowerCase().includes(q.toLowerCase()))) : detail.rows;
+  const rows = filterItems(detail.rows, q, (r) => r.map(String).join(" "));
   return createPortal(
     <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[rgba(16,24,40,0.45)] p-4" onClick={onClose} role="presentation">
       <div role="dialog" aria-modal="true" aria-label={detail.title} className="flex max-h-[85vh] w-full max-w-[900px] flex-col overflow-hidden rounded-[10px] bg-white shadow-2xl" onClick={(e) => e.stopPropagation()}>

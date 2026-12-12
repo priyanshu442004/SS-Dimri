@@ -11,7 +11,7 @@ import { complianceScope } from "@/lib/services/compliance";
 import { clientScope } from "@/lib/services/clients";
 import { holidaySet, itemsOf, loadRules } from "@/lib/services/compliance-rules";
 import { ruleUsage } from "@/lib/services/compliance-admin";
-import { describeSchedule, iso, periodsBetween, planOccurrences, suggestedStartDate } from "@/lib/domain/compliance-schedule";
+import { automaticWithoutDate, describeSchedule, iso, periodsBetween, planOccurrences, suggestedStartDate } from "@/lib/domain/compliance-schedule";
 import { stageProgress, workflowFor, WORKFLOWS } from "@/lib/domain/compliance-workflows";
 import { canDelete } from "@/lib/services/deletions";
 import { employeeOptions, lineEmployeeOptions, visibleClientOptions } from "@/lib/services/lookups";
@@ -297,8 +297,8 @@ export default async function CompliancesPage({ searchParams }: PageProps<"/app/
       <div className="space-y-6">
         <Card title="How automatic compliance tasks work" icon={<Workflow />} actions={<ActionButton variant="primary" action={runComplianceTasksAction}>Create due tasks now</ActionButton>}>
           <ol className="list-decimal space-y-1 pl-5 text-sm text-ink/85">
-            <li>On each client, tick its compliances and enter the <strong>first task date</strong> of each (Clients → client → Details), or set it below for every client at once. Without a date no task is created; due dates still show on the calendars.</li>
-            <li>On the task date one task per client + compliance + period is created (never twice), and again every period, the same number of days before the due date.</li>
+            <li>On each client, tick its compliances (Clients → client → Details). Their tasks then come <strong>by themselves</strong>, by the rule below, and go into the team&apos;s to-do list. A <strong>first task date</strong> is needed only to start on another day, and for AGM, event and optional compliances. Switch &ldquo;Automatic tasks&rdquo; off to stop one.</li>
+            <li>On the task date (shown as &ldquo;next&rdquo; on each rule) one task per client + compliance + period is created (never twice), and again every period, the same number of days before the due date.</li>
             <li>It goes to the client&apos;s team: junior = maker, mid-level / TL = checker, senior = final reviewer (HOD). With no team it goes to the person set here, and administrators are told to allocate.</li>
             <li>Internal due = statutory due − 2 days (the working day before, if that is a Sunday or an office holiday). The maker is reminded 2 days before it; the task is overdue after it; after the statutory due date it is escalated to the final reviewer.</li>
             <li>The task carries the department&apos;s work steps; approving it (checker or final reviewer) marks the filing done.</li>
@@ -330,7 +330,7 @@ export default async function CompliancesPage({ searchParams }: PageProps<"/app/
                     {next && <span className="text-muted"> · next: {next.label} — task {formatDate(next.taskDate)}, internal due {formatDate(next.internalDue)}, due <strong className="text-ink">{formatDate(next.due)}</strong></span>}
                   </p>
                 </div>
-                <p className="shrink-0 text-right text-xs text-muted"><strong className="text-base text-ink">{u.scheduled}</strong> / {u.clients} active client{u.clients === 1 ? "" : "s"}<br />with a first task date</p>
+                <p className="shrink-0 text-right text-xs text-muted"><strong className="text-base text-ink">{r.autoTasks && r.schedule ? (automaticWithoutDate(r.schedule, r.isOptional) ? u.clients : u.scheduled) : 0}</strong> / {u.clients} active client{u.clients === 1 ? "" : "s"}<br />with automatic tasks</p>
               </div>
               {r.schedule ? (
                 <div className="mt-3 space-y-3 border-t border-line pt-3">

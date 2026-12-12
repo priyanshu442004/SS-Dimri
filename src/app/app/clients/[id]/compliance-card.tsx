@@ -3,7 +3,7 @@ import { CalendarClock } from "lucide-react";
 import { prisma } from "@/lib/db";
 import { formatDate, todayDateOnly } from "@/lib/dates";
 import { complianceStatus, COMPLIANCE_STATUS_LABELS } from "@/lib/domain/compliance";
-import { describeSchedule, planOccurrences, plusDays, startDateLabel } from "@/lib/domain/compliance-schedule";
+import { automaticWithoutDate, describeSchedule, planOccurrences, plusDays, startDateLabel } from "@/lib/domain/compliance-schedule";
 import { stageProgress } from "@/lib/domain/compliance-workflows";
 import { extensionMap, holidaySet, loadRules, stateCodeOf } from "@/lib/services/compliance-rules";
 import { Badge, Card } from "@/components/ui";
@@ -36,7 +36,8 @@ export async function ClientCompliances({ clientId, organizationId, edit, gstReg
   ]);
   const latest = new Map<string, (typeof entries)[number]>();
   for (const e of entries) if (!latest.has(e.complianceItemId!)) latest.set(e.complianceItemId!, e);
-  const scheduled = links.filter((l) => l.startDate).length;
+  const follows = (itemId: string) => { const r = rules.get(itemId); return !!r?.schedule && r.autoTasks && automaticWithoutDate(r.schedule, r.isOptional); };
+  const automatic = links.filter((l) => rules.get(l.complianceItemId)?.autoTasks && rules.get(l.complianceItemId)?.schedule && (l.startDate || follows(l.complianceItemId))).length;
   const state = stateCodeOf({ gstRegistrations });
 
   return (
@@ -48,7 +49,7 @@ export async function ClientCompliances({ clientId, organizationId, edit, gstReg
       {links.length === 0 ? <p className="text-sm text-muted">No compliances chosen yet.{edit && " Pick the departments under Details."}</p> : (
         <div className="space-y-4 text-sm">
           <p className="text-xs text-muted">
-            {scheduled} of {links.length} with a date for automatic tasks.{edit && scheduled < links.length && <> Set the first task date of each under <Link href={`/app/clients/${clientId}?tab=details`} className="text-brand-700 hover:underline">Details</Link>.</>}
+            {automatic} of {links.length} create their tasks automatically, each period.{edit && automatic < links.length && <> The others wait for a date: set it under <Link href={`/app/clients/${clientId}?tab=details`} className="text-brand-700 hover:underline">Details</Link>.</>}
           </p>
           {[...new Set(links.map((l) => l.item.department))].map((dept) => (
             <div key={dept}>
@@ -57,7 +58,7 @@ export async function ClientCompliances({ clientId, organizationId, edit, gstReg
                 {links.filter((l) => l.item.department === dept).map((l) => {
                   const rule = rules.get(l.complianceItemId);
                   const s = rule?.schedule ?? null;
-                  const next = s ? planOccurrences({ schedule: s, startDate: l.startDate, leadDays: rule!.leadDays, internalDays: rule!.internalDays, holidays, stateCode: state, extensions: extensions.get(l.complianceItemId) }, today, plusDays(today, 800))[0] : undefined;
+                  const next = s ? planOccurrences({ schedule: s, startDate: l.startDate, leadDays: rule!.leadDays, internalDays: rule!.internalDays, holidays, stateCode: state, extensions: extensions.get(l.complianceItemId), automatic: follows(l.complianceItemId) }, today, plusDays(today, 800))[0] : undefined;
                   const e = latest.get(l.complianceItemId);
                   const st = e ? complianceStatus(e, today) : null;
                   const step = e?.task ? stageProgress(e.task.workflowCode, e.task.stageNo) : null;
@@ -68,7 +69,7 @@ export async function ClientCompliances({ clientId, organizationId, edit, gstReg
                         <p className="font-medium">{l.item.name}</p>
                         <p className="text-xs text-muted">
                           {s ? describeSchedule(s) : "No fixed due date"}
-                          {s && (l.startDate ? <> · {startDateLabel(s)} <strong className="text-ink">{formatDate(l.startDate)}</strong></> : <> · <span className="text-warn">no date — no automatic task</span></>)}
+                          {s && (l.startDate ? <> · {startDateLabel(s)} <strong className="text-ink">{formatDate(l.startDate)}</strong></> : follows(l.complianceItemId) ? <> · <span className="text-ok">automatic</span></> : <> · <span className="text-warn">{rule!.autoTasks ? "waits for a date" : "automatic tasks off"}</span></>)}
                           {team && <> · {team}</>}
                         </p>
                       </div>

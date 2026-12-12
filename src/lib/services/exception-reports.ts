@@ -10,6 +10,9 @@ import { getPolicy, holidaySet, leadsOf, ruleSubjects, scheduleOf } from "./offi
 // late, and morning plans sent but not approved by the Team Lead. A Team Lead sees their own line; the
 // owner / administrators everyone.
 
+/** The reports need only the firm: the daily digest runs them without a signed-in person. */
+export type Viewer = Pick<AppContext, "organization">;
+
 const nameOf = (e: { firstName: string; lastName: string | null }) => `${e.firstName} ${e.lastName ?? ""}`.trim();
 
 /** Whose rows the viewer may see: "ALL", the ids of their line (themselves left out), or null = not a Team Lead. */
@@ -23,7 +26,7 @@ export async function exceptionScope(ctx: AppContext): Promise<"ALL" | string[] 
 
 export type ExceptionFilters = { from: string; to: string; departments: string[]; employees: string[]; approvers: string[] };
 
-async function people(ctx: AppContext, scope: "ALL" | string[], f: ExceptionFilters) {
+async function people(ctx: Viewer, scope: "ALL" | string[], f: ExceptionFilters) {
   const subjects = await ruleSubjects(ctx.organization.id);
   const ids = [...subjects.values()].filter((s) => s.plans && (scope === "ALL" || scope.includes(s.employeeId))).map((s) => s.employeeId)
     .filter((id) => !f.employees.length || f.employees.includes(id));
@@ -55,7 +58,7 @@ export type EodExceptionRow = {
  * Days worked in the period whose EOD was not filed, filed after the window (fined), or filed only after
  * marking out / the next morning inside the 1-hour window (not fined, but listed).
  */
-export async function eodExceptions(ctx: AppContext, scope: "ALL" | string[], f: ExceptionFilters): Promise<EodExceptionRow[]> {
+export async function eodExceptions(ctx: Viewer, scope: "ALL" | string[], f: ExceptionFilters): Promise<EodExceptionRow[]> {
   const org = ctx.organization.id;
   const tz = ctx.organization.timezone;
   const from = dateOnly(f.from);
@@ -113,7 +116,7 @@ export type PlanApprovalRow = {
 };
 
 /** Morning plans sent by the person but not approved by their Senior / Team Lead yet. */
-export async function pendingPlanApprovals(ctx: AppContext, scope: "ALL" | string[], f: ExceptionFilters): Promise<PlanApprovalRow[]> {
+export async function pendingPlanApprovals(ctx: Viewer, scope: "ALL" | string[], f: ExceptionFilters): Promise<PlanApprovalRow[]> {
   const { rows: emps, leads, leadNames } = await people(ctx, scope, f);
   if (!emps.length) return [];
   const empBy = new Map(emps.map((e) => [e.id, e]));
@@ -172,7 +175,7 @@ export function defaultPeriod(tz: string) {
 }
 
 export type LocationExceptionRow = {
-  date: string; employee: string; department: string | null; what: string; place: string | null; at: Date | null;
+  date: string; employeeId: string; employee: string; department: string | null; what: string; place: string | null; at: Date | null;
   distanceM: number | null; latitude: number | null; longitude: number | null;
 };
 
@@ -181,7 +184,7 @@ export type LocationExceptionRow = {
  * and client check-in / check-out flagged OUT. Only possible when the firm lets it through (Settings:
  * "Flag only"), or for marks made before the range was set to block.
  */
-export async function locationExceptions(ctx: AppContext, scope: "ALL" | string[], f: ExceptionFilters): Promise<LocationExceptionRow[]> {
+export async function locationExceptions(ctx: Viewer, scope: "ALL" | string[], f: ExceptionFilters): Promise<LocationExceptionRow[]> {
   const org = ctx.organization.id;
   const range = { gte: dateOnly(f.from), lte: dateOnly(f.to) };
   const empWhere = {
@@ -193,22 +196,22 @@ export async function locationExceptions(ctx: AppContext, scope: "ALL" | string[
   const [records, visits] = await Promise.all([
     prisma.attendanceRecord.findMany({
       where: { organizationId: org, attendanceDate: range, OR: [{ timeInFence: { in: ["OUT", "PASS"] } }, { timeOutFence: { in: ["OUT", "PASS"] } }], employee: empWhere },
-      select: { attendanceDate: true, timeIn: true, timeOut: true, timeInFence: true, timeOutFence: true, timeInDistanceM: true, timeOutDistanceM: true, timeInPlaceName: true, timeOutPlaceName: true, timeInLatitude: true, timeInLongitude: true, timeOutLatitude: true, timeOutLongitude: true, employee: { select: { firstName: true, lastName: true, department: { select: { name: true } } } } },
+      select: { attendanceDate: true, timeIn: true, timeOut: true, timeInFence: true, timeOutFence: true, timeInDistanceM: true, timeOutDistanceM: true, timeInPlaceName: true, timeOutPlaceName: true, timeInLatitude: true, timeInLongitude: true, timeOutLatitude: true, timeOutLongitude: true, employee: { select: { id: true, firstName: true, lastName: true, department: { select: { name: true } } } } },
     }),
     prisma.clientVisit.findMany({
       where: { organizationId: org, visitDate: range, OR: [{ startFence: { in: ["OUT", "PASS"] } }, { endFence: { in: ["OUT", "PASS"] } }], employee: empWhere },
-      select: { visitDate: true, placeName: true, startedAt: true, endedAt: true, startFence: true, endFence: true, startDistanceM: true, endDistanceM: true, startLatitude: true, startLongitude: true, endLatitude: true, endLongitude: true, employee: { select: { firstName: true, lastName: true, department: { select: { name: true } } } } },
+      select: { visitDate: true, placeName: true, startedAt: true, endedAt: true, startFence: true, endFence: true, startDistanceM: true, endDistanceM: true, startLatitude: true, startLongitude: true, endLatitude: true, endLongitude: true, employee: { select: { id: true, firstName: true, lastName: true, department: { select: { name: true } } } } },
     }),
   ]);
   const num = (d: { toString(): string } | null) => (d == null ? null : Number(d.toString()));
   const out: LocationExceptionRow[] = [];
   for (const r of records) {
-    const base = { date: toIsoDate(r.attendanceDate), employee: nameOf(r.employee), department: r.employee.department?.name ?? null };
+    const base = { date: toIsoDate(r.attendanceDate), employeeId: r.employee.id, employee: nameOf(r.employee), department: r.employee.department?.name ?? null };
     if (r.timeInFence === "OUT" || r.timeInFence === "PASS") out.push({ ...base, what: r.timeInFence === "PASS" ? "Mark in (allowed once by admin)" : "Mark in", place: r.timeInPlaceName, at: r.timeIn, distanceM: r.timeInDistanceM, latitude: num(r.timeInLatitude), longitude: num(r.timeInLongitude) });
     if (r.timeOutFence === "OUT" || r.timeOutFence === "PASS") out.push({ ...base, what: r.timeOutFence === "PASS" ? "Mark out (allowed once by admin)" : "Mark out", place: r.timeOutPlaceName, at: r.timeOut, distanceM: r.timeOutDistanceM, latitude: num(r.timeOutLatitude), longitude: num(r.timeOutLongitude) });
   }
   for (const v of visits) {
-    const base = { date: toIsoDate(v.visitDate), employee: nameOf(v.employee), department: v.employee.department?.name ?? null, place: v.placeName };
+    const base = { date: toIsoDate(v.visitDate), employeeId: v.employee.id, employee: nameOf(v.employee), department: v.employee.department?.name ?? null, place: v.placeName };
     if (v.startFence === "OUT" || v.startFence === "PASS") out.push({ ...base, what: v.startFence === "PASS" ? "Client check-in (allowed once by admin)" : "Client check-in", at: v.startedAt, distanceM: v.startDistanceM, latitude: num(v.startLatitude), longitude: num(v.startLongitude) });
     if (v.endFence === "OUT" || v.endFence === "PASS") out.push({ ...base, what: v.endFence === "PASS" ? "Client check-out (allowed once by admin)" : "Client check-out", at: v.endedAt, distanceM: v.endDistanceM, latitude: num(v.endLatitude), longitude: num(v.endLongitude) });
   }

@@ -1,3 +1,5 @@
+import { personNameWhere } from "@/lib/services/text-search";
+import { SearchBox } from "@/components/suggest-input";
 import { MultiSelect } from "@/components/multi-select";
 import { isUuid, listParam } from "@/lib/list-params";
 import { employeeScope, seesFirm } from "@/lib/hierarchy";
@@ -51,12 +53,9 @@ export default async function EmployeesPage({ searchParams }: PageProps<"/app/em
       q
         ? {
             OR: [
-              { firstName: { contains: q, mode: "insensitive" } },
-              { lastName: { contains: q, mode: "insensitive" } },
+              await personNameWhere(org, q),
               { email: { contains: q, mode: "insensitive" } },
               { mobile: { contains: q } },
-              { permanentEmployeeCode: { contains: q, mode: "insensitive" } },
-              { temporaryEmployeeCode: { contains: q, mode: "insensitive" } },
             ],
           }
         : {},
@@ -120,7 +119,7 @@ export default async function EmployeesPage({ searchParams }: PageProps<"/app/em
       <form className="mb-4 flex gap-2" role="search">
         {filter !== "all" && <input type="hidden" name="status" value={filter} />}
         <MultiSelect name="department" label="Department" allLabel="All departments" defaultValue={department} options={staffDepartments.map((d) => ({ value: d.id, label: d.name }))} className="w-52 shrink-0" />
-        <input name="q" defaultValue={q} placeholder="Search name, email, mobile or employee ID" aria-label="Search employees" className="h-10 w-full max-w-sm rounded-md border border-line bg-surface px-3 text-sm" />
+        <SearchBox key={q} defaultValue={q} placeholder="Search name, email, mobile or employee ID" ariaLabel="Search employees" kinds={["staff"]} className="w-full max-w-sm" />
         <button className="h-10 rounded-md border border-line bg-surface px-4 text-sm hover:bg-subtle">Search</button>
       </form>
       {employees.length === 0 ? (

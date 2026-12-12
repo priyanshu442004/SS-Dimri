@@ -1,12 +1,16 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useMemo, useState } from "react";
 import { ArrowDownUp, Plus, Trash2 } from "lucide-react";
 import { ActionForm, inputCls, SubmitButton, type FormState } from "@/components/form";
+import { SuggestInput } from "@/components/suggest-input";
 import { Badge } from "@/components/ui";
+import { AutoLines } from "./plan-auto-lines";
 
 type Act = (p: FormState, fd: FormData) => Promise<FormState>;
-type Status = "DONE" | "PENDING" | "CARRIED_FORWARD";
+export type PlanStatus = "DONE" | "PENDING" | "CARRIED_FORWARD";
+type Status = PlanStatus;
+export type Keyed<T> = T & { _k: string };
 
 export type EditorLine = {
   id?: string;
@@ -22,6 +26,8 @@ export type EditorLine = {
   reason?: string | null;
   /** Shown only: where an old-work line came from. */
   note?: string | null;
+  /** A task or bill that joined the plan by itself: shown grouped, not edited here. */
+  auto?: boolean;
 };
 
 const PRIORITY: { value: string; label: string; cls: string }[] = [
@@ -65,15 +71,18 @@ export function PlanEditor({ action, mode, lines: initial, clients, today, submi
     setSeen(signature);
     setLines(initial.map((l) => ({ ...l, _k: key() })));
   }
-  const listId = useId();
+  const clientChoices = useMemo(() => [...clients.map((c) => ({ id: c.value, label: c.label })), { id: "office", label: "Office / Other" }], [clients]);
   const byLabel = new Map(clients.map((c) => [c.label.toLowerCase(), c.value]));
   const eod = mode === "eod";
   const update = (k: string, patch: Partial<EditorLine>) => setLines((ls) => ls.map((l) => (l._k === k ? { ...l, ...patch } : l)));
+  const updateMany = (keys: string[], patch: Partial<EditorLine>) => setLines((ls) => ls.map((l) => (keys.includes(l._k) ? { ...l, ...patch } : l)));
+  const autoLines = lines.filter((l) => l.auto);
+  const typed = lines.filter((l) => !l.auto);
   const add = () => setLines((ls) => [...ls, { _k: key(), task: "", origin: eod ? "NEW" : "PLANNED", clientName: "", expectedBy: today, priority: "MEDIUM", status: eod ? "DONE" : null }]);
   // Urgent first, then High, Medium, Low; then the nearest expected date (also done on save).
   const sortLines = () => setLines((ls) => ls.map((l, i) => ({ l, i })).sort((a, b) => (RANK[a.l.priority ?? "MEDIUM"] ?? 2) - (RANK[b.l.priority ?? "MEDIUM"] ?? 2) || (a.l.expectedBy || "9999").localeCompare(b.l.expectedBy || "9999") || a.i - b.i).map((x) => x.l));
   const payload = JSON.stringify(
-    lines.filter((l) => l.task.trim()).map(({ _k: _key, note: _note, ...l }) => {
+    lines.filter((l) => l.task.trim()).map(({ _k: _key, note: _note, auto: _auto, ...l }) => {
       const id = byLabel.get((l.clientName ?? "").trim().toLowerCase());
       return { ...l, clientId: id ?? null, clientName: l.clientName?.trim() || null, expectedBy: l.expectedBy || null, priority: l.priority || null };
     }),
@@ -82,10 +91,10 @@ export function PlanEditor({ action, mode, lines: initial, clients, today, submi
   return (
     <ActionForm action={action}>
       <input type="hidden" name="items" value={payload} />
-      <datalist id={listId}>{clients.map((c) => <option key={c.value} value={c.label} />)}<option value="Office / Other" /></datalist>
-      {lines.length === 0 && <p className="rounded-lg border border-dashed border-line p-4 text-center text-sm text-muted">{eod ? "No lines yet. Add the work you did today." : "No tasks yet. Add what you will work on today."}</p>}
+      <AutoLines lines={autoLines} eod={eod} update={updateMany} />
+      {typed.length === 0 && autoLines.length === 0 && <p className="rounded-lg border border-dashed border-line p-4 text-center text-sm text-muted">{eod ? "No lines yet. Add the work you did today." : "No tasks yet. Add what you will work on today."}</p>}
       <ol className="space-y-3">
-        {lines.map((l, i) => (
+        {typed.map((l, i) => (
           <li key={l._k} className="rounded-lg border border-line bg-surface p-3">
             <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
               <span className="font-mono text-muted">{i + 1}.</span>
@@ -98,7 +107,7 @@ export function PlanEditor({ action, mode, lines: initial, clients, today, submi
             </div>
             <div className="grid gap-2 sm:grid-cols-[1fr_2fr_10rem_8rem]">
               <label className="text-xs font-medium">Client
-                <input list={listId} value={l.clientName ?? ""} onChange={(e) => update(l._k, { clientName: e.target.value })} placeholder="Client or 'Internal'" className={`${inputCls} mt-1`} autoComplete="off" />
+                <SuggestInput ariaLabel="Client" options={clientChoices} openOnFocus value={l.clientName ?? ""} onChange={(v) => update(l._k, { clientName: v })} placeholder="Client or 'Internal'" className="mt-1" />
               </label>
               <label className="text-xs font-medium">Task
                 <input value={l.task} onChange={(e) => update(l._k, { task: e.target.value })} placeholder="What will be done" className={`${inputCls} mt-1`} required />

@@ -1,5 +1,6 @@
 "use client";
 
+import { filterItems } from "@/lib/domain/search-match";
 import { useActionState, useMemo, useState } from "react";
 import { clsx } from "clsx";
 import { ActionForm, ErrorsContext, SelectField, SubmitButton, TextField, Checkbox, useSubmitWithoutReset, type FormState } from "@/components/form";
@@ -48,10 +49,8 @@ function ClientChecklist({ clients, selected, setSelected, ofPerson, setOfPerson
 }) {
   const [q, setQ] = useState("");
   const shown = useMemo(() => {
-    const t = q.trim().toLowerCase();
-    return clients.filter((c) =>
-      (ofPerson === "" || (ofPerson === "none" ? c.people.length === 0 : c.people.some((p) => p.id === ofPerson))) &&
-      (!t || c.name.toLowerCase().includes(t) || (c.code ?? "").toLowerCase().includes(t)));
+    const ofThem = clients.filter((c) => ofPerson === "" || (ofPerson === "none" ? c.people.length === 0 : c.people.some((p) => p.id === ofPerson)));
+    return filterItems(ofThem, q, (c) => `${c.name} ${c.code ?? ""}`);
   }, [clients, q, ofPerson]);
   const allShown = shown.length > 0 && shown.every((c) => selected.has(c.id));
   const toggle = (id: string, on: boolean) => { const s = new Set(selected); if (on) s.add(id); else s.delete(id); setSelected(s); };
