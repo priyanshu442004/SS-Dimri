@@ -229,3 +229,23 @@ test("7 · the client login sees only its own business", async ({ browser }) => 
   await expect(c).toHaveURL(/\/client/);
   await c.context().close();
 });
+
+test("8 · observations: the Senior sees their line's client and their own, not the line member's on an unallotted client", async () => {
+  const obs = { alpha: `Alpha obs ${run}`, beta: `Beta obs ${run}`, epsilon: `Epsilon obs ${run}` };
+  for (const [k, details] of Object.entries(obs)) {
+    if ((await pool.query(`SELECT 1 FROM client_observations WHERE organization_id = $1 AND details = $2`, [org, details])).rows.length) continue;
+    const who = k === "epsilon" ? ids.ravi : ids.sita;
+    await pool.query(`INSERT INTO client_observations (id, organization_id, client_id, observed_on, details, responsible_employee_id, created_at, updated_at) VALUES (gen_random_uuid(), $1, $2, $3::date, $4, $5, now(), now())`,
+      [org, client[k], ist(-1), details, who]);
+  }
+  await pages.owner.goto("/app/observations");
+  for (const d of Object.values(obs)) await expect(text(pages.owner, d).first()).toBeVisible();
+  await pages.lead.goto("/app/observations");
+  await expect(text(pages.lead, obs.alpha).first()).toBeVisible();
+  await expect(text(pages.lead, obs.beta)).toHaveCount(0);
+  await expect(text(pages.lead, obs.epsilon)).toHaveCount(0);
+  await pages.sita.goto("/app/observations");
+  await expect(text(pages.sita, obs.beta).first()).toBeVisible();
+  await expect(text(pages.sita, obs.epsilon)).toHaveCount(0);
+  await shot(pages.lead, "8-senior-observations");
+});
