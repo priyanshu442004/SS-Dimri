@@ -27,8 +27,8 @@ import { hideFromManualRules } from "./access-restrictions";
 /**
  * Which clients a person sees (tracker S.No. 111, hierarchy rule of S.No. 97): the owner and administrators
  * (or "See all clients" given by name) every client; a Team Leader / Manager the clients of their own line —
- * allocated to them or anyone reporting to them (all levels), or with their line's tasks — plus the ones they
- * registered themselves; a team member only the clients allocated to them or with their tasks.
+ * allocated to them or anyone reporting to them (all levels), or with tasks they are on themselves — plus the
+ * ones they registered themselves; a team member only the clients allocated to them or with their tasks.
  */
 export function clientScope(ctx: AppContext): Prisma.ClientWhereInput {
   const hide = ctx.hiddenClientIds ?? [];
@@ -52,7 +52,10 @@ function clientScopeBase(ctx: AppContext): Prisma.ClientWhereInput {
           status: { in: ["ACTIVE", "ON_HOLD"] },
           OR: [
             { teamAllocations: { some: { status: { in: ["ACTIVE", "PLANNED"] }, OR: [{ employee: line }, { reportsTo: line }, { teamLeader: line }] } } },
-            { tasks: { some: { OR: [{ assignments: { some: { employee: line, removedAt: null } } }, { maker: line }, { checker: line }] } } },
+            // Tasks count only when the lead is on them in person (12 Dec 2026): a line member's task — e.g. an
+            // automatic compliance task for an unallocated client sent to the rule's fallback person — does not
+            // put that client in the whole line's client list.
+            { tasks: { some: { OR: [{ assignments: { some: { employeeId: me, removedAt: null } } }, { makerEmployeeId: me }, { checkerEmployeeId: me }, { reviewerEmployeeId: me }] } } },
           ],
         },
       ],
