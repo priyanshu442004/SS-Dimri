@@ -2,7 +2,7 @@ import { clientNameWhere } from "./text-search";
 import "server-only";
 import type { Prisma } from "@/generated/prisma/client";
 import type { AppContext } from "@/lib/session";
-import { clientScope } from "./clients";
+import { clientScope, ownClientsWhere, splitsClientList } from "./clients";
 import { isGstType } from "@/lib/domain/gst-type";
 import { appendList, isUuid, listParam } from "@/lib/list-params";
 
@@ -20,7 +20,11 @@ export const CLIENT_STATUS_TABS = [
 export const CLIENT_SORTS = { name: "Name A–Z", name_desc: "Name Z–A", code: "Client code", newest: "Newest first", oldest: "Oldest first" } as const;
 export type ClientSort = keyof typeof CLIENT_SORTS;
 
+export type ClientView = "mine" | "team";
+
 export type ClientFilters = {
+  /** A lead's list (15 Dec 2026): their own clients (default) or their team's other clients. */
+  view: ClientView;
   status: string;
   q: string;
   // Each filter takes several values (7 Dec 2026); empty = no filter.
@@ -44,6 +48,7 @@ export function parseClientFilters(sp: Record<string, string | string[] | undefi
   const sort = str(sp.sort);
   const short = (s: string) => s.length <= 60;
   return {
+    view: str(sp.view) === "team" ? "team" : "mine",
     status: CLIENT_STATUS_TABS.some((t) => t.key === status) ? status : "all",
     q: str(sp.q).slice(0, 80),
     service: listParam(sp.service, isUuid),
@@ -57,11 +62,18 @@ export function parseClientFilters(sp: Record<string, string | string[] | undefi
   };
 }
 
+/** The "My clients" / "My team's clients" part of a lead's list; nothing for anyone else. */
+export function clientViewWhere(ctx: AppContext, view: ClientView): Prisma.ClientWhereInput {
+  if (!splitsClientList(ctx)) return {};
+  return view === "team" ? { NOT: ownClientsWhere(ctx) } : ownClientsWhere(ctx);
+}
+
 export async function clientListWhere(ctx: AppContext, f: ClientFilters): Promise<Prisma.ClientWhereInput> {
   const q = f.q;
   return {
     AND: [
       clientScope(ctx),
+      clientViewWhere(ctx, f.view),
       f.status === "all" ? {} : { status: f.status as Prisma.EnumClientStatusFilter["equals"] },
       q
         ? {
@@ -119,6 +131,7 @@ export function clientListOrder(sort: ClientSort): Prisma.ClientOrderByWithRelat
 
 export function clientFiltersQuery(f: ClientFilters, extra: Record<string, string | number> = {}) {
   const p = new URLSearchParams({
+    ...(f.view === "team" && { view: "team" }),
     ...(f.status !== "all" && { status: f.status }),
     ...(f.q && { q: f.q }),
     ...(f.sort !== "name" && { sort: f.sort }),

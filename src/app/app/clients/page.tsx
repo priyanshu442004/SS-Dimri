@@ -4,10 +4,10 @@ import Link from "next/link";
 import { prisma } from "@/lib/db";
 import { can } from "@/lib/permissions";
 import { requireCapability } from "@/lib/session";
-import { clientScope } from "@/lib/services/clients";
+import { clientScope, splitsClientList } from "@/lib/services/clients";
 import { lineIds, seesFirm } from "@/lib/hierarchy";
 import { complianceChoices } from "@/lib/services/client-compliances";
-import { CLIENT_SORTS, CLIENT_STATUS_TABS, clientFiltersQuery, clientListOrder, clientListWhere, parseClientFilters } from "@/lib/services/client-list";
+import { CLIENT_SORTS, CLIENT_STATUS_TABS, clientFiltersQuery, clientListOrder, clientListWhere, clientViewWhere, parseClientFilters } from "@/lib/services/client-list";
 import { employeeOptions } from "@/lib/services/lookups";
 import { DownloadButton, EmptyState, LinkButton, Notice, PageHeader, Pagination, StatusBadge, TabNav, Table, Td, Th } from "@/components/ui";
 import { Building2 } from "lucide-react";
@@ -26,6 +26,17 @@ export default async function ClientsPage({ searchParams }: PageProps<"/app/clie
   const viewAll = can(ctx, "clients.view_all");
   const where = await clientListWhere(ctx, f);
   const line = new Set(viewAll && !seesFirm(ctx, "clients.view_all") ? await lineIds(ctx) : []);
+  // A lead sees "My clients" by default and can switch to "My team's clients" (15 Dec 2026).
+  const split = splitsClientList(ctx);
+  const viewCount = (v: "mine" | "team") =>
+    split ? prisma.client.count({ where: { AND: [clientScope(ctx), clientViewWhere(ctx, v), f.status === "all" ? {} : { status: f.status as never }] } }) : Promise.resolve(0);
+  const [mineCount, teamCount] = await Promise.all([viewCount("mine"), viewCount("team")]);
+  const showSwitch = split && (teamCount > 0 || f.view === "team");
+  const viewQs = f.view === "team" ? "view=team" : "";
+  const statusHref = (key: string) => {
+    const p = [viewQs, key === "all" ? "" : `status=${key}`].filter(Boolean).join("&");
+    return `/app/clients${p ? `?${p}` : ""}`;
+  };
 
   const [clients, total, services, pendingCount, constitutions, states, departments, team, groups] = await Promise.all([
     prisma.client.findMany({
@@ -58,7 +69,11 @@ export default async function ClientsPage({ searchParams }: PageProps<"/app/clie
     <>
       <PageHeader icon={<Building2 />}
         title="Clients"
-        description={firm ? "All registered businesses." : viewAll ? "Clients of your team: allocated to you or anyone reporting to you (all levels), or with your team's tasks." : "Clients you are allocated to or have tasks for."}
+        description={
+          firm ? "All registered businesses."
+          : showSwitch ? (f.view === "team" ? "Clients of the people who report to you, other than your own." : "Clients you are allocated to, work on, or registered.")
+          : "Clients you are allocated to or have tasks for."
+        }
         actions={
           <>
             {can(ctx, "clients.approve") && <LinkButton variant="secondary" href="/app/clients/approvals">Approval queue{pendingCount ? ` (${pendingCount})` : ""}</LinkButton>}
@@ -72,16 +87,31 @@ export default async function ClientsPage({ searchParams }: PageProps<"/app/clie
       {typeof sp.registered === "string" && sp.registered && (
         <div className="mb-4"><Notice tone="ok">{sp.registered} is registered and sent to an administrator for approval. It appears in your list once approved and allocated to you.</Notice></div>
       )}
+      {showSwitch && (
+        <nav aria-label="Whose clients" className="mb-4 inline-flex rounded-lg border border-line bg-surface p-1">
+          {([["mine", "My clients", mineCount], ["team", "My team's clients", teamCount]] as const).map(([key, label, n]) => {
+            const on = f.view === key;
+            const p = [key === "team" ? "view=team" : "", f.status === "all" ? "" : `status=${f.status}`].filter(Boolean).join("&");
+            return (
+              <Link key={key} href={`/app/clients${p ? `?${p}` : ""}`} aria-current={on ? "page" : undefined}
+                className={`rounded-md px-4 py-1.5 text-sm font-medium ${on ? "bg-brand-700 text-white" : "text-muted hover:bg-subtle hover:text-ink"}`}>
+                {label} <span className={on ? "opacity-80" : "text-muted"}>({n})</span>
+              </Link>
+            );
+          })}
+        </nav>
+      )}
       <TabNav
         current={f.status}
         tabs={CLIENT_STATUS_TABS.map((t) => ({
           key: t.key,
           label: t.label,
-          href: `/app/clients${t.key === "all" ? "" : `?status=${t.key}`}`,
+          href: statusHref(t.key),
           count: t.key === "PENDING_APPROVAL" ? pendingCount : undefined,
         }))}
       />
       <form className="mb-4 flex flex-wrap gap-2" role="search">
+        {f.view === "team" && <input type="hidden" name="view" value="team" />}
         {f.status !== "all" && <input type="hidden" name="status" value={f.status} />}
         <SearchBox key={f.q} defaultValue={f.q} placeholder="Search name, code, PAN, GSTIN, contact" ariaLabel="Search clients" kinds={["clients"]} className="w-full max-w-xs" />
         <MultiSelect name="dept" label="Department" allLabel="All departments" defaultValue={f.department} options={departments.map((d) => ({ value: d, label: d }))} className="w-44" />
@@ -95,7 +125,7 @@ export default async function ClientsPage({ searchParams }: PageProps<"/app/clie
           {Object.entries(CLIENT_SORTS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
         </select>
         <button className="h-10 rounded-md border border-line bg-surface px-4 text-sm hover:bg-subtle">Apply</button>
-        {(narrowed || f.sort !== "name") && <Link href={`/app/clients${f.status !== "all" ? `?status=${f.status}` : ""}`} className="flex h-10 items-center px-2 text-sm text-muted hover:text-ink">Clear</Link>}
+        {(narrowed || f.sort !== "name") && <Link href={statusHref(f.status)} className="flex h-10 items-center px-2 text-sm text-muted hover:text-ink">Clear</Link>}
       </form>
       {total > 0 && <p className="mb-2 text-xs text-muted">{total} {total === 1 ? "client" : "clients"}</p>}
 

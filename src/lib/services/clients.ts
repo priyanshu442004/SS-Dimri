@@ -72,6 +72,29 @@ function clientScopeBase(ctx: AppContext): Prisma.ClientWhereInput {
   };
 }
 
+/**
+ * A lead's "My clients" (15 Dec 2026): the clients they are on themselves — on the allocation as team member,
+ * reviewer (Reports to) or Team Leader, on a task, registered by them, or ticked for them by name. The rest of
+ * their list is "My team's clients". Only splits the list for leads who do not see the whole firm.
+ */
+export function ownClientsWhere(ctx: AppContext): Prisma.ClientWhereInput {
+  const me = ctx.employee?.id ?? "00000000-0000-0000-0000-000000000000";
+  const grant = ctx.grantedClientIds ?? [];
+  return {
+    OR: [
+      { createdById: ctx.user.id },
+      ...(grant.length ? [{ id: { in: grant } }] : []),
+      { teamAllocations: { some: { status: { in: ["ACTIVE", "PLANNED"] }, OR: [{ employeeId: me }, { reportsToEmployeeId: me }, { teamLeaderEmployeeId: me }] } } },
+      { tasks: { some: { OR: [{ assignments: { some: { employeeId: me, removedAt: null } } }, { makerEmployeeId: me }, { checkerEmployeeId: me }, { reviewerEmployeeId: me }] } } },
+    ],
+  };
+}
+
+/** Whether this person's client list splits into "My clients" and "My team's clients": a lead short of the whole firm. */
+export function splitsClientList(ctx: AppContext): boolean {
+  return can(ctx, "clients.view_all") && !seesFirm(ctx, "clients.view_all");
+}
+
 export async function getClientForCtx(ctx: AppContext, clientId: string) {
   return prisma.client.findFirst({ where: { AND: [clientScope(ctx), { id: clientId }] } });
 }
