@@ -2,7 +2,7 @@ import { Suspense, type ReactNode } from "react";
 import { Noto_Sans } from "next/font/google";
 import type { Scope } from "@/lib/perf/compute";
 import { CHARTS2, KPI2_ORDER, KPIS2, PAGE1_CHARTS, PAGE2_CHARTS, sparkOf, type Chart2Id, type Kpi2Id } from "@/lib/perf/compute2";
-import { dash2Query, hasFilters, setFilters } from "@/lib/perf/filters";
+import { hasFilters, setFilters } from "@/lib/perf/filters";
 import { longDay } from "@/lib/perf/period";
 import { PERF2_AREAS, perf2ReportFor, type Perf2Report } from "@/lib/perf/report2";
 import type { FilterOptions } from "@/lib/perf/scope2";
@@ -10,7 +10,7 @@ import type { Status } from "@/lib/perf/types";
 import { HeaderActions } from "@/components/perf/controls";
 import { ChartSkeleton, KpiSkeleton } from "@/components/perf/cards";
 import { ChartCard2, KpiCard2, Sparkline } from "./cards";
-import { AskAi, FilterBar2, PageNav } from "./controls";
+import { FilterBar2, PageNav } from "./controls";
 
 // The second Daily Performance Report (/new/dashboard2): the client's two-page design of 9 Dec 2026.
 // Page 1 = 28 KPI cards and 12 charts; page 2 = 15 charts and the AI Daily Management Report. Every card
@@ -30,7 +30,6 @@ export function PerfDashboard2({ scope, page, options, userName = "Admin", print
   const p = scope.period;
   const f = scope.f ?? {};
   const state = { period: p.key, from: p.cur.from, to: p.cur.to, f, page };
-  const query = dash2Query(state, false);
   const pdfQ = setFilters(new URLSearchParams(), f);
   if (p.key !== "today") pdfQ.set("period", p.key);
   if (p.key === "custom") { pdfQ.set("from", p.cur.from); pdfQ.set("to", p.cur.to); }
@@ -67,7 +66,7 @@ export function PerfDashboard2({ scope, page, options, userName = "Admin", print
           {hasFilters(f) && <p className="mx-4 mt-1.5 text-[11px] text-[#4b5563]">Filters applied. Staff and Department filters apply to every figure; Client, Service and Work Type filters apply to hours, tasks, engagements and pending work (attendance, approvals and penalties are about people).</p>}
 
           <div className="flex-1 px-4 pt-3 pb-2">
-            {pg === 1 ? <Page1 scope={scope} print={print} /> : <Page2 scope={scope} print={print} query={query} />}
+            {pg === 1 ? <Page1 scope={scope} print={print} /> : <Page2 scope={scope} print={print} />}
           </div>
 
           <footer className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 px-5 pt-1 pb-3 text-[10.5px] text-[#6b7280]">
@@ -114,7 +113,7 @@ function Page1({ scope, print }: { scope: Scope; print: boolean }) {
   );
 }
 
-function Page2({ scope, print, query }: { scope: Scope; print: boolean; query: string }) {
+function Page2({ scope, print }: { scope: Scope; print: boolean }) {
   const k = scope.rid;
   const state = { period: scope.period.key, from: scope.period.cur.from, to: scope.period.cur.to, f: scope.f ?? {}, page: 2 as const };
   return (
@@ -127,7 +126,7 @@ function Page2({ scope, print, query }: { scope: Scope; print: boolean; query: s
       </section>
       <aside className={`min-w-0 ${print ? "" : "xl:sticky xl:top-3 xl:self-start"}`}>
         <Suspense key={k} fallback={<AiSkeleton />}>
-          <AiPanel scope={scope} query={query} print={print} />
+          <AiPanel scope={scope} />
         </Suspense>
       </aside>
     </div>
@@ -171,14 +170,12 @@ function WidgetError({ what, tall = false }: { what: string; tall?: boolean }) {
 
 // ---------------------------------------------------------------- AI Daily Management Report
 
-const DEFAULT_QUESTIONS = ["Why is utilisation where it is today?", "Who has the most overdue tasks?", "Which approvals are waiting longest?"];
-
 /** Text with key figures marked **like this** shown in bold. */
 function Rich({ text }: { text: string }) {
   return <>{text.split(/\*\*(.+?)\*\*/g).map((t, i) => (i % 2 ? <strong key={i} className="font-bold text-[#111827]">{t}</strong> : t))}</>;
 }
 
-async function AiPanel({ scope, query, print }: { scope: Scope; query: string; print: boolean }) {
+async function AiPanel({ scope }: { scope: Scope }) {
   const report: Perf2Report | null = await attempt("AI panel", () => perf2ReportFor(scope.orgId, scope.period.cur.to));
   const p = scope.period;
   const n = report?.narrative ?? null;
@@ -195,7 +192,7 @@ async function AiPanel({ scope, query, print }: { scope: Scope; query: string; p
       </div>
       <div className="flex-1 space-y-4 px-4 py-4">
         {report && report.day !== p.cur.to && <p className="rounded-[6px] bg-[#f1f3f8] px-3 py-2 text-[11.5px] text-[#4b5563]">{p.key === "today" ? "Today's report is written at 6:00 PM. " : "The report is written daily at 6:00 PM. "}Showing the report of {longDay(report.day)}.</p>}
-        {!report && <p className="text-[13px] leading-relaxed text-[#4b5563]">The AI report is written every day at 6:00 PM from all 28 KPIs and 27 charts. Until then, ask a question about the figures.</p>}
+        {!report && <p className="text-[13px] leading-relaxed text-[#4b5563]">The AI report is written every day at 6:00 PM from all 28 KPIs and 27 charts. The figures on both pages are live in the meantime.</p>}
         {report && !n && <p className="text-[13px] leading-relaxed text-[#b42318]">The AI report could not be written for {longDay(report.day)}. The figures are complete; it is written again at the next 6:00 PM run.</p>}
         {n && (
           <>
@@ -244,11 +241,6 @@ async function AiPanel({ scope, query, print }: { scope: Scope; query: string; p
             )}
             <p className="text-[10.5px] leading-snug text-[#6b7280]"><span className="font-bold">How to read this:</span> the AI picks out only the few things that matter today, in plain words, with just the figures you need. Every figure comes from the ERP; the KPI cards and charts have the full detail.</p>
           </>
-        )}
-        {print ? (
-          (n?.questions.length ?? 0) > 0 && <Block title="QUESTIONS YOU CAN ASK"><div className="flex flex-col items-start gap-1.5">{n!.questions.map((q) => <span key={q} className="rounded-full border border-[#c9b8f5] bg-[#f6f2ff] px-3.5 py-1 text-[12px] text-[#5b3fd1]">{q}</span>)}</div></Block>
-        ) : (
-          <AskAi query={query} suggestions={n?.questions.length ? n.questions : DEFAULT_QUESTIONS} />
         )}
       </div>
     </div>

@@ -4,7 +4,7 @@ import { expect, test, type Browser, type Page } from "@playwright/test";
 // Live check (11 Dec 2026) of the two-page Daily Performance Report at /new/dashboard2: signed-out
 // redirect, all 28 KPI cards (with sparklines) and 27 charts load with real figures or a placeholder
 // (never blank, never an error), Next page / Previous page, every period, the five filters, the detail
-// lists, the AI panel and Ask AI, Export PDF (two pages), and nothing spilling out of its box.
+// lists, the AI report panel (no chat), Export PDF (two pages), and nothing spilling out of its box.
 // Read-only: signs in as the client's demo login (an administrator of S S Dimri & Associates).
 const DEMO = { email: process.env.PERF_DEMO_EMAIL ?? "demo@gmail.com", password: process.env.PERF_DEMO_PASSWORD ?? "Demo@12345" };
 const SHOTS = "test-results/visual/perf-dashboard2";
@@ -220,19 +220,14 @@ test("AI report: glance, 4 key points, actions with who / when / done when, next
   await ai.screenshot({ path: `${SHOTS}/ai-report.png` });
 });
 
-test("Ask AI answers from the figures", async () => {
+// 16 Dec 2026: the AI panel is a report only, not a chatbot.
+test("AI panel has no chat box and no suggested questions", async () => {
   await page.goto("/new/dashboard2?page=2");
   await ready(page);
-  await page.locator("#ask-ai").fill("How many tasks are overdue, and who has the most?");
-  await page.getByRole("button", { name: "Ask", exact: true }).click();
-  await expect(page.getByTestId("ask-busy")).toHaveCount(0, { timeout: 150_000 });
-  const answer = page.locator("[aria-live=polite] p").nth(1);
-  await expect(answer).toBeVisible();
-  const text = (await answer.textContent()) ?? "";
-  console.log("Ask AI:", text);
-  expect(text.length).toBeGreaterThan(20);
-  expect(text).not.toMatch(/could not/);
-  await page.screenshot({ path: `${SHOTS}/ask-ai.png`, fullPage: true });
+  const ai = page.locator("[data-ai-panel]");
+  await expect(ai.locator("input, textarea, form")).toHaveCount(0);
+  await expect(ai.getByText(/SUGGESTED QUESTIONS|QUESTIONS YOU CAN ASK|Ask AI/i)).toHaveCount(0);
+  expect((await page.request.post("/api/perf2/ask", { data: { q: "hi" } })).status()).toBe(404);
 });
 
 test("Export PDF downloads both pages", async () => {

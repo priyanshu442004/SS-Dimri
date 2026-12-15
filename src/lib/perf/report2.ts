@@ -7,7 +7,7 @@ import { streamStep } from "@/lib/ai/deepseek";
 import { aiReportFirms, reportMailConfig } from "@/lib/services/ai-report";
 import type { Scope } from "./compute";
 import { CHARTS2, KPI2_ORDER, KPIS2, PAGE1_CHARTS, PAGE2_CHARTS } from "./compute2";
-import { filtersKey, type Filters } from "./filters";
+import type { Filters } from "./filters";
 import { longDay, resolvePeriod, shiftIso, type PeriodKey } from "./period";
 import { chartFact, kpiFact, perfMailTo } from "./report";
 import type { ChartWidget, Kpi, Status } from "./types";
@@ -17,8 +17,7 @@ import type { ChartWidget, Kpi, Status } from "./types";
 // (team time, work progress, clients & engagements, approvals & task queue), 2–4 priority actions with
 // who / when / done when, and what to check on the next working day. Written at 18:00 IST from all
 // 28 KPIs and 27 charts, stored in ai_reports (kind PERF2) and mailed with both pages of the dashboard
-// as a PDF (amit@analytx4t.com; PERF_REPORT_MAIL_TO overrides). "Ask AI" answers a question from the
-// figures of the period and filters on screen.
+// as a PDF (amit@analytx4t.com; PERF_REPORT_MAIL_TO overrides). A report only: no chat, no questions (16 Dec).
 
 export const PERF2_KIND = "PERF2";
 const EVENING_MINUTE = 18 * 60;
@@ -39,7 +38,6 @@ export type Perf2Narrative = {
   highlights: { area: Perf2Area; text: string }[];
   actions: { title: string; detail: string; owner: string; timing: string; check: string }[];
   next: string;
-  questions: string[];
 };
 export type Perf2Report = { id: string; day: string; completedAt: string; narrative: Perf2Narrative | null; error: string | null; mailStatus: string | null };
 
@@ -81,7 +79,7 @@ Rules:
 - Status words in the JSON: GOOD, WATCH, BAD; TREND means no target.
 
 Reply with JSON only, in exactly this shape:
-{"overview":"…","highlights":{"time":"…","work":"…","clients":"…","flow":"…"},"actions":[{"title":"…","detail":"…","owner":"…","timing":"…","check":"…"}],"next":"…","questions":["…","…","…"]}
+{"overview":"…","highlights":{"time":"…","work":"…","clients":"…","flow":"…"},"actions":[{"title":"…","detail":"…","owner":"…","timing":"…","check":"…"}],"next":"…"}
 - overview: "Today at a glance" (do not repeat this heading): 2 to 3 sentences (max 380 characters) on the main things that need attention today and what the admin should focus on.
 - highlights: one short paragraph per area, 2 to 3 sentences each (max 330 characters): what the figure is, what it means, and what to do about it.
   time = team time: utilisation against its target, under/over-used staff, missing timesheets.
@@ -89,8 +87,7 @@ Reply with JSON only, in exactly this shape:
   clients = clients & engagements: client hours, engagements behind plan, pending client work.
   flow = approvals & task queue: pending approvals and the oldest one, tasks not yet given to anyone, the stage where work is stuck, late arrivals or penalties if notable.
 - actions: 2 to 4 things to do, most urgent first. "title" max 60 characters, starts with a verb ("Clear the 6 oldest overdue tasks"); "detail" max 200 characters, what exactly to do, with the people, counts or clients; "owner" who does it (Admin, Team leads, Approver / Admin, Engagement owners, Payroll, or a named person); "timing" Today, Today 6 PM, Tomorrow, By next working day or This week; "check" max 110 characters, how the admin knows it is done ("Every overdue task has a person and a new date.").
-- next: "Next working day — what to check" (do not repeat this heading): 1 to 3 sentences (max 330 characters) on what to look at tomorrow to see if today's problems moved.
-- questions: exactly 3 short questions (max 60 characters each) the admin could ask about today's figures.`;
+- next: "Next working day — what to check" (do not repeat this heading): 1 to 3 sentences (max 330 characters) on what to look at tomorrow to see if today's problems moved.`;
 
 const str = (v: unknown, max: number) => {
   if (typeof v !== "string") return "";
@@ -115,15 +112,14 @@ function clean(raw: unknown): Perf2Narrative | null {
     return title || detail ? [{ title: title || plain(detail).slice(0, 60), detail: title ? detail : "", owner: plain(str(o.owner, 40)) || "Admin", timing: plain(str(o.timing, 30)) || "Today", check: plain(str(o.check, 160)) }] : [];
   }).slice(0, 4);
   const next = str(r.next, 460).replace(/^(next working day|tomorrow)[^:]{0,30}:\s*/i, "");
-  const questions = list(r.questions).map((c) => plain(str(c, 90))).filter(Boolean).slice(0, 3);
-  return { v: 2, overview, highlights, actions, next, questions };
+  return { v: 2, overview, highlights, actions, next };
 }
 
 /** A stored narrative in today's shape. Summaries written before 16 Dec 2026 had another shape: their text is carried over. */
 export function readPerf2Narrative(raw: unknown): Perf2Narrative | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
-  if (r.v === 2) return raw as Perf2Narrative;
+  if (r.v === 2) return { v: 2, overview: String(r.overview ?? ""), highlights: list(r.highlights) as Perf2Narrative["highlights"], actions: list(r.actions) as Perf2Narrative["actions"], next: String(r.next ?? "") };
   const overall = str(r.overall, 520);
   if (!overall) return null;
   const actions = list(r.actions).flatMap((a) => {
@@ -131,7 +127,7 @@ export function readPerf2Narrative(raw: unknown): Perf2Narrative | null {
     const text = str(o.text, 220);
     return text ? [{ title: text, detail: "", owner: str(o.owner, 40) || "Admin", timing: str(o.due, 30) || "Today", check: "" }] : [];
   }).slice(0, 4);
-  return { v: 2, overview: overall, highlights: [], actions, next: "", questions: list(r.questions).map((c) => str(c, 90)).filter(Boolean).slice(0, 3) };
+  return { v: 2, overview: overall, highlights: [], actions, next: "" };
 }
 
 export async function writePerf2Narrative(snap: Snapshot2, meta: { firm: string; day: string; period: string; comparison: string }): Promise<Perf2Narrative> {
@@ -151,32 +147,6 @@ export async function writePerf2Narrative(snap: Snapshot2, meta: { firm: string;
     }
   }
   throw last instanceof Error ? last : new Error("The AI summary could not be written.");
-}
-
-// ---------------------------------------------------------------- Ask AI (a question about the figures on screen)
-
-const ASK_SYSTEM = `You answer the administrator's question about the Daily Performance Report of an Indian CA / accounting practice, from the JSON of its 28 KPIs (with their lists) and 27 charts for the period and filters on screen.
-- Use ONLY the figures, names and dates in the JSON; if the answer is not in it, say so in one line and say which part of the ERP would show it.
-- Answer in simple, everyday English (short sentences, no jargon), at most 120 words; short bullet points ("- ") when listing. Every line carries a figure or a name. No headings, no tables, no markdown bold.`;
-const askCache = new Map<string, { at: number; facts: unknown }>();
-export async function askPerf2(s: Scope, question: string, history: { q: string; a: string }[]): Promise<string> {
-  const key = `${s.orgId}|${s.period.key}|${s.period.cur.from}|${s.period.cur.to}|${filtersKey(s.f)}`;
-  const now = Date.now();
-  for (const [k, v] of askCache) if (now - v.at > 5 * 60_000) askCache.delete(k);
-  let facts = askCache.get(key)?.facts;
-  if (!facts) {
-    facts = factsOf(await snapshot2(s), { firm: s.firm, day: s.period.cur.to, period: s.period.curText, comparison: s.period.prevText, filters: filtersKey(s.f).replace(/&?\w+=(?=&|$)/g, "") || undefined });
-    askCache.set(key, { at: now, facts });
-  }
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 90_000);
-  const step = await streamStep([
-    { role: "system", content: ASK_SYSTEM },
-    { role: "user", content: `Report JSON:\n${JSON.stringify(facts)}` },
-    ...history.slice(-3).flatMap((h) => [{ role: "user" as const, content: h.q }, { role: "assistant" as const, content: h.a }]),
-    { role: "user", content: question },
-  ], { signal: ctrl.signal, maxTokens: 900, thinking: false }).finally(() => clearTimeout(timer));
-  return step.content.replace(/\*\*/g, "").trim() || "No answer came back. Please ask again.";
 }
 
 // ---------------------------------------------------------------- stored report
