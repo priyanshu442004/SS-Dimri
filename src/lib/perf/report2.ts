@@ -12,23 +12,33 @@ import { longDay, resolvePeriod, shiftIso, type PeriodKey } from "./period";
 import { chartFact, kpiFact, perfMailTo } from "./report";
 import type { ChartWidget, Kpi, Status } from "./types";
 
-// The "AI Summary & Action Plan" of the second Daily Performance Report (/new/dashboard2): at 18:00 IST
-// the model reads all 28 KPIs and 27 charts and writes the overall picture, the biggest changes, the
-// critical focus areas, the actions, the staff to review (facts only), the good news and three questions
-// to ask. Stored in ai_reports (kind PERF2) and mailed with both pages of the dashboard as a PDF to the
-// same address as the first report (amit@analytx4t.com; PERF_REPORT_MAIL_TO overrides). "Ask AI" answers
-// a question from the figures of the period and filters on screen.
+// The AI "Daily Management Report" of the second Daily Performance Report (/new/dashboard2), in the
+// client's format of 14 Dec 2026 (in simpler words): today at a glance, key points for 4 fixed areas
+// (team time, work progress, clients & engagements, approvals & task queue), 2–4 priority actions with
+// who / when / done when, and what to check on the next working day. Written at 18:00 IST from all
+// 28 KPIs and 27 charts, stored in ai_reports (kind PERF2) and mailed with both pages of the dashboard
+// as a PDF (amit@analytx4t.com; PERF_REPORT_MAIL_TO overrides). "Ask AI" answers a question from the
+// figures of the period and filters on screen.
 
 export const PERF2_KIND = "PERF2";
 const EVENING_MINUTE = 18 * 60;
 
+/** The 4 fixed areas of "Key points", in the order of the client's Daily Management Report (14 Dec 2026). */
+export const PERF2_AREAS = [
+  { key: "time", label: "Team time", hint: "Resource utilisation" },
+  { key: "work", label: "Work progress", hint: "Employee productivity" },
+  { key: "clients", label: "Clients & engagements", hint: "Client work" },
+  { key: "flow", label: "Approvals & task queue", hint: "Operational efficiency" },
+] as const;
+export type Perf2Area = (typeof PERF2_AREAS)[number]["key"];
+
+/** Text may mark key figures with **…**; the page and the mail show them in bold. */
 export type Perf2Narrative = {
-  overall: string;
-  changes: { text: string; dir: "up" | "down" | "flat"; good: boolean | null }[];
-  critical: string[];
-  actions: { text: string; owner: string; due: string }[];
-  staff: string[];
-  good: string | null;
+  v: 2;
+  overview: string;
+  highlights: { area: Perf2Area; text: string }[];
+  actions: { title: string; detail: string; owner: string; timing: string; check: string }[];
+  next: string;
   questions: string[];
 };
 export type Perf2Report = { id: string; day: string; completedAt: string; narrative: Perf2Narrative | null; error: string | null; mailStatus: string | null };
@@ -58,45 +68,70 @@ const factsOf = (snap: Snapshot2, meta: { firm: string; day: string; period: str
 
 // ---------------------------------------------------------------- the evening summary
 
-const SYSTEM = `You are the analyst of an Indian CA / accounting practice. You read today's Daily Performance Report (28 KPIs with status, change and list, and 27 charts, comparing the period with the previous one) and write the "AI Summary & Action Plan" for the administrator.
-Rules:
-- Use ONLY the figures, names and dates in the JSON. Never invent a number, a person, a client or a date. Round as the report does.
-- Plain, direct business English. Short. Every line carries a figure or a name.
-- Status words: GOOD, WATCH, BAD. TREND means "no benchmark".
-- Decide yourself what matters today. Leave a list empty when there is nothing worth saying.
-Reply with JSON only, in exactly this shape:
-{"overall":"…","changes":[{"text":"Utilisation up 4 pts to 68%","dir":"up","good":true}],"critical":["…"],"actions":[{"text":"…","owner":"…","due":"…"}],"staff":["Neha: 5 overdue tasks, utilisation 44%."],"good":"…","questions":["Why is utilisation low today?"]}
-- overall: the overall picture in one or two sentences (max 240 characters).
-- changes: the 3 to 5 biggest changes against the comparison period, each max 70 characters, with "dir" up / down / flat and "good" true (better), false (worse) or null (no benchmark).
-- critical: 0 to 3 critical focus areas, most serious first, each max 130 characters with figures.
-- actions: 0 to 5 concrete actions, most urgent first; "text" max 140 characters naming the people, counts or clients; "owner" is who does it (Admin, Team Leaders, Employees, Client Handlers, Payroll, or a named person); "due" is when (Today, Today 6 PM, Tomorrow, This week, By Friday).
-- staff: 0 to 4 people worth a review, facts only, no judgement, each "Name: figures." max 90 characters.
-- good: the single most notable good news against the comparison period (max 200 characters), or null.
-- questions: exactly 3 short questions (max 60 characters each) the administrator could ask about today's figures.`;
+const SYSTEM = `You write the "Daily Management Report" of an Indian CA / accounting practice for the owner (admin). You read today's Daily Performance Report as JSON: 28 KPIs (value, status, change against the comparison period, and the list behind each) and 27 charts.
+Write it the way a sensible office manager would explain the day to the owner: simple, everyday English, short sentences, no jargon, no long words. Prefer "staff", "work", "late", "waiting", "not yet given to anyone", "check" over words like "material", "accountable", "validate", "ageing", "allocation".
 
-const str = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, max) : "");
+Rules:
+- Use ONLY the figures, names, clients and dates in the JSON. Never invent a number, person, client, target, reason or date. Round as the report does.
+- Do not guess why something happened. The figures show what happened, not why: say "check why" instead of giving a cause.
+- Low recorded hours can come from missing timesheets: if timesheets are missing, say so before judging anyone's workload.
+- Late client work can be waiting on the client or on us: treat those two differently when the data shows which.
+- If a figure is 0, empty or "—" (no data, a holiday, a weekend, early in the day), say that plainly in a few words. Never pretend there is a problem or a success the data does not show.
+- Mark only the key figures in **double stars**, e.g. "**18 tasks are overdue**". At most 2 marked phrases per paragraph.
+- Status words in the JSON: GOOD, WATCH, BAD; TREND means no target.
+
+Reply with JSON only, in exactly this shape:
+{"overview":"…","highlights":{"time":"…","work":"…","clients":"…","flow":"…"},"actions":[{"title":"…","detail":"…","owner":"…","timing":"…","check":"…"}],"next":"…","questions":["…","…","…"]}
+- overview: "Today at a glance" (do not repeat this heading): 2 to 3 sentences (max 380 characters) on the main things that need attention today and what the admin should focus on.
+- highlights: one short paragraph per area, 2 to 3 sentences each (max 330 characters): what the figure is, what it means, and what to do about it.
+  time = team time: utilisation against its target, under/over-used staff, missing timesheets.
+  work = work progress: tasks done, on-time rate, overdue tasks and how old they are.
+  clients = clients & engagements: client hours, engagements behind plan, pending client work.
+  flow = approvals & task queue: pending approvals and the oldest one, tasks not yet given to anyone, the stage where work is stuck, late arrivals or penalties if notable.
+- actions: 2 to 4 things to do, most urgent first. "title" max 60 characters, starts with a verb ("Clear the 6 oldest overdue tasks"); "detail" max 200 characters, what exactly to do, with the people, counts or clients; "owner" who does it (Admin, Team leads, Approver / Admin, Engagement owners, Payroll, or a named person); "timing" Today, Today 6 PM, Tomorrow, By next working day or This week; "check" max 110 characters, how the admin knows it is done ("Every overdue task has a person and a new date.").
+- next: "Next working day — what to check" (do not repeat this heading): 1 to 3 sentences (max 330 characters) on what to look at tomorrow to see if today's problems moved.
+- questions: exactly 3 short questions (max 60 characters each) the admin could ask about today's figures.`;
+
+const str = (v: unknown, max: number) => {
+  if (typeof v !== "string") return "";
+  let t = v.replace(/\s+/g, " ").trim();
+  if (t.length > max) t = `${t.slice(0, max).replace(/\s+\S*$/, "")}…`;
+  // An unpaired ** would bold the rest of the line: drop them all.
+  return (t.match(/\*\*/g)?.length ?? 0) % 2 ? t.replace(/\*\*/g, "") : t;
+};
+const plain = (t: string) => t.replace(/\*\*/g, "");
+const list = (v: unknown) => (Array.isArray(v) ? v : []);
 function clean(raw: unknown): Perf2Narrative | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
-  const overall = str(r.overall, 400);
-  if (!overall) return null;
-  const list = (v: unknown) => (Array.isArray(v) ? v : []);
-  const changes = list(r.changes).flatMap((c) => {
-    const o = (c ?? {}) as Record<string, unknown>;
-    const text = str(o.text, 110);
-    const dir = o.dir === "up" || o.dir === "down" ? o.dir : "flat";
-    return text ? [{ text, dir: dir as "up" | "down" | "flat", good: typeof o.good === "boolean" ? o.good : null }] : [];
-  }).slice(0, 5);
-  const critical = list(r.critical).map((c) => str(c, 200)).filter(Boolean).slice(0, 3);
+  const overview = str(r.overview, 520);
+  if (!overview) return null;
+  const h = (r.highlights && typeof r.highlights === "object" ? r.highlights : {}) as Record<string, unknown>;
+  const highlights = PERF2_AREAS.map((a) => ({ area: a.key, text: str(h[a.key], 460) })).filter((x) => x.text);
   const actions = list(r.actions).flatMap((a) => {
     const o = (a ?? {}) as Record<string, unknown>;
-    const text = str(o.text, 220).replace(/^\d+[.)]\s*/, "");
-    return text ? [{ text, owner: str(o.owner, 40) || "Admin", due: str(o.due, 30) || "Today" }] : [];
-  }).slice(0, 5);
-  const staff = list(r.staff).map((c) => str(c, 140).replace(/^[•\-–]\s*/, "")).filter(Boolean).slice(0, 4);
-  const good = str(r.good, 300) || null;
-  const questions = list(r.questions).map((c) => str(c, 90)).filter(Boolean).slice(0, 3);
-  return { overall, changes, critical, actions, staff, good, questions };
+    const title = plain(str(o.title, 90)).replace(/^\d+[.)]\s*/, "");
+    const detail = str(o.detail, 300);
+    return title || detail ? [{ title: title || plain(detail).slice(0, 60), detail: title ? detail : "", owner: plain(str(o.owner, 40)) || "Admin", timing: plain(str(o.timing, 30)) || "Today", check: plain(str(o.check, 160)) }] : [];
+  }).slice(0, 4);
+  const next = str(r.next, 460).replace(/^(next working day|tomorrow)[^:]{0,30}:\s*/i, "");
+  const questions = list(r.questions).map((c) => plain(str(c, 90))).filter(Boolean).slice(0, 3);
+  return { v: 2, overview, highlights, actions, next, questions };
+}
+
+/** A stored narrative in today's shape. Summaries written before 16 Dec 2026 had another shape: their text is carried over. */
+export function readPerf2Narrative(raw: unknown): Perf2Narrative | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  if (r.v === 2) return raw as Perf2Narrative;
+  const overall = str(r.overall, 520);
+  if (!overall) return null;
+  const actions = list(r.actions).flatMap((a) => {
+    const o = (a ?? {}) as Record<string, unknown>;
+    const text = str(o.text, 220);
+    return text ? [{ title: text, detail: "", owner: str(o.owner, 40) || "Admin", timing: str(o.due, 30) || "Today", check: "" }] : [];
+  }).slice(0, 4);
+  return { v: 2, overview: overall, highlights: [], actions, next: "", questions: list(r.questions).map((c) => str(c, 90)).filter(Boolean).slice(0, 3) };
 }
 
 export async function writePerf2Narrative(snap: Snapshot2, meta: { firm: string; day: string; period: string; comparison: string }): Promise<Perf2Narrative> {
@@ -109,7 +144,7 @@ export async function writePerf2Narrative(snap: Snapshot2, meta: { firm: string;
       const step = await streamStep([{ role: "system", content: SYSTEM }, { role: "user", content: JSON.stringify(facts) }], { signal: ctrl.signal, maxTokens: 3000, thinking: false }).finally(() => clearTimeout(timer));
       const json = step.content.slice(step.content.indexOf("{"), step.content.lastIndexOf("}") + 1);
       const out = clean(JSON.parse(json));
-      if (out) return out;
+      if (out && (out.highlights.length === PERF2_AREAS.length || attempt > 0)) return out;
       last = new Error("The model's answer was not in the expected shape.");
     } catch (e) {
       last = e;
@@ -122,7 +157,7 @@ export async function writePerf2Narrative(snap: Snapshot2, meta: { firm: string;
 
 const ASK_SYSTEM = `You answer the administrator's question about the Daily Performance Report of an Indian CA / accounting practice, from the JSON of its 28 KPIs (with their lists) and 27 charts for the period and filters on screen.
 - Use ONLY the figures, names and dates in the JSON; if the answer is not in it, say so in one line and say which part of the ERP would show it.
-- Answer in plain English, at most 120 words; short bullet points ("- ") when listing. Every line carries a figure or a name. No headings, no tables, no markdown bold.`;
+- Answer in simple, everyday English (short sentences, no jargon), at most 120 words; short bullet points ("- ") when listing. Every line carries a figure or a name. No headings, no tables, no markdown bold.`;
 const askCache = new Map<string, { at: number; facts: unknown }>();
 export async function askPerf2(s: Scope, question: string, history: { q: string; a: string }[]): Promise<string> {
   const key = `${s.orgId}|${s.period.key}|${s.period.cur.from}|${s.period.cur.to}|${filtersKey(s.f)}`;
@@ -154,7 +189,7 @@ async function scopeFor(organizationId: string, period: { period?: PeriodKey; fr
 }
 const toReport = (r: { id: string; scheduledFor: Date | null; completedAt: Date | null; createdAt: Date; narrative: unknown; error: string | null; mailStatus: string | null }): Perf2Report => ({
   id: r.id, day: (r.scheduledFor ?? r.createdAt).toISOString().slice(0, 10), completedAt: (r.completedAt ?? r.createdAt).toISOString(),
-  narrative: (r.narrative as Perf2Narrative | null) ?? null, error: r.error, mailStatus: r.mailStatus,
+  narrative: readPerf2Narrative(r.narrative), error: r.error, mailStatus: r.mailStatus,
 });
 const SELECT = { id: true, scheduledFor: true, completedAt: true, createdAt: true, narrative: true, error: true, mailStatus: true } as const;
 
@@ -252,23 +287,33 @@ const chip = (s: Status) => `<span style="display:inline-block;padding:1px 7px;b
 
 export function perf2MailHtml(firm: string, day: string, snap: Snapshot2, n: Perf2Narrative | null, link: string) {
   const sect = (t: string) => `<div style="margin:18px 0 6px;font-size:13px;font-weight:700;letter-spacing:.04em;color:#1c2452;border-bottom:1px solid #e3e6ec;padding-bottom:4px">${t}</div>`;
-  const arrow = (c: Perf2Narrative["changes"][number]) => `<span style="color:${c.good === true ? "#1e7b4f" : c.good === false ? "#c0392b" : "#6b7280"}">${c.dir === "up" ? "▲" : c.dir === "down" ? "▼" : "="}</span>`;
+  const rich = (t: string) => esc(t).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
+  const td = "padding:8px 10px;border-top:1px solid #e3e6ec;vertical-align:top";
   const ai = n ? [
-    sect("OVERALL PICTURE"), `<p style="margin:0">${esc(n.overall)}</p>`,
-    n.changes.length ? sect("BIGGEST CHANGES") + n.changes.map((c) => `<p style="margin:0 0 4px">${arrow(c)} ${esc(c.text)}</p>`).join("") : "",
-    n.critical.length ? sect("CRITICAL FOCUS AREAS") + `<ol style="margin:0;padding-left:20px">${n.critical.map((c) => `<li style="margin-bottom:4px">${esc(c)}</li>`).join("")}</ol>` : "",
-    n.actions.length ? sect("ACTIONS FOR YOU (ADMIN)") + n.actions.map((a) => `<p style="margin:0 0 8px">☐ ${esc(a.text)}<br><span style="color:#5b3fd1;font-weight:700">Owner: ${esc(a.owner)}</span> &nbsp;·&nbsp; <b>Due: ${esc(a.due)}</b></p>`).join("") : "",
-    n.staff.length ? sect("STAFF TO REVIEW (FACTS ONLY)") + n.staff.map((x) => `<p style="margin:0 0 4px">• ${esc(x)}</p>`).join("") : "",
-    n.good ? sect("GOOD NEWS") + `<p style="margin:0">${esc(n.good)}</p>` : "",
-  ].join("") : `<p style="color:#b42318">The AI summary could not be written this evening; the figures below and the attached PDF are complete.</p>`;
+    `<div style="margin-top:10px;background:#eef3fb;border:1px solid #d6e0f0;border-radius:6px;padding:10px 12px"><div style="font-weight:700;color:#1c2452;margin-bottom:2px">Today at a glance</div>${rich(n.overview)}</div>`,
+    n.highlights.length ? sect("1. KEY POINTS") + `<table style="border-collapse:collapse;width:100%;font-size:13px">${n.highlights.map((h) => `<tr><td style="${td};width:150px;background:#f4f6fa;font-weight:700;color:#1c2452">${esc(PERF2_AREAS.find((a) => a.key === h.area)?.label ?? h.area)}</td><td style="${td}">${rich(h.text)}</td></tr>`).join("")}</table>` : "",
+    n.actions.length ? sect("2. WHAT TO DO NOW") + `<table style="border-collapse:collapse;width:100%;font-size:13px">${n.actions.map((a, i) => `<tr><td style="${td}"><b>${i + 1}. ${esc(a.title)}</b>${a.detail ? `<br>${rich(a.detail)}` : ""}</td><td style="${td};width:220px;background:#f8f9fb;font-size:12px"><b>Who:</b> ${esc(a.owner)}<br><b>When:</b> ${esc(a.timing)}${a.check ? `<br><b>Done when:</b> ${esc(a.check)}` : ""}</td></tr>`).join("")}</table>` : "",
+    n.next ? sect("3. NEXT WORKING DAY — WHAT TO CHECK") + `<div style="background:#eef3fb;border-radius:6px;padding:10px 12px">${rich(n.next)}</div>` : "",
+  ].join("") : `<p style="color:#b42318">The AI report could not be written this evening; the figures below and the attached PDF are complete.</p>`;
   const rows = snap.kpis.map((k) => `<tr><td style="padding:3px 8px;border-top:1px solid #eef0f3">${esc(k.label)}</td><td style="padding:3px 8px;border-top:1px solid #eef0f3;font-weight:700">${esc(k.value)} <span style="font-weight:400;color:#5d6470;font-size:12px">${esc(k.sub)}</span></td><td style="padding:3px 8px;border-top:1px solid #eef0f3">${chip(k.status)}</td><td style="padding:3px 8px;border-top:1px solid #eef0f3;font-size:12px;color:${k.delta?.good === true ? "#1e7b4f" : k.delta?.good === false ? "#b42318" : "#5d6470"}">${k.delta ? `${k.delta.dir === "up" ? "▲" : k.delta.dir === "down" ? "▼" : "="} ${esc(k.delta.text)} vs ${esc(k.delta.prev)}` : ""}</td></tr>`).join("");
   return `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#1f2937;max-width:760px">
 <div style="background:#1c2452;color:#fff;padding:14px 18px;border-radius:8px 8px 0 0"><div style="font-size:18px;font-weight:700">Daily Performance Report</div><div style="font-size:12px;opacity:.8">${esc(firm)} · ${esc(longDay(day))} · Generated 6:00 PM IST · 2 pages</div></div>
 <div style="border:1px solid #e3e6ec;border-top:0;padding:4px 18px 18px;border-radius:0 0 8px 8px">
-<div style="margin-top:14px;font-size:15px;font-weight:700;color:#3b5bf6">AI Summary &amp; Action Plan</div>${ai}
+<div style="margin-top:14px;font-size:15px;font-weight:700;color:#3b5bf6">AI Daily Management Report</div>${ai}
 ${sect("KEY PERFORMANCE INDICATORS (TODAY vs PREVIOUS WORKING DAY)")}<table style="border-collapse:collapse;width:100%;font-size:13px">${rows}</table>
-<p style="margin-top:18px;font-size:12px;color:#5d6470">Both pages of the dashboard (28 KPIs, 27 charts and this summary) are attached as a PDF. Live dashboard: <a href="${esc(link)}">${esc(link)}</a></p>
+<p style="margin-top:18px;font-size:12px;color:#5d6470">This report picks out only the few things that matter today, in plain words. Both pages of the dashboard (28 KPIs, 27 charts and this report) are attached as a PDF. Live dashboard: <a href="${esc(link)}">${esc(link)}</a></p>
 </div></div>`;
+}
+
+/** The AI report as plain text (the mail's text part). */
+export function perf2MailText(n: Perf2Narrative): string[] {
+  const p = (t: string) => t.replace(/\*\*/g, "");
+  return [
+    `Today at a glance: ${p(n.overview)}`,
+    ...(n.highlights.length ? ["", "1. Key points", ...n.highlights.map((h) => `- ${PERF2_AREAS.find((a) => a.key === h.area)?.label ?? h.area}: ${p(h.text)}`)] : []),
+    ...(n.actions.length ? ["", "2. What to do now", ...n.actions.map((a, i) => `${i + 1}. ${a.title}${a.detail ? ` – ${p(a.detail)}` : ""} (Who: ${a.owner}; When: ${a.timing}${a.check ? `; Done when: ${a.check}` : ""})`)] : []),
+    ...(n.next ? ["", `3. Next working day – what to check: ${p(n.next)}`] : []),
+  ];
 }
 
 let transport: Transporter | null = null;
@@ -288,11 +333,11 @@ export async function mailPerf2Report(reportId: string, toOverride?: string[]): 
     const pdf = await perf2Pdf(row.organizationId, print2Query(which));
     const dmy = `${day.slice(8, 10)}-${day.slice(5, 7)}-${day.slice(0, 4)}`;
     transport ??= nodemailer.createTransport({ host: cfg.host, port: cfg.port, secure: cfg.port === 465, auth: { user: cfg.user, pass: cfg.pass }, connectionTimeout: 20_000, greetingTimeout: 20_000, socketTimeout: 60_000 });
-    const n = (row.narrative as Perf2Narrative | null) ?? null;
+    const n = readPerf2Narrative(row.narrative);
     const link = `${baseUrl()}/new/dashboard2`;
     await transport.sendMail({
       from: cfg.from, to, subject: `Daily Performance Report (2 pages) – ${row.organization.tradeName} – ${dmy}`,
-      text: [`Daily Performance Report (2 pages) – ${longDay(day)}`, "", n ? `Overall picture: ${n.overall}` : "", ...(n?.changes.length ? ["", "Biggest changes:", ...n.changes.map((c) => `- ${c.text}`)] : []), ...(n?.critical.length ? ["", "Critical focus areas:", ...n.critical.map((c, i) => `${i + 1}. ${c}`)] : []), ...(n?.actions.length ? ["", "Actions for you (Admin):", ...n.actions.map((a) => `- ${a.text} (Owner: ${a.owner}; Due: ${a.due})`)] : []), ...(n?.staff.length ? ["", "Staff to review:", ...n.staff.map((x) => `- ${x}`)] : []), ...(n?.good ? ["", `Good news: ${n.good}`] : []), "", "Both pages of the dashboard are attached as a PDF.", link].join("\n"),
+      text: [`Daily Performance Report (2 pages) – ${longDay(day)}`, "", ...(n ? perf2MailText(n) : ["The AI report could not be written this evening."]), "", "Both pages of the dashboard are attached as a PDF.", link].join("\n"),
       html: perf2MailHtml(row.organization.tradeName, day, snap, n, link),
       attachments: [{ filename: `Daily_Performance_Report_2_pages_${dmy}.pdf`, content: pdf, contentType: "application/pdf" }],
     });

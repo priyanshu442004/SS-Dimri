@@ -3,8 +3,8 @@ import { Noto_Sans } from "next/font/google";
 import type { Scope } from "@/lib/perf/compute";
 import { CHARTS2, KPI2_ORDER, KPIS2, PAGE1_CHARTS, PAGE2_CHARTS, sparkOf, type Chart2Id, type Kpi2Id } from "@/lib/perf/compute2";
 import { dash2Query, hasFilters, setFilters } from "@/lib/perf/filters";
-import { dayMonth, longDay } from "@/lib/perf/period";
-import { perf2ReportFor, type Perf2Report } from "@/lib/perf/report2";
+import { longDay } from "@/lib/perf/period";
+import { PERF2_AREAS, perf2ReportFor, type Perf2Report } from "@/lib/perf/report2";
 import type { FilterOptions } from "@/lib/perf/scope2";
 import type { Status } from "@/lib/perf/types";
 import { HeaderActions } from "@/components/perf/controls";
@@ -13,7 +13,7 @@ import { ChartCard2, KpiCard2, Sparkline } from "./cards";
 import { AskAi, FilterBar2, PageNav } from "./controls";
 
 // The second Daily Performance Report (/new/dashboard2): the client's two-page design of 9 Dec 2026.
-// Page 1 = 28 KPI cards and 12 charts; page 2 = 15 charts and the AI Summary & Action Plan. Every card
+// Page 1 = 28 KPI cards and 12 charts; page 2 = 15 charts and the AI Daily Management Report. Every card
 // is its own Suspense slot, computed on the server from the live database and streamed in when ready.
 // The print view (PDF, 6 PM mail) shows both pages, one PDF page each.
 
@@ -118,7 +118,7 @@ function Page2({ scope, print, query }: { scope: Scope; print: boolean; query: s
   const k = scope.rid;
   const state = { period: scope.period.key, from: scope.period.cur.from, to: scope.period.cur.to, f: scope.f ?? {}, page: 2 as const };
   return (
-    <div className={`grid gap-4 ${print ? "grid-cols-[minmax(0,1fr)_460px]" : "grid-cols-1 xl:grid-cols-[minmax(0,1fr)_400px] 2xl:grid-cols-[minmax(0,1fr)_460px]"}`}>
+    <div className={`grid gap-4 ${print ? "grid-cols-[minmax(0,1fr)_540px]" : "grid-cols-1 xl:grid-cols-[minmax(0,1fr)_430px] 2xl:grid-cols-[minmax(0,1fr)_520px]"}`}>
       <section className="min-w-0">
         <SectionHead title="CHARTS (continued)" right={<PageNav state={state} print={print} />} />
         <div className={`grid gap-2.5 ${print ? "grid-cols-3" : "grid-cols-1 md:grid-cols-2 2xl:grid-cols-3"}`}>
@@ -169,74 +169,84 @@ function WidgetError({ what, tall = false }: { what: string; tall?: boolean }) {
   return <div className={`flex items-center justify-center rounded-[8px] border border-dashed border-[#e3a09a] bg-[#fff7f6] p-3 text-center text-[11.5px] text-[#b42318] ${tall ? "min-h-[262px]" : "min-h-[88px]"}`}>{what} could not be calculated. Refresh to try again.</div>;
 }
 
-// ---------------------------------------------------------------- AI Summary & Action Plan
+// ---------------------------------------------------------------- AI Daily Management Report
 
 const DEFAULT_QUESTIONS = ["Why is utilisation where it is today?", "Who has the most overdue tasks?", "Which approvals are waiting longest?"];
+
+/** Text with key figures marked **like this** shown in bold. */
+function Rich({ text }: { text: string }) {
+  return <>{text.split(/\*\*(.+?)\*\*/g).map((t, i) => (i % 2 ? <strong key={i} className="font-bold text-[#111827]">{t}</strong> : t))}</>;
+}
 
 async function AiPanel({ scope, query, print }: { scope: Scope; query: string; print: boolean }) {
   const report: Perf2Report | null = await attempt("AI panel", () => perf2ReportFor(scope.orgId, scope.period.cur.to));
   const p = scope.period;
   const n = report?.narrative ?? null;
   const at = report ? new Date(report.completedAt) : null;
-  const periodText = !report ? p.label : report.day === p.today ? "Today" : dayMonth(report.day);
-  const sub = report ? `Period: ${periodText}  |  Auto-generated ${at ? timeOf(at, scope.tz) : "6:00 PM"}` : "Auto-generated every day at 6:00 PM";
-  const vsWord = p.prevShort === "Yesterday" ? "YESTERDAY" : "THE PREVIOUS PERIOD";
+  const sub = report ? `Report date: ${longDay(report.day)}  |  Written at ${at ? timeOf(at, scope.tz) : "6:00 PM"}` : "Written by AI every day at 6:00 PM";
   return (
     <div className="flex h-full flex-col overflow-hidden rounded-[10px] border-2 border-[#c9b8f5] bg-white" data-ai-panel>
       <div className="flex items-center gap-3 bg-[#1b2048] px-4 py-3.5 text-white">
         <span className="flex size-[34px] shrink-0 items-center justify-center rounded-[8px] bg-[#7c5cf0] text-[13px] font-bold">AI</span>
         <div className="min-w-0">
-          <h3 className="text-[16px] leading-tight font-bold">AI Summary &amp; Action Plan</h3>
+          <h3 className="text-[16px] leading-tight font-bold">Daily Management Report</h3>
           <p className="truncate text-[11px] whitespace-pre text-white/75">{sub}</p>
         </div>
       </div>
       <div className="flex-1 space-y-4 px-4 py-4">
-        {report && report.day !== p.cur.to && <p className="rounded-[6px] bg-[#f1f3f8] px-3 py-2 text-[11.5px] text-[#4b5563]">{p.key === "today" ? "Today's summary is written at 6:00 PM. " : "The summary is written daily at 6:00 PM. "}Showing the summary of {longDay(report.day)}.</p>}
-        {!report && <p className="text-[13px] leading-relaxed text-[#4b5563]">The AI summary and action plan is written every day at 6:00 PM from all 28 KPIs and 27 charts. Until then, ask a question about the figures below.</p>}
-        {report && !n && <p className="text-[13px] leading-relaxed text-[#b42318]">The AI summary could not be written for {longDay(report.day)}. The figures are complete; it is written again at the next 6:00 PM run.</p>}
+        {report && report.day !== p.cur.to && <p className="rounded-[6px] bg-[#f1f3f8] px-3 py-2 text-[11.5px] text-[#4b5563]">{p.key === "today" ? "Today's report is written at 6:00 PM. " : "The report is written daily at 6:00 PM. "}Showing the report of {longDay(report.day)}.</p>}
+        {!report && <p className="text-[13px] leading-relaxed text-[#4b5563]">The AI report is written every day at 6:00 PM from all 28 KPIs and 27 charts. Until then, ask a question about the figures.</p>}
+        {report && !n && <p className="text-[13px] leading-relaxed text-[#b42318]">The AI report could not be written for {longDay(report.day)}. The figures are complete; it is written again at the next 6:00 PM run.</p>}
         {n && (
           <>
-            <Block title="OVERALL PICTURE"><p className="text-[13px] leading-relaxed text-[#1f2937]">{n.overall}</p></Block>
-            {n.changes.length > 0 && (
-              <Block title={`BIGGEST CHANGES VS ${report!.day === p.today || p.key === "today" ? vsWord : "THE DAY BEFORE"}`}>
-                <ul className="space-y-1">
-                  {n.changes.map((c, i) => (
-                    <li key={i} className="flex items-start gap-2 text-[12.5px] text-[#1f2937]">
-                      <span className="mt-[1px] text-[11px]" style={{ color: c.good === true ? "#1e9e5a" : c.good === false ? "#d92d20" : "#6b7280" }} aria-hidden>{c.dir === "up" ? "▲" : c.dir === "down" ? "▼" : "="}</span>
-                      <span className="min-w-0">{c.text}</span>
-                    </li>
+            <div className="rounded-[8px] border border-[#d6e0f0] bg-[#eef3fb] px-3.5 py-3" data-ai-overview>
+              <h4 className="mb-1 text-[12.5px] font-bold text-[#1c2452]">Today at a glance</h4>
+              <p className="text-[12.5px] leading-relaxed text-[#1f2937]"><Rich text={n.overview} /></p>
+            </div>
+            {n.highlights.length > 0 && (
+              <Block title="1. KEY POINTS">
+                <div className="overflow-hidden rounded-[8px] border border-[#e3e6ec]" data-ai-highlights>
+                  {n.highlights.map((h) => (
+                    <div key={h.area} className="grid grid-cols-[96px_minmax(0,1fr)] border-t border-[#e3e6ec] first:border-t-0 2xl:grid-cols-[112px_minmax(0,1fr)]">
+                      <div className="bg-[#f4f6fa] px-2.5 py-2 text-[12px] leading-snug font-bold text-[#1c2452]">{PERF2_AREAS.find((x) => x.key === h.area)?.label ?? h.area}</div>
+                      <p className="px-3 py-2 text-[12.5px] leading-relaxed text-[#1f2937]"><Rich text={h.text} /></p>
+                    </div>
                   ))}
-                </ul>
-              </Block>
-            )}
-            {n.critical.length > 0 && (
-              <Block title="CRITICAL FOCUS AREAS">
-                <ol className="space-y-1.5">
-                  {n.critical.map((c, i) => <li key={i} className="flex gap-2 text-[12.5px] leading-snug text-[#1f2937]"><span className="mt-[1px] flex size-[17px] shrink-0 items-center justify-center rounded-full bg-[#d92d20] text-[10px] font-bold text-white">{i + 1}</span><span className="min-w-0">{c}</span></li>)}
-                </ol>
+                </div>
               </Block>
             )}
             {n.actions.length > 0 && (
-              <Block title="ACTIONS FOR YOU (ADMIN)">
-                <ul className="space-y-2.5">
+              <Block title="2. WHAT TO DO NOW">
+                <ol className="space-y-2.5" data-ai-actions>
                   {n.actions.map((a, i) => (
-                    <li key={i} className="flex gap-2.5">
-                      <span className="mt-[2px] size-[15px] shrink-0 rounded-[3px] border-[1.5px] border-[#7c5cf0]" aria-hidden />
-                      <div className="min-w-0 flex-1">
-                        <p className="text-[12.5px] leading-snug text-[#1f2937]">{a.text}</p>
-                        <div className="mt-0.5 flex flex-wrap justify-between gap-x-3 text-[11px] font-bold"><span className="text-[#5b3fd1]">Owner: {a.owner}</span><span className="text-[#111827]">Due: {a.due}</span></div>
+                    <li key={i} className="overflow-hidden rounded-[8px] border border-[#e3e6ec]">
+                      <div className="flex gap-2.5 px-3 pt-2.5 pb-2">
+                        <span className="mt-[1px] flex size-[19px] shrink-0 items-center justify-center rounded-full bg-[#7c5cf0] text-[10.5px] font-bold text-white">{i + 1}</span>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-[12.5px] leading-snug font-bold text-[#111827]">{a.title}</p>
+                          {a.detail && <p className="mt-0.5 text-[12.5px] leading-snug text-[#374151]"><Rich text={a.detail} /></p>}
+                        </div>
                       </div>
+                      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5 border-t border-[#eef0f3] bg-[#f8f9fb] px-3 py-1.5 text-[11.5px] leading-snug">
+                        <dt className="font-bold text-[#5b3fd1]">Who:</dt><dd className="text-[#1f2937]">{a.owner}</dd>
+                        <dt className="font-bold text-[#5b3fd1]">When:</dt><dd className="text-[#1f2937]">{a.timing}</dd>
+                        {a.check && <><dt className="font-bold text-[#5b3fd1]">Done when:</dt><dd className="text-[#1f2937]">{a.check}</dd></>}
+                      </dl>
                     </li>
                   ))}
-                </ul>
+                </ol>
               </Block>
             )}
-            {n.staff.length > 0 && <Block title="STAFF TO REVIEW (FACTS ONLY)"><ul className="space-y-1">{n.staff.map((x, i) => <li key={i} className="text-[12.5px] text-[#1f2937]">• {x}</li>)}</ul></Block>}
-            {n.good && <Block title="GOOD NEWS"><p className="text-[12.5px] leading-relaxed text-[#1f2937]">{n.good}</p></Block>}
+            {n.next && (
+              <Block title="3. NEXT WORKING DAY — WHAT TO CHECK">
+                <p className="rounded-[8px] bg-[#eef3fb] px-3.5 py-2.5 text-[12.5px] leading-relaxed text-[#1f2937]"><Rich text={n.next} /></p>
+              </Block>
+            )}
+            <p className="text-[10.5px] leading-snug text-[#6b7280]"><span className="font-bold">How to read this:</span> the AI picks out only the few things that matter today, in plain words, with just the figures you need. Every figure comes from the ERP; the KPI cards and charts have the full detail.</p>
           </>
         )}
         {print ? (
-          (n?.questions.length ?? 0) > 0 && <Block title="SUGGESTED QUESTIONS"><div className="flex flex-col items-start gap-1.5">{n!.questions.map((q) => <span key={q} className="rounded-full border border-[#c9b8f5] bg-[#f6f2ff] px-3.5 py-1 text-[12px] text-[#5b3fd1]">{q}</span>)}</div></Block>
+          (n?.questions.length ?? 0) > 0 && <Block title="QUESTIONS YOU CAN ASK"><div className="flex flex-col items-start gap-1.5">{n!.questions.map((q) => <span key={q} className="rounded-full border border-[#c9b8f5] bg-[#f6f2ff] px-3.5 py-1 text-[12px] text-[#5b3fd1]">{q}</span>)}</div></Block>
         ) : (
           <AskAi query={query} suggestions={n?.questions.length ? n.questions : DEFAULT_QUESTIONS} />
         )}

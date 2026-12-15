@@ -118,7 +118,7 @@ test("Next page opens page 2: 15 charts and the AI panel; Previous page goes bac
   await ready(page);
   for (const c of PAGE2) await expect(page.getByRole("heading", { name: c, exact: true })).toBeVisible();
   await expect(page.getByText("Page 2 of 2").first()).toBeVisible();
-  await expect(page.getByText("AI Summary & Action Plan")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Daily Management Report" })).toBeVisible();
   await expect(page.getByText("could not be calculated")).toHaveCount(0);
   const charts = await page.locator("[data-chart]").count();
   expect(charts).toBe(15);
@@ -194,6 +194,31 @@ for (const key of ["staff", "dept", "service", "work", "client"] as const) {
     await expect(page).not.toHaveURL(new RegExp(`${key}=`));
   });
 }
+
+// 16 Dec 2026: the AI part follows the client's "Daily Management Report" PDF, in simpler words.
+test("AI report: glance, 4 key points, actions with who / when / done when, next-day check", async () => {
+  await page.goto("/new/dashboard2?page=2");
+  await ready(page);
+  const ai = page.locator("[data-ai-panel]");
+  await expect(ai.getByRole("heading", { name: "Daily Management Report" })).toBeVisible();
+  await expect(ai.getByText(/^Report date: \d{1,2} \w+ \d{4}/)).toBeVisible();
+  await expect(ai.locator("[data-ai-overview]")).toContainText("Today at a glance");
+  const areas = await ai.locator("[data-ai-highlights] > div > div:first-child").allTextContents();
+  expect(areas).toEqual(["Team time", "Work progress", "Clients & engagements", "Approvals & task queue"]);
+  const actions = ai.locator("[data-ai-actions] > li");
+  expect(await actions.count()).toBeGreaterThanOrEqual(1);
+  for (const li of await actions.all()) {
+    await expect(li.getByText("Who:")).toBeVisible();
+    await expect(li.getByText("When:")).toBeVisible();
+  }
+  await expect(ai.getByRole("heading", { name: "3. NEXT WORKING DAY — WHAT TO CHECK" })).toBeVisible();
+  await expect(ai.locator("strong").first()).toBeVisible();
+  const text = (await ai.textContent()) ?? "";
+  expect(text).not.toContain("**");
+  expect(text).not.toMatch(/OVERALL PICTURE|CRITICAL FOCUS AREAS|STAFF TO REVIEW/);
+  console.log("AI report:", text.slice(0, 600));
+  await ai.screenshot({ path: `${SHOTS}/ai-report.png` });
+});
 
 test("Ask AI answers from the figures", async () => {
   await page.goto("/new/dashboard2?page=2");
