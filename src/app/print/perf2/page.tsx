@@ -13,10 +13,10 @@ export default async function PrintPerf2({ searchParams }: { searchParams: Promi
   const sp = await searchParams;
   const one = (k: string) => { const v = sp[k]; return (Array.isArray(v) ? v[0] : v) ?? null; };
   const orgId = one("o") ?? "";
-  const query = print2Query(Object.fromEntries(["period", "from", "to", "staff", "client", "service", "dept", "work"].map((k) => [k, one(k)])));
+  const query = print2Query(Object.fromEntries(["period", "from", "to", "staff", "client", "service", "dept", "work", "only"].map((k) => [k, one(k)])));
   if (!/^[0-9a-f-]{36}$/i.test(orgId) || !checkPerf2PrintToken(orgId, query, one("t"))) notFound();
   const org = await prisma.organization.findUnique({ where: { id: orgId }, select: { id: true, tradeName: true, timezone: true } });
   if (!org) notFound();
   const [{ scope }, options] = await Promise.all([scope2FromSearch(org, sp), filterOptions(org.id)]);
-  return <PerfDashboard2 scope={scope} page={1} options={options} print generatedAt={new Date()} />;
+  return <PerfDashboard2 scope={scope} page={1} options={options} print printPages={one("only") === "report" ? [3] : [1, 2]} generatedAt={new Date()} />;
 }

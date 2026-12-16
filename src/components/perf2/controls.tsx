@@ -93,20 +93,50 @@ export function FilterBar2({ state, today, compare, options, print = false }: { 
   );
 }
 
-/** "Page 1 of 2" and the button to the other page (top of each page). */
+/** "Page 1 of 3" and the buttons to the previous / next page (top of each page). Page 3 = the AI report. */
 export function PageNav({ state, print = false }: { state: State; print?: boolean }) {
   const router = useRouter();
   const [pending, start] = useTransition();
-  const other: 1 | 2 = state.page === 1 ? 2 : 1;
+  const go = (page: 1 | 2 | 3) => start(() => { router.push(href({ ...state, page })); window.scrollTo({ top: 0 }); });
+  const btn = "h-[30px] rounded-full px-4 text-[12.5px] font-semibold shadow-sm transition disabled:opacity-70";
   return (
-    <div className="flex items-center gap-3">
-      <span className="text-[12px] font-semibold text-[#4b5563]">Page {state.page} of 2</span>
-      {!print && (
-        <button type="button" onClick={() => start(() => { router.push(href({ ...state, page: other })); window.scrollTo({ top: 0 }); })} disabled={pending}
-          className="h-[30px] rounded-full bg-[#3b5bf6] px-4 text-[12.5px] font-semibold text-white shadow-sm transition hover:bg-[#2f4ad6] disabled:opacity-70" data-testid="page-nav">
-          {pending ? "Opening…" : state.page === 1 ? "Next page →" : "← Previous page"}
+    <div className="flex items-center gap-2">
+      <span className="mr-1 text-[12px] font-semibold text-[#4b5563]">Page {state.page} of 3</span>
+      {!print && state.page > 1 && (
+        <button type="button" onClick={() => go((state.page - 1) as 1 | 2)} disabled={pending} className={`${btn} border border-[#3b5bf6] bg-white text-[#3b5bf6] hover:bg-[#eef2ff]`} data-testid="page-prev">← Previous page</button>
+      )}
+      {!print && state.page < 3 && (
+        <button type="button" onClick={() => go((state.page + 1) as 2 | 3)} disabled={pending} className={`${btn} bg-[#3b5bf6] text-white hover:bg-[#2f4ad6]`} data-testid="page-nav">
+          {pending ? "Opening…" : state.page === 2 ? "AI report →" : "Next page →"}
         </button>
       )}
     </div>
+  );
+}
+
+/** "Export report PDF" on page 3: only the AI Daily Management Report. */
+export function ExportReportButton({ href: pdfHref }: { href: string }) {
+  const [busy, setBusy] = useState<"idle" | "pdf" | "error">("idle");
+  const run = async () => {
+    setBusy("pdf");
+    try {
+      const res = await fetch(pdfHref, { cache: "no-store" });
+      if (!res.ok) throw new Error();
+      const blob = await res.blob();
+      const name = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? "Daily_Management_Report.pdf";
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      setBusy("idle");
+    } catch {
+      setBusy("error");
+      setTimeout(() => setBusy("idle"), 4000);
+    }
+  };
+  return (
+    <button type="button" onClick={run} disabled={busy === "pdf"} data-testid="export-report" className="h-[32px] min-w-[150px] rounded-full bg-[#7c5cf0] px-5 text-[12.5px] font-semibold text-white shadow-sm transition hover:bg-[#6a48e6] disabled:opacity-70">
+      {busy === "pdf" ? "Preparing…" : busy === "error" ? "Try again" : "Export report PDF"}
+    </button>
   );
 }

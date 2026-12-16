@@ -11,12 +11,12 @@ type Search = Record<string, string | string[] | undefined>;
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 
 /** The firm, period (?period=&from=&to=), filters (?staff=&client=&service=&dept=&work=) and page (?page=2) of one load of /new/dashboard2. */
-export async function scope2FromSearch(org: { id: string; tradeName: string; timezone: string }, search: Search): Promise<{ scope: Scope; page: 1 | 2 }> {
+export async function scope2FromSearch(org: { id: string; tradeName: string; timezone: string }, search: Search): Promise<{ scope: Scope; page: 1 | 2 | 3 }> {
   const today = isoDateInTz(new Date(), org.timezone);
   const hol = await prisma.holiday.findMany({ where: { organizationId: org.id, holidayDate: { gte: dateOnly(shiftIso(today, -60)), lte: dateOnly(today) } }, select: { holidayDate: true } });
   const period = resolvePeriod({ period: one(search.period), from: one(search.from), to: one(search.to) }, today, new Set(hol.map((h) => h.holidayDate.toISOString().slice(0, 10))));
   const f = parseFilters((k: FilterKey) => one(search[k]));
-  return { scope: { orgId: org.id, tz: org.timezone, firm: org.tradeName, period, rid: randomUUID(), f }, page: one(search.page) === "2" ? 2 : 1 };
+  return { scope: { orgId: org.id, tz: org.timezone, firm: org.tradeName, period, rid: randomUUID(), f }, page: one(search.page) === "3" ? 3 : one(search.page) === "2" ? 2 : 1 };
 }
 
 export type FilterOptions = {

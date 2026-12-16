@@ -10,32 +10,37 @@ import type { Status } from "@/lib/perf/types";
 import { HeaderActions } from "@/components/perf/controls";
 import { ChartSkeleton, KpiSkeleton } from "@/components/perf/cards";
 import { ChartCard2, KpiCard2, Sparkline } from "./cards";
-import { FilterBar2, PageNav } from "./controls";
+import { ExportReportButton, FilterBar2, PageNav } from "./controls";
 
 // The second Daily Performance Report (/new/dashboard2): the client's two-page design of 9 Dec 2026.
-// Page 1 = 28 KPI cards and 12 charts; page 2 = 15 charts and the AI Daily Management Report. Every card
+// Page 1 = 28 KPI cards and 12 charts; page 2 = 15 charts; page 3 = the AI Daily Management Report (own PDF export). Every card
 // is its own Suspense slot, computed on the server from the live database and streamed in when ready.
 // The print view (PDF, 6 PM mail) shows both pages, one PDF page each.
 
 const noto = Noto_Sans({ subsets: ["latin"], weight: ["400", "500", "600", "700"], display: "swap" });
 
-type Props = { scope: Scope; page: 1 | 2; options: FilterOptions; userName?: string; print?: boolean; generatedAt: Date };
+type PageNo = 1 | 2 | 3;
+/** printPages: the pages a print (PDF) shows: [1, 2] = the dashboard, [3] = only the AI report. */
+type Props = { scope: Scope; page: PageNo; options: FilterOptions; userName?: string; print?: boolean; printPages?: PageNo[]; generatedAt: Date };
 
 const firmTitle = (firm: string) => (/dimri/i.test(firm) ? "SS Dimri Office ERP" : `${firm} · Office ERP`);
 const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join("") || "AD";
 const timeOf = (d: Date, tz: string) => d.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", hour12: true, timeZone: tz }).toUpperCase();
 const TALL: Chart2Id[] = ["weekheat", "scorecard", "top10clients", "unallocated", "missingcal"];
 
-export function PerfDashboard2({ scope, page, options, userName = "Admin", print = false, generatedAt }: Props) {
+export function PerfDashboard2({ scope, page, options, userName = "Admin", print = false, printPages = [1, 2], generatedAt }: Props) {
   const p = scope.period;
   const f = scope.f ?? {};
   const state = { period: p.key, from: p.cur.from, to: p.cur.to, f, page };
   const pdfQ = setFilters(new URLSearchParams(), f);
   if (p.key !== "today") pdfQ.set("period", p.key);
   if (p.key === "custom") { pdfQ.set("from", p.cur.from); pdfQ.set("to", p.cur.to); }
-  const pages: (1 | 2)[] = print ? [1, 2] : [page];
+  const pages: PageNo[] = print ? printPages : [page];
+  const reportOnly = print && pages.length === 1 && pages[0] === 3;
+  const reportQ = new URLSearchParams(pdfQ);
+  reportQ.set("only", "report");
   return (
-    <div className={`${noto.className} min-h-screen bg-[#eef1f7] text-[#1f2937]`} data-perf-ready={print ? "" : undefined} style={print ? { width: 1800 } : undefined}>
+    <div className={`${noto.className} min-h-screen bg-[#eef1f7] text-[#1f2937]`} data-perf-ready={print ? "" : undefined} style={print ? { width: reportOnly ? 1000 : 1800 } : undefined}>
       {pages.map((pg, i) => (
         <div key={pg} data-print-page={print ? pg : undefined} data-page={pg} className="flex flex-col" style={print ? { breakAfter: i < pages.length - 1 ? "page" : "auto", overflow: "hidden" } : undefined}>
           <header className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 px-5 py-3 text-white" style={{ background: "linear-gradient(90deg,#1b2048 0%,#252c66 60%,#2a3374 100%)" }}>
@@ -62,16 +67,16 @@ export function PerfDashboard2({ scope, page, options, userName = "Admin", print
             </div>
           </header>
 
-          <FilterBar2 state={{ ...state, page: pg }} today={p.today} compare={{ cur: p.curText, prev: p.prevText }} options={options} print={print} />
-          {hasFilters(f) && <p className="mx-4 mt-1.5 text-[11px] text-[#4b5563]">Filters applied. Staff and Department filters apply to every figure; Client, Service and Work Type filters apply to hours, tasks, engagements and pending work (attendance, approvals and penalties are about people).</p>}
+          {!reportOnly && <FilterBar2 state={{ ...state, page: pg }} today={p.today} compare={{ cur: p.curText, prev: p.prevText }} options={options} print={print} />}
+          {hasFilters(f) && pg !== 3 && <p className="mx-4 mt-1.5 text-[11px] text-[#4b5563]">Filters applied. Staff and Department filters apply to every figure; Client, Service and Work Type filters apply to hours, tasks, engagements and pending work (attendance, approvals and penalties are about people).</p>}
 
           <div className="flex-1 px-4 pt-3 pb-2">
-            {pg === 1 ? <Page1 scope={scope} print={print} /> : <Page2 scope={scope} print={print} />}
+            {pg === 1 ? <Page1 scope={scope} print={print} /> : pg === 2 ? <Page2 scope={scope} print={print} /> : <Page3 scope={scope} print={print} reportHref={`/api/perf2/pdf?${reportQ}`} />}
           </div>
 
           <footer className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 px-5 pt-1 pb-3 text-[10.5px] text-[#6b7280]">
-            <PageNav state={{ ...state, page: pg }} print={print} />
-            <span>Left bar on KPI card = status colour&nbsp; | &nbsp;Green arrow = better, red arrow = worse than comparison period&nbsp; | &nbsp;Black tick / dashed line = comparison period&nbsp; | &nbsp;TREND = no benchmark</span>
+            {!reportOnly && <PageNav state={{ ...state, page: pg }} print={print} />}
+            {pg !== 3 && <span>Left bar on KPI card = status colour&nbsp; | &nbsp;Green arrow = better, red arrow = worse than comparison period&nbsp; | &nbsp;Black tick / dashed line = comparison period&nbsp; | &nbsp;TREND = no benchmark</span>}
             <span>Live data from the ERP</span>
           </footer>
         </div>
@@ -117,19 +122,25 @@ function Page2({ scope, print }: { scope: Scope; print: boolean }) {
   const k = scope.rid;
   const state = { period: scope.period.key, from: scope.period.cur.from, to: scope.period.cur.to, f: scope.f ?? {}, page: 2 as const };
   return (
-    <div className={`grid gap-4 ${print ? "grid-cols-[minmax(0,1fr)_540px]" : "grid-cols-1 xl:grid-cols-[minmax(0,1fr)_430px] 2xl:grid-cols-[minmax(0,1fr)_520px]"}`}>
-      <section className="min-w-0">
-        <SectionHead title="CHARTS (continued)" right={<PageNav state={state} print={print} />} />
-        <div className={`grid gap-2.5 ${print ? "grid-cols-3" : "grid-cols-1 md:grid-cols-2 2xl:grid-cols-3"}`}>
-          {PAGE2_CHARTS.map((id) => <Slot key={id} scope={scope} id={id} print={print} k={k} />)}
-        </div>
-      </section>
-      <aside className={`min-w-0 ${print ? "" : "xl:sticky xl:top-3 xl:self-start"}`}>
-        <Suspense key={k} fallback={<AiSkeleton />}>
-          <AiPanel scope={scope} />
-        </Suspense>
-      </aside>
-    </div>
+    <section className="min-w-0">
+      <SectionHead title="CHARTS (continued)" right={<PageNav state={state} print={print} />} />
+      <div className={`grid gap-2.5 ${print ? "grid-cols-4" : "grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4"}`}>
+        {PAGE2_CHARTS.map((id) => <Slot key={id} scope={scope} id={id} print={print} k={k} />)}
+      </div>
+    </section>
+  );
+}
+
+/** Page 3: the AI Daily Management Report on its own, with its own PDF export. */
+function Page3({ scope, print, reportHref }: { scope: Scope; print: boolean; reportHref: string }) {
+  const state = { period: scope.period.key, from: scope.period.cur.from, to: scope.period.cur.to, f: scope.f ?? {}, page: 3 as const };
+  return (
+    <section className="mx-auto w-full max-w-[960px] min-w-0">
+      {!print && <SectionHead title="AI DAILY MANAGEMENT REPORT" right={<div className="flex flex-wrap items-center gap-2"><ExportReportButton href={reportHref} /><PageNav state={state} print={print} /></div>} />}
+      <Suspense key={scope.rid} fallback={<AiSkeleton />}>
+        <AiPanel scope={scope} />
+      </Suspense>
+    </section>
   );
 }
 

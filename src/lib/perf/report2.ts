@@ -216,19 +216,20 @@ export function checkPerf2PrintToken(organizationId: string, query: string, toke
 /** The query a print page is signed for: period, from, to and the five filters — in that order. */
 export function print2Query(p: Record<string, string | null | undefined>) {
   const q = new URLSearchParams();
-  for (const k of ["period", "from", "to", "staff", "client", "service", "dept", "work"]) if (p[k]) q.set(k, p[k]!);
+  for (const k of ["period", "from", "to", "staff", "client", "service", "dept", "work", "only"]) if (p[k]) q.set(k, p[k]!);
   return q.toString();
 }
 
 const baseUrl = () => (process.env.AI_REPORT_BASE_URL || process.env.BETTER_AUTH_URL || "http://127.0.0.1:3000").replace(/\/$/, "");
 let printing: Promise<unknown> = Promise.resolve();
-/** Page 1 and page 2 of the dashboard, 1800 px wide, one PDF page each. */
+/** Page 1 and page 2 of the dashboard, 1800 px wide, one PDF page each; with only=report in the query, page 3 (the AI report) alone, 1000 px wide. */
 export async function perf2Pdf(organizationId: string, query: string): Promise<Buffer> {
   const run = printing.then(async () => {
     const { chromium } = await import("playwright-core");
     const browser = await chromium.launch({ args: ["--no-sandbox", "--disable-dev-shm-usage"] });
     try {
-      const page = await browser.newPage({ viewport: { width: 1800, height: 1200 }, deviceScaleFactor: 1 });
+      const width = /(^|&)only=report(&|$)/.test(query) ? 1000 : 1800;
+      const page = await browser.newPage({ viewport: { width, height: 1200 }, deviceScaleFactor: 1 });
       const url = `${baseUrl()}/print/perf2?o=${organizationId}${query ? `&${query}` : ""}&t=${perf2PrintToken(organizationId, query)}`;
       const res = await page.goto(url, { waitUntil: "networkidle", timeout: 150_000 });
       if (!res?.ok()) throw new Error(`Print page answered ${res?.status() ?? "nothing"}`);
@@ -240,7 +241,7 @@ export async function perf2Pdf(organizationId: string, query: string): Promise<B
       const height = await page.evaluate(() => Math.ceil(Math.max(...[...document.querySelectorAll<HTMLElement>("[data-print-page]")].map((el) => el.getBoundingClientRect().height))));
       await page.evaluate((h) => { for (const el of document.querySelectorAll<HTMLElement>("[data-print-page]")) el.style.height = `${h}px`; }, height);
       await page.emulateMedia({ media: "screen" });
-      return await page.pdf({ width: "1800px", height: `${height}px`, printBackground: true, margin: { top: "0", bottom: "0", left: "0", right: "0" } });
+      return await page.pdf({ width: `${width}px`, height: `${height}px`, printBackground: true, margin: { top: "0", bottom: "0", left: "0", right: "0" } });
     } finally {
       await browser.close();
     }
@@ -271,7 +272,7 @@ export function perf2MailHtml(firm: string, day: string, snap: Snapshot2, n: Per
 <div style="border:1px solid #e3e6ec;border-top:0;padding:4px 18px 18px;border-radius:0 0 8px 8px">
 <div style="margin-top:14px;font-size:15px;font-weight:700;color:#3b5bf6">AI Daily Management Report</div>${ai}
 ${sect("KEY PERFORMANCE INDICATORS (TODAY vs PREVIOUS WORKING DAY)")}<table style="border-collapse:collapse;width:100%;font-size:13px">${rows}</table>
-<p style="margin-top:18px;font-size:12px;color:#5d6470">This report picks out only the few things that matter today, in plain words. Both pages of the dashboard (28 KPIs, 27 charts and this report) are attached as a PDF. Live dashboard: <a href="${esc(link)}">${esc(link)}</a></p>
+<p style="margin-top:18px;font-size:12px;color:#5d6470">This report picks out only the few things that matter today, in plain words. Both dashboard pages (28 KPIs and 27 charts) are attached as a PDF; this report is page 3 of the live dashboard. Live dashboard: <a href="${esc(link)}">${esc(link)}</a></p>
 </div></div>`;
 }
 

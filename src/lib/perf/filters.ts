@@ -43,13 +43,13 @@ export function setFilters(q: URLSearchParams, f: Filters | undefined) {
 export const filtersKey = (f: Filters | undefined) => FILTER_KEYS.map((k) => `${k}=${f?.[k] ?? ""}`).join("&");
 
 /** Where /new/dashboard2 is: period, filters and page. */
-export type Dash2State = { period: PeriodKey; from?: string; to?: string; f: Filters; page: 1 | 2 };
+export type Dash2State = { period: PeriodKey; from?: string; to?: string; f: Filters; page: 1 | 2 | 3 };
 /** The query string of /new/dashboard2 (links, Ask AI, PDF). */
 export function dash2Query(p: Dash2State, withPage = true) {
   const q = new URLSearchParams();
   if (p.period !== "today") q.set("period", p.period);
   if (p.period === "custom" && p.from && p.to) { q.set("from", p.from); q.set("to", p.to); }
   for (const k of FILTER_KEYS) if (p.f[k]) q.set(k, p.f[k]!);
-  if (withPage && p.page === 2) q.set("page", "2");
+  if (withPage && p.page > 1) q.set("page", String(p.page));
   return q.toString();
 }
