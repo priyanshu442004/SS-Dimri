@@ -26,6 +26,10 @@ type Props = { scope: Scope; page: PageNo; options: FilterOptions; userName?: st
 const firmTitle = (firm: string) => (/dimri/i.test(firm) ? "SS Dimri Office ERP" : `${firm} · Office ERP`);
 const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join("") || "AD";
 const timeOf = (d: Date, tz: string) => d.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", hour12: true, timeZone: tz }).toUpperCase();
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const dmy = (iso: string) => `${iso.slice(8, 10)} ${MONTHS[Number(iso.slice(5, 7)) - 1]} ${iso.slice(0, 4)}`;
+/** "16 Dec 2026" or "01 Dec 2026 – 16 Dec 2026": the period an export covers (exports do not say "live"). */
+const periodText = (from: string, to: string) => (from === to ? dmy(from) : `${dmy(from)} – ${dmy(to)}`);
 const TALL: Chart2Id[] = ["weekheat", "scorecard", "top10clients", "unallocated", "missingcal"];
 
 export function PerfDashboard2({ scope, page, options, userName = "Admin", print = false, printPages = [1, 2], generatedAt }: Props) {
@@ -52,11 +56,13 @@ export function PerfDashboard2({ scope, page, options, userName = "Admin", print
               </div>
             </div>
             <div className="order-3 w-full text-center lg:order-none lg:w-auto">
-              <h1 className="text-[22px] leading-tight font-bold">Daily Performance Report</h1>
+              <h1 className="text-[22px] leading-tight font-bold">{pg === 3 ? "AI Powered Daily Report" : "Daily Performance Report"}</h1>
               <p className="text-[11.5px] text-white/75">{longDay(p.today)}&nbsp;&nbsp;|&nbsp;&nbsp;Generated {timeOf(generatedAt, scope.tz)}</p>
             </div>
             <div className="flex items-center gap-3">
-              <span className="hidden h-[30px] items-center rounded-full bg-[#f5a524] px-5 text-[11.5px] font-bold tracking-wide text-[#1b2048] md:flex">LIVE DATA&nbsp;&nbsp;|&nbsp;&nbsp;{p.label.toUpperCase()}</span>
+              {print
+                ? <span className="flex h-[30px] items-center rounded-full bg-white/15 px-5 text-[11.5px] font-bold tracking-wide">PERIOD:&nbsp;&nbsp;{periodText(p.cur.from, p.cur.to)}</span>
+                : <span className="hidden h-[30px] items-center rounded-full bg-[#f5a524] px-5 text-[11.5px] font-bold tracking-wide text-[#1b2048] md:flex">LIVE DATA&nbsp;&nbsp;|&nbsp;&nbsp;{p.label.toUpperCase()}</span>}
               {!print && <HeaderActions pdfHref={`/api/perf2/pdf${pdfQ.size ? `?${pdfQ}` : ""}`} />}
               {!print && (
                 <div className="flex items-center gap-2">
@@ -77,7 +83,7 @@ export function PerfDashboard2({ scope, page, options, userName = "Admin", print
           <footer className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 px-5 pt-1 pb-3 text-[10.5px] text-[#6b7280]">
             {!reportOnly && <PageNav state={{ ...state, page: pg }} print={print} />}
             {pg !== 3 && <span>Left bar on KPI card = status colour&nbsp; | &nbsp;Green arrow = better, red arrow = worse than comparison period&nbsp; | &nbsp;Black tick / dashed line = comparison period&nbsp; | &nbsp;TREND = no benchmark</span>}
-            <span>Live data from the ERP</span>
+            <span>{print ? `Data from the ERP as of ${longDay(p.today)}, ${timeOf(generatedAt, scope.tz)}` : "Live data from the ERP"}</span>
           </footer>
         </div>
       ))}
@@ -136,7 +142,7 @@ function Page3({ scope, print, reportHref }: { scope: Scope; print: boolean; rep
   const state = { period: scope.period.key, from: scope.period.cur.from, to: scope.period.cur.to, f: scope.f ?? {}, page: 3 as const };
   return (
     <section className="mx-auto w-full max-w-[960px] min-w-0">
-      {!print && <SectionHead title="AI DAILY MANAGEMENT REPORT" right={<div className="flex flex-wrap items-center gap-2"><ExportReportButton href={reportHref} /><PageNav state={state} print={print} /></div>} />}
+      {!print && <SectionHead title="AI POWERED DAILY REPORT" right={<div className="flex flex-wrap items-center gap-2"><ExportReportButton href={reportHref} /><PageNav state={state} print={print} /></div>} />}
       <Suspense key={scope.rid} fallback={<AiSkeleton />}>
         <AiPanel scope={scope} />
       </Suspense>
@@ -207,50 +213,44 @@ async function AiPanel({ scope }: { scope: Scope }) {
         {report && !n && <p className="text-[13px] leading-relaxed text-[#b42318]">The AI report could not be written for {longDay(report.day)}. The figures are complete; it is written again at the next 6:00 PM run.</p>}
         {n && (
           <>
-            <div className="rounded-[8px] border border-[#d6e0f0] bg-[#eef3fb] px-3.5 py-3" data-ai-overview>
-              <h4 className="mb-1 text-[12.5px] font-bold text-[#1c2452]">Today at a glance</h4>
-              <p className="text-[12.5px] leading-relaxed text-[#1f2937]"><Rich text={n.overview} /></p>
-            </div>
+            <Block title="MANAGEMENT OVERVIEW">
+              <p className="rounded-[6px] border border-[#f1dc9c] bg-[#fdf6e3] px-3.5 py-2.5 text-[13px] leading-relaxed text-[#1f2937]" data-ai-overview><Rich text={n.overview} /></p>
+            </Block>
             {n.highlights.length > 0 && (
-              <Block title="1. KEY POINTS">
-                <div className="overflow-hidden rounded-[8px] border border-[#e3e6ec]" data-ai-highlights>
+              <Block title="1. KEY MANAGEMENT HIGHLIGHTS">
+                <div className="overflow-hidden rounded-[6px] border border-[#e3e6ec]" data-ai-highlights>
                   {n.highlights.map((h) => (
-                    <div key={h.area} className="grid grid-cols-[96px_minmax(0,1fr)] border-t border-[#e3e6ec] first:border-t-0 2xl:grid-cols-[112px_minmax(0,1fr)]">
-                      <div className="bg-[#f4f6fa] px-2.5 py-2 text-[12px] leading-snug font-bold text-[#1c2452]">{PERF2_AREAS.find((x) => x.key === h.area)?.label ?? h.area}</div>
-                      <p className="px-3 py-2 text-[12.5px] leading-relaxed text-[#1f2937]"><Rich text={h.text} /></p>
+                    <div key={h.area} className="border-t border-[#e3e6ec] px-3.5 py-2.5 first:border-t-0">
+                      <h5 className="text-[12px] font-bold tracking-[0.03em] text-[#1c2452] uppercase">{PERF2_AREAS.find((x) => x.key === h.area)?.label ?? h.area}</h5>
+                      <p className="mt-0.5 text-[13px] leading-relaxed text-[#1f2937]"><Rich text={h.text} /></p>
                     </div>
                   ))}
                 </div>
               </Block>
             )}
             {n.actions.length > 0 && (
-              <Block title="2. WHAT TO DO NOW">
-                <ol className="space-y-2.5" data-ai-actions>
+              <Block title="2. PRIORITY ACTIONS">
+                <ol className="overflow-hidden rounded-[6px] border border-[#e3e6ec]" data-ai-actions>
                   {n.actions.map((a, i) => (
-                    <li key={i} className="overflow-hidden rounded-[8px] border border-[#e3e6ec]">
-                      <div className="flex gap-2.5 px-3 pt-2.5 pb-2">
-                        <span className="mt-[1px] flex size-[19px] shrink-0 items-center justify-center rounded-full bg-[#7c5cf0] text-[10.5px] font-bold text-white">{i + 1}</span>
-                        <div className="min-w-0 flex-1">
-                          <p className="text-[12.5px] leading-snug font-bold text-[#111827]">{a.title}</p>
-                          {a.detail && <p className="mt-0.5 text-[12.5px] leading-snug text-[#374151]"><Rich text={a.detail} /></p>}
-                        </div>
-                      </div>
-                      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5 border-t border-[#eef0f3] bg-[#f8f9fb] px-3 py-1.5 text-[11.5px] leading-snug">
-                        <dt className="font-bold text-[#5b3fd1]">Who:</dt><dd className="text-[#1f2937]">{a.owner}</dd>
-                        <dt className="font-bold text-[#5b3fd1]">When:</dt><dd className="text-[#1f2937]">{a.timing}</dd>
-                        {a.check && <><dt className="font-bold text-[#5b3fd1]">Done when:</dt><dd className="text-[#1f2937]">{a.check}</dd></>}
-                      </dl>
+                    <li key={i} className="border-t border-[#e3e6ec] bg-[#f6f8fb] px-3.5 py-2.5 first:border-t-0">
+                      <p className="text-[13px] leading-snug font-bold text-[#1c2452]">{i + 1}. {a.title}</p>
+                      <p className="mt-0.5 text-[13px] leading-relaxed text-[#1f2937]">
+                        {a.detail && <><Rich text={a.detail} />{" "}</>}
+                        <strong className="text-[#111827]">Owner:</strong> {a.owner}.{" "}
+                        <strong className="text-[#111827]">When:</strong> {a.timing}.
+                        {a.check && <>{" "}<strong className="text-[#111827]">Done when:</strong> {a.check}</>}
+                      </p>
                     </li>
                   ))}
                 </ol>
               </Block>
             )}
             {n.next && (
-              <Block title="3. NEXT WORKING DAY — WHAT TO CHECK">
-                <p className="rounded-[8px] bg-[#eef3fb] px-3.5 py-2.5 text-[12.5px] leading-relaxed text-[#1f2937]"><Rich text={n.next} /></p>
+              <Block title="3. NEXT WORKING DAY – WHAT TO CHECK">
+                <p className="rounded-[6px] bg-[#e4ebf5] px-3.5 py-3 text-[13px] leading-relaxed text-[#1f2937]"><Rich text={n.next} /></p>
               </Block>
             )}
-            <p className="text-[10.5px] leading-snug text-[#6b7280]"><span className="font-bold">How to read this:</span> the AI picks out only the few things that matter today, in plain words, with just the figures you need. Every figure comes from the ERP; the KPI cards and charts have the full detail.</p>
+            {n.note && <p className="text-[11.5px] leading-snug text-[#6b7280] italic">Note: {n.note}</p>}
           </>
         )}
       </div>
