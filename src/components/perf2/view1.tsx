@@ -13,7 +13,7 @@ import { PageNav } from "./controls";
 
 const TALL: Chart2Id[] = ["weekheat", "scorecard", "top10clients", "unallocated", "missingcal"];
 /** One row per employee: on screen they scroll inside the card, so the other cards of the row keep their size (the PDF shows every row). */
-const SCROLL: Chart2Id[] = ["weekheat", "missingcal"];
+const SCROLL: Chart2Id[] = ["weekheat", "missingcal", "scorecard"];
 
 async function attempt<T>(what: string, fn: () => Promise<T>): Promise<T | null> {
   try {
