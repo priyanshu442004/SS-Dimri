@@ -493,7 +493,7 @@ function Heat({ c, z }: { c: Extract<Chart, { type: "heat" }>; z: Size }) {
         <thead>
           <tr>
             <th aria-label="Employee" />
-            {c.cols.map((h, j) => <th key={`${h}-${j}`} className="h-[14px] p-0 font-normal whitespace-nowrap text-[#6b7280]">{(c.cols.length - 1 - j) % every === 0 ? h : ""}</th>)}
+            {c.cols.map((h, j) => <th key={`${h}-${j}`} className={`h-[14px] p-0 font-normal whitespace-nowrap text-[#6b7280] ${j === c.cols.length - 1 ? "[direction:rtl]" : ""}`}>{(c.cols.length - 1 - j) % every === 0 ? h : ""}</th>)}
           </tr>
         </thead>
         <tbody>
