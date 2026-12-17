@@ -487,7 +487,7 @@ async function cMissingCal(s: Scope): Promise<ChartWidget> {
   };
   const rows = staff.filter((e) => days.some((d) => pres.has(`${e.id}|${d}`)));
   return {
-    title: "Missing Timesheet Days (calendar)", legend: { text: "Green = filed · Red = missing · Grey = leave / off" },
+    title: "Missing Timesheet Days (calendar)", legend: null,
     chart: rows.length ? { type: "heat", mode: "calendar", rows: rows.map((e) => e.name), cols: days.map((d) => (d === s.period.today && !long ? "Today" : String(Number(d.slice(8))))), values: rows.map((e) => days.map((d) => value(e.id, d, e.joined, e.exit))) } : { type: "empty", text: "Nobody was marked present in these days." },
   };
 }

@@ -38,11 +38,12 @@ const TALL: Chart2Id[] = ["weekheat", "scorecard", "top10clients", "unallocated"
 const CELL: Partial<Record<Chart2Id, string>> = {
   utillimits: "xl:row-span-2",
   scorecard: "xl:row-span-2",
-  ageing: "xl:col-span-2",
+  tasks: "xl:has-[[data-tall]]:row-span-2", // a week or a month has a row per employee
+  ageing: "xl:col-span-2 xl:group-has-[[data-cell=tasks]_[data-tall]]/dim:col-span-1",
   top10clients: "xl:col-span-2",
   missingcal: "xl:row-span-2",
 };
-const CHART_GRID = "grid grid-flow-row-dense grid-cols-1 gap-2.5 md:grid-cols-2 xl:grid-cols-4";
+const CHART_GRID = "group/dim grid grid-flow-row-dense grid-cols-1 gap-2.5 md:grid-cols-2 xl:grid-cols-[1fr_1fr_1fr_1.35fr] 2xl:grid-cols-4";
 
 export async function PerfDashboard2({ scope, page, options, userName = "Admin", print = false, printPages = [1, 2], generatedAt, view = 2 }: Props) {
   const p = scope.period;
@@ -168,7 +169,7 @@ function Page3({ scope, print, report, reportHref }: { scope: Scope; print: bool
 function Slot({ scope, id, print, k }: { scope: Scope; id: Chart2Id; print: boolean; k: string }) {
   const tall = TALL.includes(id);
   return (
-    <div className={`min-w-0 ${CELL[id] ?? ""}`}>
+    <div data-cell={id} className={`min-w-0 ${CELL[id] ?? ""}`}>
       <Suspense key={`${k}-${id}`} fallback={<ChartSkeleton tall={tall} />}><ChartSlot scope={scope} id={id} print={print} /></Suspense>
     </div>
   );

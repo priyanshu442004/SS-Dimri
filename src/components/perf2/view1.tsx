@@ -18,7 +18,7 @@ const TALL: Chart2Id[] = ["weekheat", "scorecard", "top10clients", "unallocated"
  */
 const GRID: Record<DimNo, string> = {
   1: "md:grid-cols-2 xl:grid-cols-6 2xl:grid-cols-5",
-  2: "md:grid-cols-2 xl:grid-cols-4",
+  2: "group/dim md:grid-cols-2 xl:grid-cols-[1fr_1fr_1fr_1.35fr] 2xl:grid-cols-4",
   3: "md:grid-cols-2 xl:grid-cols-3",
   4: "md:grid-cols-2 xl:grid-cols-4",
 };
@@ -29,7 +29,10 @@ const CELL: Partial<Record<Chart2Id, string>> = {
   weekheat: "xl:col-span-3 2xl:col-span-1",
   utillimits: "xl:col-span-3 2xl:col-span-1",
   scorecard: "md:col-span-2 xl:col-span-1 xl:row-span-2",
-  ontimetrend: "xl:col-span-2",
+  // A week or a month has a row per employee in the tasks chart: it then stands two rows high, and the trend takes a full row.
+  tasks: "xl:has-[[data-tall]]:row-span-2",
+  ontimetrend: "xl:col-span-2 xl:group-has-[[data-cell=tasks]_[data-tall]]/dim:col-span-4",
+  ageing: "xl:group-has-[[data-cell=tasks]_[data-tall]]/dim:col-span-2",
   missingcal: "md:col-span-2 xl:col-span-1 xl:row-span-2",
   latetrend: "md:col-span-2",
 };
@@ -70,14 +73,14 @@ function DimSection({ scope, dim, print }: { scope: Scope; dim: DimDef; print: b
       <div className={`grid gap-2.5 ${kpiCols}`}>
         {dim.kpis.map((id) => <Suspense key={`${k}-${id}`} fallback={<KpiSkeleton />}><KpiSlot scope={scope} id={id} print={print} /></Suspense>)}
         {dim.summary && (
-          <div className={dim.summary === "wide" ? "col-span-2 sm:col-span-3" : "col-span-1"}>
+          <div className={dim.summary === "wide" ? `col-span-2 sm:col-span-3 ${dim.no === 1 ? "lg:col-span-4" : "lg:col-span-1"} 2xl:col-span-3` : "col-span-1"}>
             <Suspense key={`${k}-sum${dim.no}`} fallback={<KpiSkeleton />}><SummaryCard scope={scope} dim={dim} pal={pal} /></Suspense>
           </div>
         )}
       </div>
       <div className={`grid grid-flow-row-dense grid-cols-1 gap-2.5 ${GRID[dim.no]}`}>
         {dim.charts.map((id) => (
-          <div key={id} className={`min-w-0 ${CELL[id] ?? ""}`}>
+          <div key={id} data-cell={id} className={`min-w-0 ${CELL[id] ?? ""}`}>
             <Suspense key={`${k}-${id}`} fallback={<ChartSkeleton tall={TALL.includes(id)} />}><ChartSlot scope={scope} id={id} pal={pal} print={print} /></Suspense>
           </div>
         ))}

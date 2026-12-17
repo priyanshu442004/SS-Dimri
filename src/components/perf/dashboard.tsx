@@ -98,7 +98,7 @@ function Dimension({ scope, d, full, print, k }: { scope: Scope; d: (typeof DIME
           const tall = full && TALL.includes(id);
           return (
             <div key={id} className={`min-w-0 ${tall ? (print ? "col-span-2" : "lg:col-span-2") : ""}`}>
-              <Suspense key={`${k}-${id}`} fallback={<ChartSkeleton tall={tall} />}><ChartSlot scope={scope} id={id} print={print} tall={tall} full={full} /></Suspense>
+              <Suspense key={`${k}-${id}`} fallback={<ChartSkeleton tall={tall} />}><ChartSlot scope={scope} id={id} print={print} tall={tall} /></Suspense>
             </div>
           );
         })}
@@ -127,7 +127,7 @@ async function KpiSlot({ scope, id, print }: { scope: Scope; id: KpiId; print: b
   return kpi ? <KpiCard kpi={kpi} print={print} /> : <WidgetError what="This figure" />;
 }
 
-async function ChartSlot({ scope, id, print, tall, full }: { scope: Scope; id: ChartId; print: boolean; tall: boolean; full: boolean }) {
+async function ChartSlot({ scope, id, print, tall }: { scope: Scope; id: ChartId; print: boolean; tall: boolean }) {
   const w = await attempt(`chart ${id}`, () => CHART_FNS[id](scope));
   return w ? <ChartCard w={w} print={print} tall={tall} /> : <WidgetError what="This chart" tall />;
 }

@@ -3,7 +3,7 @@
 import { useState, type ReactNode } from "react";
 import type { ChartWidget, Kpi, Status } from "@/lib/perf/types";
 import { STATUS_COLORS } from "@/lib/perf/types";
-import { ChartView, Legend, isRows } from "@/components/perf/charts";
+import { ChartView, Legend, isRows, naturalHeight } from "@/components/perf/charts";
 import { DetailModal } from "@/components/perf/cards";
 
 // KPI cards (status colour bar on the left, sparkline on the right) and chart cards of /new/dashboard2.
@@ -80,14 +80,14 @@ export function ChartCard2({ w, print = false, accent = "#3b5bf6" }: { w: ChartW
   const [open, setOpen] = useState(false);
   const clickable = !!w.detail && !print;
   return (
-    <div className="relative flex h-full min-h-[236px] min-w-0 flex-col overflow-hidden rounded-[8px] border border-[#e3e7ef] bg-white py-2.5 pr-3 pl-4" data-chart={w.title}>
+    <div className="relative flex h-full min-h-[236px] min-w-0 flex-col overflow-hidden rounded-[8px] border border-[#e3e7ef] bg-white py-2.5 pr-3 pl-4" data-chart={w.title} data-tall={naturalHeight(w.chart, print) > 300 ? "" : undefined}>
       <span className="absolute inset-y-0 left-0 w-[4px]" style={{ background: accent }} aria-hidden />
       <div className="mb-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5">
         <div className="flex min-w-0 items-center gap-1.5">
           <h4 className="text-[12.5px] leading-tight font-bold text-[#111827]">{w.title}</h4>
           {clickable && <button type="button" onClick={() => setOpen(true)} className="shrink-0 rounded px-1 text-[10px] font-semibold hover:bg-[#eef1ff]" style={{ color: accent }} aria-label={`Open the list behind ${w.title}`}>List</button>}
         </div>
-        {w.legend && (
+        {w.legend && w.chart.type !== "empty" && (
           <Legend>
             {"text" in w.legend ? <span className="whitespace-nowrap">{w.legend.text}</span> : (
               <>

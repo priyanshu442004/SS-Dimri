@@ -47,6 +47,17 @@ async function figures(p: Page) {
   return { kpis: kpis.length, charts: charts.length };
 }
 
+/** Every chart fills its card: no sideways scroll, nothing cut at the right, no empty half under the drawing. */
+async function filled(p: Page) {
+  const bad = await p.evaluate(() => [...document.querySelectorAll<HTMLElement>("[data-chart]")].flatMap((card) => {
+    const plot = card.querySelector<HTMLElement>("[data-plot]")!;
+    const gap = card.getBoundingClientRect().bottom - plot.getBoundingClientRect().bottom;
+    const wide = [plot, ...plot.querySelectorAll<HTMLElement>("div")].some((x) => x.scrollWidth > x.clientWidth + 1);
+    return gap > 24 || wide ? [`${card.dataset.chart}: gap ${Math.round(gap)}, cut ${wide}`] : [];
+  }));
+  expect(bad).toEqual([]);
+}
+
 test.beforeEach(async ({ browser }, info) => {
   if (page || info.title.startsWith("signed out")) return;
   page = await signedIn(browser);
@@ -93,6 +104,29 @@ test("View 1 page 2: Operational Efficiency (11 KPIs, 10 charts) and the action 
   expect(await page.locator("body").innerText()).toContain("Page 2 of 2");
   await expect(page.getByTestId("page-nav")).toHaveCount(0);
   await page.screenshot({ path: `${SHOTS}/view1-page2.png`, fullPage: true });
+});
+
+test("AI Reporting in the header of both views opens the AI report; no LIVE DATA pill", async () => {
+  for (const path of ["/new/dashboard", "/new/dashboard2", "/new/dashboard?page=2&period=yesterday"]) {
+    await page.goto(path);
+    expect(await page.locator("header").first().innerText()).not.toMatch(/LIVE DATA/);
+    await page.getByTestId("ai-reporting").click();
+    await page.waitForURL((u) => u.pathname === "/new/dashboard2" && u.searchParams.get("page") === "3" && (u.searchParams.get("period") ?? "") === (path.includes("yesterday") ? "yesterday" : ""), { timeout: 60_000 });
+    await expect(page.getByRole("heading", { level: 1, name: "AI Powered Daily Report" })).toBeVisible();
+  }
+});
+
+test("charts fill their cards in both views, for a day, a week, a month and one employee", async () => {
+  const staff = await page.goto("/new/dashboard").then(() => page.getByLabel("Staff filter").locator("option").nth(1).getAttribute("value"));
+  for (const width of [1800, 1300]) {
+    await page.setViewportSize({ width, height: 1000 });
+    for (const path of ["/new/dashboard", "/new/dashboard2"]) for (const q of ["", "?page=2", "?period=week", "?period=month", "?period=month&page=2", `?staff=${staff}`]) {
+      await page.goto(path + q);
+      await ready(page);
+      await test.step(`${path}${q} at ${width}`, () => filled(page));
+    }
+  }
+  await page.setViewportSize({ width: 1800, height: 1000 });
 });
 
 test("the view switch goes to /new/dashboard2 and back, keeping the period", async () => {
@@ -155,6 +189,7 @@ for (const w of [390, 1280]) {
     await p.goto("/new/dashboard");
     await ready(p);
     expect(await sideways(p)).toBeLessThanOrEqual(1);
+    await filled(p);
     await p.screenshot({ path: `${SHOTS}/view1-${w}.png`, fullPage: true });
     await ctx.close();
   });

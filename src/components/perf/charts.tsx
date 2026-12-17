@@ -33,7 +33,7 @@ const MAX_COLUMNS = 8;
 export const isRows = (c: Chart) => c.type === "hbars" || c.type === "stackedHbars" || (c.type === "columns" && c.categories.length > MAX_COLUMNS);
 
 /** The least height a chart needs to be readable; it grows with its card. */
-function naturalHeight(c: Chart, print: boolean): number {
+export function naturalHeight(c: Chart, print: boolean): number {
   switch (c.type) {
     case "columns": return isRows(c) ? c.categories.length * 14.5 + (c.refLines?.length ? 16 : 4) : 170;
     case "stackedColumns": case "line": return 170;
@@ -521,14 +521,14 @@ function Table({ c }: { c: Extract<Chart, { type: "table" }> }) {
     <div className={`h-full w-full ${c.scroll ? "overflow-x-hidden overflow-y-auto" : ""}`}>
       <table className={`w-full ${dense ? "h-full text-[10.5px] leading-none" : "text-[11px] leading-tight"}`}>
         <thead>
-          <tr>{c.columns.map((h, i) => <th key={h} className={`sticky top-0 border-b border-[#e5e7eb] bg-white ${dense ? "px-1 py-1" : "px-2 py-1.5"} font-semibold text-[#374151] ${i ? "text-center" : "text-left"}`}>{h}</th>)}</tr>
+          <tr>{c.columns.map((h, i) => <th key={h} className={`sticky top-0 border-b border-[#e5e7eb] bg-white ${dense ? "px-[3px] py-1 whitespace-nowrap" : "px-2 py-1.5"} font-semibold text-[#374151] ${i ? "text-center" : "text-left"}`}>{h}</th>)}</tr>
         </thead>
         <tbody>
           {c.rows.map((r, i) => (
             <tr key={i} className="border-b border-[#f1f3f5]">
               {r.cells.map((v, j) => {
                 const tone = r.tones[j];
-                return <td key={j} className={`${dense ? "px-1 py-0" : "px-2 py-1"} ${j ? "text-center tabular-nums" : "text-left"} ${j === 0 ? "max-w-[220px] truncate" : ""}`} style={tone ? { background: STATUS_COLORS[tone].bg, color: STATUS_COLORS[tone].fg, fontWeight: 600 } : undefined} title={String(v)}>{v}</td>;
+                return <td key={j} className={`${dense ? "px-[3px] py-0" : "px-2 py-1"} ${j ? "text-center tabular-nums" : "text-left"} ${j === 0 ? "max-w-[220px] truncate" : ""}`} style={tone ? { background: STATUS_COLORS[tone].bg, color: STATUS_COLORS[tone].fg, fontWeight: 600 } : undefined} title={String(v)}>{v}</td>;
               })}
             </tr>
           ))}
