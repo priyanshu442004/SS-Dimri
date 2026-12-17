@@ -51,7 +51,7 @@ export function KpiCard({ kpi, print = false }: { kpi: Kpi; print?: boolean }) {
 }
 
 /** Chart card: title, legend, chart. Click the chart = the list behind it. */
-export function ChartCard({ w, height = 150, print = false, tall = false }: { w: ChartWidget; height?: number; print?: boolean; tall?: boolean }) {
+export function ChartCard({ w, print = false, tall = false }: { w: ChartWidget; print?: boolean; tall?: boolean }) {
   const [open, setOpen] = useState(false);
   const clickable = !!w.detail && !print;
   return (
@@ -74,8 +74,8 @@ export function ChartCard({ w, height = 150, print = false, tall = false }: { w:
           </Legend>
         )}
       </div>
-      <div className={`min-h-0 flex-1 ${clickable ? "cursor-pointer" : ""}`} onClick={clickable ? () => setOpen(true) : undefined}>
-        <ChartView chart={w.chart} height={height} print={print} />
+      <div className={`flex flex-1 flex-col ${clickable ? "cursor-pointer" : ""}`} onClick={clickable ? () => setOpen(true) : undefined}>
+        <ChartView chart={w.chart} print={print} />
       </div>
       {open && w.detail && <DetailModal detail={w.detail} onClose={() => setOpen(false)} />}
     </div>

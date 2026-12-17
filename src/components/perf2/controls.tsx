@@ -28,7 +28,7 @@ export function FilterBar2({ state, today, compare, options, print = false }: { 
   const go = (p: Partial<State>) => start(() => router.push(href({ ...state, ...p }), { scroll: false }));
   const any = FILTER_KEYS.some((k) => state.f[k]);
   return (
-    <div className={`mx-4 mt-3 flex flex-wrap items-start gap-x-6 gap-y-3 rounded-[10px] border border-[#e3e7ef] bg-white px-5 py-3 shadow-[0_1px_3px_rgba(16,24,64,0.05)] ${pending ? "opacity-75" : ""}`} aria-busy={pending}>
+    <div className={`mx-4 mt-3 flex flex-wrap items-start gap-x-5 gap-y-3 rounded-[10px] border border-[#e3e7ef] bg-white px-5 py-3 shadow-[0_1px_3px_rgba(16,24,64,0.05)] ${pending ? "opacity-75" : ""}`} aria-busy={pending}>
       {!print && (
         <>
           <div className="min-w-0">
@@ -57,7 +57,7 @@ export function FilterBar2({ state, today, compare, options, print = false }: { 
               const on = k === "custom" ? custom || state.period === "custom" : state.period === k && !custom;
               return (
                 <button key={k} type="button" disabled={print} aria-pressed={on} onClick={() => (k === "custom" ? setCustom(true) : (setCustom(false), go({ period: k, page: state.page })))}
-                  className={`h-[30px] rounded-full px-4 text-[12.5px] whitespace-nowrap transition ${on ? "bg-[#3b5bf6] font-bold text-white shadow-sm" : "font-medium text-[#1f2937] hover:bg-white"}`}>
+                  className={`h-[30px] rounded-full px-3.5 text-[12.5px] whitespace-nowrap transition ${on ? "bg-[#3b5bf6] font-bold text-white shadow-sm" : "font-medium text-[#1f2937] hover:bg-white"}`}>
                   {PERIOD_LABELS[k]}
                 </button>
               );
@@ -85,7 +85,7 @@ export function FilterBar2({ state, today, compare, options, print = false }: { 
             const name = value ? opts.find((o) => o.id === value)?.name ?? "Selected" : "All";
             return (
               <div key={k} className="flex flex-col items-center">
-                <label className={`relative flex h-[34px] min-w-[112px] max-w-[210px] items-center gap-1 rounded-[6px] border px-3 text-[12.5px] ${value ? "border-[#3b5bf6] bg-[#eef1ff]" : "border-[#d3d8e0] bg-white"}`}>
+                <label className={`relative flex h-[34px] min-w-[104px] max-w-[210px] items-center gap-1 rounded-[6px] border px-2.5 text-[12.5px] ${value ? "border-[#3b5bf6] bg-[#eef1ff]" : "border-[#d3d8e0] bg-white"}`}>
                   <span className="text-[#6b7280]">{LABELS[k].label}:</span>
                   <span className="min-w-0 truncate font-bold text-[#111827]">{name}</span>
                   <span className="ml-auto pl-1 text-[9px] text-[#374151]" aria-hidden>▼</span>
@@ -105,11 +105,26 @@ export function FilterBar2({ state, today, compare, options, print = false }: { 
       </div>
       <div className="ml-auto min-w-0">
         <div className="mb-1.5 text-right text-[10px] font-bold tracking-[0.08em] text-[#4b5563]">COMPARING WITH</div>
-        <div className="flex h-[38px] items-center justify-center gap-3 rounded-[8px] border border-[#dfe4f2] bg-[#f5f7fd] px-6 text-[12.5px] font-bold whitespace-nowrap text-[#111827]">
+        <div className="flex h-[38px] items-center justify-center gap-2 rounded-[8px] border border-[#dfe4f2] bg-[#f5f7fd] px-4 text-[12.5px] font-bold whitespace-nowrap text-[#111827]">
           <span>{compare.cur}</span><span className="font-normal text-[#6b7280]">vs</span><span>{compare.prev}</span>
         </div>
       </div>
     </div>
+  );
+}
+
+/** "AI Reporting" in the header of both views: opens the AI Powered Daily Report (View 2, page 3) for the same period and filters. */
+export function AiReportingButton({ state }: { state: State }) {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  const to = href({ ...state, view: 2, page: 3 });
+  const here = (state.view ?? 2) === 2 && state.page === 3;
+  return (
+    <a href={to} aria-current={here ? "page" : undefined} aria-busy={pending} data-testid="ai-reporting" title="Open the AI Powered Daily Report"
+      onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; e.preventDefault(); if (!here && !pending) start(() => { router.push(to); window.scrollTo({ top: 0 }); }); }}
+      className={`flex h-[32px] min-w-[128px] items-center justify-center gap-1.5 rounded-full bg-[#f5a524] px-5 text-[12.5px] font-bold whitespace-nowrap text-[#1b2048] transition hover:bg-[#ffb83d] focus-visible:outline-2 focus-visible:outline-white ${here ? "ring-2 ring-white/70" : ""}`}>
+      <span aria-hidden>✦</span>{pending ? "Opening…" : "AI Reporting"}
+    </a>
   );
 }
 

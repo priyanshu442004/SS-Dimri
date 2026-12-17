@@ -30,7 +30,7 @@ export type DimDef = {
 
 export const VIEW1_DIMS: DimDef[] = [
   { no: 1, title: "Resource Utilisation", question: "Are we using available employee capacity effectively?", kpis: ["util", "gap", "under", "over"], summary: "wide", charts: ["gauge", "hours", "workload", "weekheat", "utillimits"], page: 1 },
-  { no: 2, title: "Employee Productivity", question: "Are employees completing their work effectively?", kpis: ["completion", "ontime", "tasktime", "overdue", "overduerate", "teamontime"], summary: "tall", charts: ["tasks", "ontimedonut", "ontimetrend", "hourspertask", "ageing", "scorecard"], page: 1 },
+  { no: 2, title: "Employee Productivity", question: "Are employees completing their work effectively?", kpis: ["completion", "ontime", "tasktime", "overdue", "overduerate", "teamontime"], summary: "tall", charts: ["tasks", "ontimedonut", "hourspertask", "scorecard", "ontimetrend", "ageing"], page: 1 },
   { no: 3, title: "Client & Engagement Productivity", question: "Are client engagements being handled efficiently?", kpis: ["clienthours", "topclient", "topservice", "engtime", "withinest", "pending", "pendingage"], summary: null, charts: ["top10clients", "clientsplit", "service", "worktypes", "engagement", "pendingageing"], page: 1 },
   { no: 4, title: "Operational Efficiency", question: "Where is the practice losing time or facing problems?", kpis: ["approvals", "oldestappr", "unallocated", "delayed", "delayrate", "missingdays", "missingrate", "bottleneck", "late", "absent", "penalty"], summary: "wide", charts: ["delayed", "approvals", "unallocated", "missingcal", "stages", "checkers", "exceptions", "latetrend", "penaltyemp", "penaltytype"], page: 2 },
 ];

@@ -6,233 +6,304 @@ import { STATUS_COLORS } from "@/lib/perf/types";
 
 // The charts of the Daily Performance Report, drawn as plain SVG in the look of the client's wireframe:
 // coloured bars = the selected period, a black tick = the comparison period.
+// Every chart fills its card (17 Dec 2026): ChartView reserves the height the data needs (naturalHeight) and the
+// drawing then takes the whole space the card has, so a row of cards has no empty halves and nothing scrolls
+// sideways. A comparison of 0 draws no tick, and a value of 0 draws no bar, only a grey "0".
 
 const INK = "#1f2937";
 const MUTED = "#6b7280";
+const TICK = "#111827";
+const CHAR = 5.7; // average width of a character at 10px
 const fmt = (v: number) => (Number.isInteger(v) ? v.toLocaleString("en-IN") : (Math.round(v * 10) / 10).toLocaleString("en-IN"));
-const short = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+const short = (s: string, n: number) => (s.length > n ? `${s.slice(0, Math.max(1, n - 1)).trimEnd()}…` : s);
+/** White outline behind a label, so a line crossing it never strikes it through. */
+const HALO = { paintOrder: "stroke", stroke: "#fff", strokeWidth: 3, strokeLinejoin: "round" } as const;
 
-/** Width of the element, kept up to date. */
-function useWidth<T extends HTMLElement>(initial = 560): [React.RefObject<T | null>, number] {
-  const ref = useRef<T>(null);
-  const [w, setW] = useState(initial);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const ro = new ResizeObserver(() => setW(Math.max(160, Math.floor(el.clientWidth))));
-    ro.observe(el);
-    setW(Math.max(160, Math.floor(el.clientWidth)));
-    return () => ro.disconnect();
-  }, []);
-  return [ref, w];
+/** A label on at most two lines of n characters, broken at spaces. */
+function twoLines(s: string, n: number): string[] {
+  if (s.length <= n) return [s];
+  const words = s.split(" ");
+  let a = words.shift()!;
+  while (words.length && `${a} ${words[0]}`.length <= n) a = `${a} ${words.shift()}`;
+  return words.length ? [short(a, n), short(words.join(" "), n)] : [short(a, n)];
 }
 
-export function ChartView({ chart, height = 150, print = false }: { chart: Chart; height?: number; print?: boolean }) {
-  switch (chart.type) {
-    case "columns": return <Columns c={chart} h={height} print={print} />;
-    case "stackedColumns": return <StackedColumns c={chart} h={height} />;
-    case "hbars": return <HBars c={chart} />;
-    case "stackedHbars": return <StackedHBars c={chart} />;
-    case "donut": return <Donut c={chart} />;
-    case "funnel": return <Funnel c={chart} />;
-    case "gauge": return <Gauge c={chart} />;
-    case "line": return <Line c={chart} h={height} />;
-    case "heat": return <Heat c={chart} />;
-    case "table": return <Table c={chart} />;
-    case "empty": return <div className="flex h-full min-h-[120px] items-center justify-center px-4 text-center text-[12px] text-[#6b7280]">{chart.text}</div>;
+/** More bars than this are drawn as rows (name, bar, figure), which stay readable for a whole team. */
+const MAX_COLUMNS = 8;
+export const isRows = (c: Chart) => c.type === "hbars" || c.type === "stackedHbars" || (c.type === "columns" && c.categories.length > MAX_COLUMNS);
+
+/** The least height a chart needs to be readable; it grows with its card. */
+function naturalHeight(c: Chart, print: boolean): number {
+  switch (c.type) {
+    case "columns": return isRows(c) ? c.categories.length * 14.5 + (c.refLines?.length ? 16 : 4) : 170;
+    case "stackedColumns": case "line": return 170;
+    case "hbars": return Math.max(130, c.categories.length * 18);
+    case "stackedHbars": return Math.max(130, c.categories.length * 24);
+    case "donut": return Math.max(140, c.slices.length * 22);
+    case "funnel": return 130;
+    case "gauge": return c.bands ? 165 + (c.dist ? c.dist.length * 24 + 30 : 0) : 135;
+    case "heat": return Math.max(60, c.rows.length * 15 + 20);
+    case "table": {
+      if (c.rows.length > 10 && !c.scroll) return c.rows.length * 17 + 24;
+      const full = c.rows.length * 28 + 30;
+      return c.scroll && !print ? Math.min(200, full) : full;
+    }
+    case "empty": return 120;
   }
 }
 
-// ---------------------------------------------------------------- columns (one bar or a bar pair per category)
+export function ChartView({ chart, print = false }: { chart: Chart; print?: boolean }) {
+  const natural = naturalHeight(chart, print);
+  const ref = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ w: 400, h: natural });
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const read = () => setSize({ w: Math.max(160, Math.floor(el.clientWidth)), h: Math.max(60, Math.floor(el.clientHeight)) });
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    read();
+    return () => ro.disconnect();
+  }, []);
+  return (
+    <div className="relative w-full flex-1" style={{ minHeight: natural }}>
+      <div ref={ref} className="absolute inset-0 overflow-hidden" data-plot>{draw(chart, size)}</div>
+    </div>
+  );
+}
 
-function Columns({ c, h, print }: { c: Extract<Chart, { type: "columns" }>; h: number; print: boolean }) {
-  const [ref, width] = useWidth<HTMLDivElement>();
-  const n = c.categories.length;
+type Size = { w: number; h: number };
+function draw(c: Chart, z: Size) {
+  switch (c.type) {
+    case "columns": {
+      if (!isRows(c)) return <Columns c={c} z={z} />;
+      const i = c.labels ?? c.series.length - 1;
+      return <Rows z={z} cats={c.categories} main={c.series[i]} back={c.series.find((_, k) => k !== i)} ticks={c.ticks} refLines={c.refLines} unit={c.unit} />;
+    }
+    case "hbars": return <Rows z={z} cats={c.categories} main={{ name: "", color: c.color, values: c.values }} ticks={c.ticks} unit={c.unit} />;
+    case "stackedColumns": return <StackedColumns c={c} z={z} />;
+    case "stackedHbars": return <StackedRows c={c} z={z} />;
+    case "donut": return <Donut c={c} z={z} />;
+    case "funnel": return <Funnel c={c} />;
+    case "gauge": return <Gauge c={c} />;
+    case "line": return <Line c={c} z={z} />;
+    case "heat": return <Heat c={c} z={z} />;
+    case "table": return <Table c={c} />;
+    case "empty": return <div className="flex h-full items-center justify-center px-4 text-center text-[12px] text-[#6b7280]"><span className="max-w-[320px]">{c.text}</span></div>;
+  }
+}
+
+const withUnit = (v: number, unit?: string) => (unit === "₹" ? `₹${fmt(v)}` : unit === "%" ? `${fmt(v)}%` : `${fmt(v)}${unit ? ` ${unit}` : ""}`);
+/** The figure printed on a chart: ₹ and % are written with it, other units are in the title. */
+const figure = (v: number, unit?: string) => (unit === "₹" || unit === "%" ? withUnit(v, unit) : fmt(v));
+const tickText = (t: number | undefined, unit?: string) => (t != null ? ` · comparison ${withUnit(t, unit)}` : "");
+
+// ---------------------------------------------------------------- rows (one line per person / client: name, bar, figure)
+
+function Rows({ z, cats, main, back, ticks, refLines = [], unit }: { z: Size; cats: string[]; main: Series; back?: Series; ticks?: number[]; refLines?: { value: number; label: string }[]; unit?: string }) {
+  const n = Math.max(1, cats.length);
+  const head = refLines.length ? 14 : 0;
+  const rowH = Math.min(38, (z.h - head - 2) / n);
+  const y0 = head + Math.max(0, (z.h - head - rowH * n) / 2);
+  const font = rowH < 13 ? 9 : rowH > 22 ? 11 : 10;
+  const barH = Math.min(18, Math.max(5, rowH * 0.64));
+  const ch = (CHAR * font) / 10;
+  const labelW = Math.min(z.w * 0.4, Math.max(44, Math.max(...cats.map((x) => x.length)) * ch + 10));
+  const valueW = Math.max(...main.values.map((v) => figure(v, unit).length)) * ch + 12;
+  const plot = Math.max(40, z.w - labelW - valueW);
+  const max = Math.max(...main.values, ...(back?.values ?? []), ...(ticks ?? []), ...refLines.map((r) => r.value * 1.02), 1);
+  const w = (v: number) => (Math.max(0, v) / max) * plot;
+  const reach = Math.min(rowH * 0.46, barH / 2 + 3);
+  return (
+    <svg width={z.w} height={z.h} role="img" aria-label="Bar chart" className="block">
+      {cats.map((cat, i) => {
+        const top = y0 + i * rowH;
+        const mid = top + rowH / 2;
+        const v = main.values[i] ?? 0;
+        const t = ticks?.[i];
+        const by = mid - barH / 2;
+        return (
+          <g key={`${cat}-${i}`} className="group">
+            <title>{`${cat}: ${back ? `${back.name} ${withUnit(back.values[i] ?? 0, unit)} · ${main.name} ` : ""}${withUnit(v, unit)}${tickText(t, unit)}`}</title>
+            <rect x={0} y={top} width={z.w} height={rowH} fill="transparent" className="group-hover:fill-[#eaeffb]" />
+            <text x={labelW - 8} y={mid + font * 0.35} textAnchor="end" fontSize={font} fill="#4b5563">{short(cat, Math.floor((labelW - 8) / ch))}</text>
+            <rect x={labelW} y={by} width={back ? w(back.values[i] ?? 0) : plot} height={barH} fill={back ? back.color : "#f3f5f9"} rx={1.5} />
+            {v > 0 && <rect x={labelW} y={back ? by + barH * 0.14 : by} width={Math.max(1.5, w(v))} height={back ? barH * 0.72 : barH} fill={main.color} rx={1.5} />}
+            {!!t && <line x1={labelW + w(t)} x2={labelW + w(t)} y1={mid - reach} y2={mid + reach} stroke={TICK} strokeWidth={2} />}
+            <text x={z.w - 2} y={mid + font * 0.35} textAnchor="end" fontSize={font} fontWeight={v ? 700 : 400} fill={v ? INK : "#9ca3af"} className="tabular-nums">{figure(v, unit)}</text>
+          </g>
+        );
+      })}
+      {refLines.map((r) => {
+        const x = labelW + w(r.value);
+        return (
+          <g key={r.label} pointerEvents="none">
+            <line x1={x} x2={x} y1={y0 - 2} y2={y0 + rowH * n} stroke="#d62828" strokeDasharray="4 3" strokeWidth={1.1} />
+            <text x={Math.min(x, z.w - r.label.length * 2.6 - 2)} y={y0 - 5} textAnchor="middle" fontSize={9} fontWeight={600} fill="#d62828">{r.label}</text>
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+// ---------------------------------------------------------------- columns (one bar or a bar pair per category, up to 8 categories)
+
+/** Where a column's figure goes: on the bar, or above the comparison tick when that sits just over the bar. */
+const labelY = (bar: number, tick: number | null) => (tick != null && tick < bar && bar - tick < 17 ? tick : bar) - 6;
+const perLine = (group: number) => Math.max(4, Math.floor((group - 4) / CHAR));
+const labelRows = (cats: string[], group: number) => Math.max(1, ...cats.map((x) => twoLines(x, perLine(group)).length));
+
+function CategoryLabels({ cats, group, y }: { cats: string[]; group: number; y: number }) {
+  return (
+    <>
+      {cats.map((cat, i) => (
+        <g key={`${cat}-${i}`}>
+          <title>{cat}</title>
+          {twoLines(cat, perLine(group)).map((line, k) => <text key={k} x={group * i + group / 2} y={y + 14 + k * 12} textAnchor="middle" fontSize={10} fill={MUTED}>{line}</text>)}
+        </g>
+      ))}
+    </>
+  );
+}
+
+function Columns({ c, z }: { c: Extract<Chart, { type: "columns" }>; z: Size }) {
+  const n = Math.max(1, c.categories.length);
   const pair = c.series.length > 1;
-  const minGroup = print ? 10 : pair ? 46 : 34;
-  const pad = 6;
-  const group = Math.max(minGroup, Math.min(140, (width - pad * 2) / Math.max(1, n)));
-  const svgW = Math.max(width, group * n + pad * 2);
-  const longest = Math.max(...c.categories.map((x) => Math.min(12, x.length)));
-  const rotate = n > 1 && longest * 5.2 > group - 4;
+  const width = z.w - (c.refLines?.length ? 54 : 0); // the limits are named at the right end
+  const group = width / n;
   const top = 18;
-  const bottom = rotate ? 44 : 22;
-  const all = [...c.series.flatMap((s) => s.values), ...(c.ticks ?? []), ...(c.refLines ?? []).map((r) => r.value)];
-  const max = Math.max(c.max ?? 0, ...all, 1) * 1.08;
-  const y = (v: number) => top + h - (Math.max(0, v) / max) * h;
-  const bw = pair ? Math.min(group * 0.32, 30) : Math.min(group * 0.46, 40);
+  const base = z.h - (labelRows(c.categories, group) * 12 + 8);
+  const max = Math.max(c.max ?? 0, ...c.series.flatMap((s) => s.values), ...(c.ticks ?? []), ...(c.refLines ?? []).map((r) => r.value), 1) * 1.04;
+  const y = (v: number) => base - (Math.max(0, v) / max) * (base - top);
+  const bw = pair ? Math.min(group * 0.34, 40) : Math.min(group * 0.52, 56);
   const labelled = c.labels ?? c.series.length - 1;
-  const fontSize = group < 30 ? 8 : 10;
   return (
-    <div ref={ref} className="w-full overflow-x-auto overflow-y-hidden">
-      <svg width={svgW} height={top + h + bottom} role="img" aria-label="Column chart" className="block">
-        <line x1={0} x2={svgW} y1={top + h} y2={top + h} stroke="#cbd2db" />
-        {(c.refLines ?? []).map((r) => (
-          <g key={r.label}>
-            <line x1={0} x2={svgW} y1={y(r.value)} y2={y(r.value)} stroke="#d62828" strokeDasharray="4 3" strokeWidth={1.2} />
-            <rect x={svgW - 52} y={y(r.value) - 13} width={50} height={11} fill="#fff" opacity={0.85} />
-            <text x={svgW - 2} y={y(r.value) - 4} textAnchor="end" fontSize={9.5} fill="#d62828" fontWeight={600}>{r.label}</text>
+    <svg width={z.w} height={z.h} role="img" aria-label="Column chart" className="block">
+      {(c.refLines ?? []).map((r) => (
+        <g key={r.label}>
+          <line x1={0} x2={width} y1={y(r.value)} y2={y(r.value)} stroke="#d62828" strokeDasharray="4 3" strokeWidth={1.1} />
+          <text x={z.w} y={y(r.value) + 3} textAnchor="end" fontSize={9} fill="#d62828" fontWeight={600}>{r.label}</text>
+        </g>
+      ))}
+      {c.categories.map((cat, i) => {
+        const cx = group * i + group / 2;
+        const tick = c.ticks?.[i];
+        return (
+          <g key={`${cat}-${i}`}>
+            <title>{`${cat}: ${c.series.map((s) => `${s.name} ${withUnit(s.values[i] ?? 0, c.unit)}`).join(" · ")}${tickText(tick, c.unit)}`}</title>
+            <rect x={group * i} y={0} width={group} height={base} fill="transparent" />
+            {c.series.map((s, si) => {
+              const v = s.values[i] ?? 0;
+              const x = pair ? cx + (si === 0 ? -bw - 1 : 1) : cx - bw / 2;
+              const t = si === labelled && tick ? y(tick) : null;
+              return (
+                <g key={s.name}>
+                  {v > 0 && <rect x={x} y={Math.min(y(v), base - 1.5)} width={bw} height={Math.max(1.5, base - y(v))} fill={s.color} rx={1.5} />}
+                  {t != null && <line x1={x - 4} x2={x + bw + 4} y1={t} y2={t} stroke={TICK} strokeWidth={2} />}
+                  <text x={x + bw / 2} y={labelY(y(v), t)} textAnchor="middle" fontSize={10.5} fontWeight={v ? 700 : 400} fill={v ? INK : "#9ca3af"} style={HALO}>{figure(v, c.unit)}</text>
+                </g>
+              );
+            })}
           </g>
-        ))}
-        {c.categories.map((cat, i) => {
-          const cx = pad + group * i + group / 2;
-          const xs = pair ? [cx - bw * 0.95, cx - bw * 0.05] : [cx - bw / 2];
-          const mainX = xs[Math.min(labelled, xs.length - 1)];
-          const v = c.series[labelled]?.values[i] ?? 0;
-          const tick = c.ticks?.[i];
-          return (
-            <g key={`${cat}-${i}`}>
-              <title>{`${cat}: ${c.series.map((s) => `${s.name} ${fmt(s.values[i] ?? 0)}${c.unit && c.unit !== "%" ? ` ${c.unit}` : c.unit ?? ""}`).join(" · ")}${tick != null ? ` · comparison ${fmt(tick)}` : ""}`}</title>
-              {c.series.map((s: Series, si) => {
-                const val = s.values[i] ?? 0;
-                return <rect key={s.name} x={xs[si]} y={y(val)} width={bw} height={Math.max(val > 0 ? 1 : 0, top + h - y(val))} fill={s.color} />;
-              })}
-              {tick != null && <line x1={mainX - 4} x2={mainX + bw + 4} y1={y(tick)} y2={y(tick)} stroke="#111827" strokeWidth={2.4} />}
-              <text x={mainX + bw / 2} y={Math.min(y(v), tick != null ? y(tick) : y(v)) - 4} textAnchor="middle" fontSize={fontSize} fontWeight={700} fill={INK}>{fmt(v)}</text>
-              {rotate
-                ? <text transform={`translate(${cx + 3},${top + h + 10}) rotate(-38)`} textAnchor="end" fontSize={fontSize} fill={MUTED}>{short(cat, 12)}</text>
-                : <text x={cx} y={top + h + 15} textAnchor="middle" fontSize={10} fill={MUTED}>{short(cat, Math.max(6, Math.floor(group / 6)))}</text>}
-            </g>
-          );
-        })}
-      </svg>
-    </div>
+        );
+      })}
+      <line x1={0} x2={width} y1={base} y2={base} stroke="#cbd2db" />
+      <CategoryLabels cats={c.categories} group={group} y={base} />
+    </svg>
   );
 }
 
-// ---------------------------------------------------------------- stacked columns (with the legend on the right)
+// ---------------------------------------------------------------- stacked (their key is above the chart, see ChartCard2)
 
-function StackedColumns({ c, h }: { c: Extract<Chart, { type: "stackedColumns" }>; h: number }) {
-  const [ref, width] = useWidth<HTMLDivElement>();
-  const legendW = 92;
-  const plotW = Math.max(120, width - legendW);
-  const n = c.categories.length;
-  const group = plotW / Math.max(1, n);
+function StackedColumns({ c, z }: { c: Extract<Chart, { type: "stackedColumns" }>; z: Size }) {
+  const group = z.w / Math.max(1, c.categories.length);
   const totals = c.categories.map((_, i) => c.stacks.reduce((a, s) => a + (s.values[i] ?? 0), 0));
-  const max = Math.max(...totals, ...(c.ticks ?? []), 1) * 1.12;
+  const max = Math.max(...totals, ...(c.ticks ?? []), 1) * 1.04;
   const top = 18;
-  const y = (v: number) => top + h - (v / max) * h;
-  const bw = Math.min(group * 0.42, 46);
+  const base = z.h - (labelRows(c.categories, group) * 12 + 8);
+  const y = (v: number) => base - (v / max) * (base - top);
+  const bw = Math.min(group * 0.52, 56);
   return (
-    <div ref={ref} className="w-full">
-      <svg width={width} height={top + h + 24} role="img" aria-label="Stacked column chart" className="block">
-        <line x1={0} x2={plotW} y1={top + h} y2={top + h} stroke="#cbd2db" />
-        {c.categories.map((cat, i) => {
-          const cx = group * i + group / 2;
-          let acc = 0;
-          return (
-            <g key={cat}>
-              <title>{`${cat}: ${c.stacks.map((s) => `${s.name} ${fmt(s.values[i] ?? 0)}`).join(" · ")}${c.ticks ? ` · comparison ${fmt(c.ticks[i])}` : ""}`}</title>
-              {c.stacks.map((s) => {
-                const v = s.values[i] ?? 0;
-                const y0 = y(acc + v);
-                const hh = y(acc) - y0;
-                acc += v;
-                return <rect key={s.name} x={cx - bw / 2} y={y0} width={bw} height={hh} fill={s.color} />;
-              })}
-              {c.ticks && <line x1={cx - bw / 2 - 5} x2={cx + bw / 2 + 5} y1={y(c.ticks[i])} y2={y(c.ticks[i])} stroke="#111827" strokeWidth={2.4} />}
-              <text x={cx} y={Math.min(y(totals[i]), c.ticks ? y(c.ticks[i]) : y(totals[i])) - 4} textAnchor="middle" fontSize={10} fontWeight={700} fill={INK}>{fmt(totals[i])}</text>
-              <text x={cx} y={top + h + 15} textAnchor="middle" fontSize={10} fill={MUTED}>{short(cat, 16)}</text>
-            </g>
-          );
-        })}
-        {[...c.stacks].reverse().map((s, i) => (
-          <g key={s.name} transform={`translate(${plotW + 12},${top + 4 + i * 15})`}>
-            <rect width={9} height={9} fill={s.color} rx={1.5} />
-            <text x={14} y={8.5} fontSize={10} fill={INK}>{s.name}</text>
+    <svg width={z.w} height={z.h} role="img" aria-label="Stacked column chart" className="block">
+      {c.categories.map((cat, i) => {
+        const cx = group * i + group / 2;
+        let acc = 0;
+        const t = c.ticks?.[i] ? y(c.ticks[i]) : null;
+        return (
+          <g key={cat}>
+            <title>{`${cat}: ${c.stacks.map((s) => `${s.name} ${fmt(s.values[i] ?? 0)}`).join(" · ")}${tickText(c.ticks?.[i])}`}</title>
+            <rect x={group * i} y={0} width={group} height={base} fill="transparent" />
+            {c.stacks.map((s) => {
+              const v = s.values[i] ?? 0;
+              if (v <= 0) return null;
+              const y0 = y(acc + v);
+              const hh = y(acc) - y0;
+              acc += v;
+              return <rect key={s.name} x={cx - bw / 2} y={y0} width={bw} height={Math.max(1, hh - (hh > 4 ? 1 : 0))} fill={s.color} />;
+            })}
+            {t != null && <line x1={cx - bw / 2 - 4} x2={cx + bw / 2 + 4} y1={t} y2={t} stroke={TICK} strokeWidth={2} />}
+            <text x={cx} y={labelY(y(totals[i]), t)} textAnchor="middle" fontSize={10.5} fontWeight={totals[i] ? 700 : 400} fill={totals[i] ? INK : "#9ca3af"} style={HALO}>{fmt(totals[i])}</text>
           </g>
-        ))}
-      </svg>
-    </div>
+        );
+      })}
+      <line x1={0} x2={z.w} y1={base} y2={base} stroke="#cbd2db" />
+      <CategoryLabels cats={c.categories} group={group} y={base} />
+    </svg>
   );
 }
 
-// ---------------------------------------------------------------- horizontal bars
-
-function HBars({ c }: { c: Extract<Chart, { type: "hbars" }> }) {
-  const [ref, width] = useWidth<HTMLDivElement>();
-  const labelW = Math.min(150, Math.max(90, width * 0.3));
-  const valueW = 46;
-  const plot = Math.max(60, width - labelW - valueW);
-  const max = Math.max(...c.values, ...(c.ticks ?? []), 1);
-  const row = 19;
-  const x = (v: number) => labelW + (Math.max(0, v) / max) * plot;
-  return (
-    <div ref={ref} className="w-full">
-      <svg width={width} height={c.categories.length * row + 6} role="img" aria-label="Bar chart" className="block">
-        {c.categories.map((cat, i) => {
-          const yy = 4 + i * row;
-          const v = c.values[i];
-          const t = c.ticks?.[i];
-          return (
-            <g key={`${cat}-${i}`}>
-              <title>{`${cat}: ${fmt(v)}${c.unit ? ` ${c.unit}` : ""}${t != null ? ` · comparison ${fmt(t)}` : ""}`}</title>
-              <text x={labelW - 8} y={yy + 10} textAnchor="end" fontSize={10} fill={MUTED}>{short(cat, Math.floor(labelW / 5.6))}</text>
-              <rect x={labelW} y={yy + 2} width={Math.max(v > 0 ? 1 : 0, x(v) - labelW)} height={10} fill={c.color} rx={1} />
-              {t != null && <line x1={x(t)} x2={x(t)} y1={yy - 1} y2={yy + 15} stroke="#111827" strokeWidth={2.2} />}
-              <text x={Math.max(x(v), t != null ? x(t) : 0) + 6} y={yy + 10.5} fontSize={10} fontWeight={700} fill={INK}>{fmt(v)}</text>
-            </g>
-          );
-        })}
-      </svg>
-    </div>
-  );
-}
-
-function StackedHBars({ c }: { c: Extract<Chart, { type: "stackedHbars" }> }) {
-  const [ref, width] = useWidth<HTMLDivElement>();
-  const labelW = Math.min(150, Math.max(84, width * 0.24));
-  const legendW = 82;
-  const plot = Math.max(60, width - labelW - legendW - 34);
+function StackedRows({ c, z }: { c: Extract<Chart, { type: "stackedHbars" }>; z: Size }) {
+  const n = Math.max(1, c.categories.length);
+  const rowH = Math.min(44, z.h / n);
+  const y0 = Math.max(0, (z.h - rowH * n) / 2);
+  const barH = Math.min(20, rowH * 0.6);
+  const labelW = Math.min(z.w * 0.4, Math.max(60, Math.max(...c.categories.map((x) => x.length)) * 6 + 12));
   const totals = c.categories.map((_, i) => c.stacks.reduce((a, s) => a + (s.values[i] ?? 0), 0));
+  const valueW = Math.max(...totals.map((v) => fmt(v).length)) * 6.2 + 12;
+  const plot = Math.max(40, z.w - labelW - valueW);
   const max = Math.max(...totals, ...(c.ticks ?? []), 1);
-  const row = c.categories.length > 6 ? 18 : 22;
   const x = (v: number) => labelW + (v / max) * plot;
-  const height = Math.max(c.categories.length * row + 8, c.stacks.length * 15 + 10);
   return (
-    <div ref={ref} className="w-full">
-      <svg width={width} height={height} role="img" aria-label="Stacked bar chart" className="block">
-        {c.categories.map((cat, i) => {
-          const yy = 4 + i * row;
-          let acc = 0;
-          const t = c.ticks?.[i];
-          return (
-            <g key={cat}>
-              <title>{`${cat}: ${c.stacks.map((s) => `${s.name} ${fmt(s.values[i] ?? 0)}`).join(" · ")}${t != null ? ` · comparison ${fmt(t)}` : ""}`}</title>
-              <text x={labelW - 8} y={yy + 11} textAnchor="end" fontSize={10} fill={MUTED}>{short(cat, Math.floor(labelW / 5.6))}</text>
-              {c.stacks.map((s) => {
-                const v = s.values[i] ?? 0;
-                const x0 = x(acc);
-                acc += v;
-                return <rect key={s.name} x={x0} y={yy + 2} width={Math.max(0, x(acc) - x0)} height={11} fill={s.color} />;
-              })}
-              {t != null && <line x1={x(t)} x2={x(t)} y1={yy - 1} y2={yy + 16} stroke="#111827" strokeWidth={2.2} />}
-              <text x={Math.max(x(totals[i]), t != null ? x(t) : 0) + 6} y={yy + 11.5} fontSize={10} fontWeight={700} fill={INK}>{fmt(totals[i])}</text>
-            </g>
-          );
-        })}
-        {c.stacks.map((s, i) => (
-          <g key={s.name} transform={`translate(${width - legendW},${8 + i * 15})`}>
-            <rect width={9} height={9} fill={s.color} rx={1.5} />
-            <text x={14} y={8.5} fontSize={10} fill={INK}>{short(s.name, 11)}</text>
+    <svg width={z.w} height={z.h} role="img" aria-label="Stacked bar chart" className="block">
+      {c.categories.map((cat, i) => {
+        const mid = y0 + i * rowH + rowH / 2;
+        let acc = 0;
+        const t = c.ticks?.[i];
+        return (
+          <g key={cat}>
+            <title>{`${cat}: ${c.stacks.map((s) => `${s.name} ${fmt(s.values[i] ?? 0)}`).join(" · ")}${tickText(t)}`}</title>
+            <text x={labelW - 8} y={mid + 3.5} textAnchor="end" fontSize={10.5} fill="#4b5563">{short(cat, Math.floor((labelW - 8) / 6))}</text>
+            <rect x={labelW} y={mid - barH / 2} width={plot} height={barH} fill="#f3f5f9" rx={1.5} />
+            {c.stacks.map((s) => {
+              const v = s.values[i] ?? 0;
+              if (v <= 0) return null;
+              const x0 = x(acc);
+              acc += v;
+              const ww = x(acc) - x0;
+              return <rect key={s.name} x={x0} y={mid - barH / 2} width={Math.max(1, ww - (ww > 4 ? 1 : 0))} height={barH} fill={s.color} />;
+            })}
+            {!!t && <line x1={x(t)} x2={x(t)} y1={mid - barH / 2 - 3} y2={mid + barH / 2 + 3} stroke={TICK} strokeWidth={2} />}
+            <text x={z.w - 2} y={mid + 3.5} textAnchor="end" fontSize={10.5} fontWeight={totals[i] ? 700 : 400} fill={totals[i] ? INK : "#9ca3af"} className="tabular-nums">{fmt(totals[i])}</text>
           </g>
-        ))}
-      </svg>
-    </div>
+        );
+      })}
+    </svg>
   );
 }
 
 // ---------------------------------------------------------------- donut
 
-function Donut({ c }: { c: Extract<Chart, { type: "donut" }> }) {
+function Donut({ c, z }: { c: Extract<Chart, { type: "donut" }>; z: Size }) {
+  const px = Math.round(Math.max(96, Math.min(z.h - 4, z.w * 0.42, 210)));
   const total = c.slices.reduce((a, s) => a + s.value, 0) || 1;
   const r = c.pie ? 31 : 44;
   const circ = 2 * Math.PI * r;
   const lens = c.slices.map((s) => (s.value / total) * circ);
   const offs = lens.map((_, i) => lens.slice(0, i).reduce((a, b) => a + b, 0));
   return (
-    <div className="flex w-full items-center gap-4">
-      <svg width={124} height={124} viewBox="0 0 124 124" role="img" aria-label="Donut chart" className="shrink-0">
+    <div className="flex h-full w-full items-center justify-center gap-4">
+      <svg width={px} height={px} viewBox="0 0 124 124" role="img" aria-label="Donut chart" className="shrink-0">
         <g transform="rotate(-90 62 62)">
           {c.slices.map((s, i) => (
             <circle key={s.label} cx={62} cy={62} r={r} fill="none" stroke={s.color} strokeWidth={c.pie ? 62 : 20} strokeDasharray={`${lens[i]} ${circ - lens[i]}`} strokeDashoffset={-offs[i]}><title>{`${s.label}: ${Math.round((s.value / total) * 100)}%`}</title></circle>
@@ -241,13 +312,13 @@ function Donut({ c }: { c: Extract<Chart, { type: "donut" }> }) {
         {!c.pie && <text x={62} y={c.center.length > 7 ? 63 : 64} textAnchor="middle" fontSize={c.center.length > 7 ? 13 : 16} fontWeight={700} fill={INK}>{c.center}</text>}
         {!c.pie && <text x={62} y={78} textAnchor="middle" fontSize={9} fill={MUTED}>{c.centerSub}</text>}
       </svg>
-      <ul className="min-w-0 flex-1 space-y-1.5 text-[11px]">
+      <ul className="max-w-[260px] min-w-0 flex-1 space-y-2 text-[11.5px]">
         {c.slices.map((s, i) => {
           const share = Math.round((s.value / total) * 100);
           return (
             <li key={s.label} className="flex items-center gap-2">
               <span className="size-2.5 shrink-0 rounded-[2px]" style={{ background: s.color }} />
-              <span className="min-w-0 flex-1 truncate text-[#1f2937]">{s.label} {c.valueText?.[i] ?? `${share}%`}</span>
+              <span className="min-w-0 flex-1 leading-tight text-[#1f2937]">{s.label} {c.valueText?.[i] ?? `${share}%`}</span>
               {s.deltaText != null && <span className="shrink-0 tabular-nums text-[#374151]">{s.up == null ? "=" : s.up ? "▲" : "▼"} {s.deltaText}</span>}
               {s.deltaText == null && s.deltaPts != null && <span className="shrink-0 tabular-nums text-[#374151]">{s.deltaPts === 0 ? "= 0" : `${s.deltaPts > 0 ? "▲" : "▼"} ${Math.abs(s.deltaPts)}${c.percentCenter ? ` ${Math.abs(s.deltaPts) === 1 ? "pt" : "pts"}` : ""}`}</span>}
             </li>
@@ -264,11 +335,11 @@ function Funnel({ c }: { c: Extract<Chart, { type: "funnel" }> }) {
   const max = Math.max(...c.stages.map((s) => s.value), 1);
   const shades = c.shades ?? ["#6b4a9b", "#8d6bbd", "#b39ad6"];
   return (
-    <div className="flex w-full flex-col gap-2 py-2">
+    <div className="flex h-full w-full flex-col justify-center gap-2 py-1">
       {c.stages.map((s, i) => (
-        <div key={s.label} className="flex items-center gap-3">
-          <div className="flex min-w-0 flex-1 justify-center">
-            <div className="flex h-[26px] items-center justify-center rounded-[2px] px-2 text-[11px] font-bold whitespace-nowrap text-white" style={{ width: `${Math.max(34, (s.value / max) * 100)}%`, background: shades[i % 3] }} title={`${s.label}: ${s.value} (comparison ${s.prev})`}>
+        <div key={s.label} className="flex max-h-[54px] min-h-[26px] flex-1 items-center gap-3">
+          <div className="flex h-full min-w-0 flex-1 justify-center">
+            <div className="flex h-full items-center justify-center rounded-[3px] px-2 text-[11.5px] font-bold whitespace-nowrap text-white" style={{ width: `${Math.max(34, (s.value / max) * 100)}%`, background: shades[i % 3] }} title={`${s.label}: ${s.value} (comparison ${s.prev})`}>
               {s.label}: {fmt(s.value)}
             </div>
           </div>
@@ -290,7 +361,7 @@ function Gauge({ c }: { c: Extract<Chart, { type: "gauge" }> }) {
   const arc = (from: number, to: number, r: number) => { const [x1, y1] = pt(from, r); const [x2, y2] = pt(to, r); return `M ${x1} ${y1} A ${r} ${r} 0 0 1 ${x2} ${y2}`; };
   const status: Status = v == null ? "TREND" : v > 110 ? "BAD" : v > 100 ? "WATCH" : v >= 80 ? "GOOD" : v >= 60 ? "WATCH" : "BAD";
   return (
-    <div className="flex w-full justify-center">
+    <div className="flex h-full w-full items-center justify-center">
       <svg width={220} height={130} viewBox="0 0 200 122" role="img" aria-label="Gauge">
         <path d={arc(0, scale, 78)} stroke="#e5e7eb" strokeWidth={18} fill="none" />
         {v != null && v > 0 && <path d={arc(0, v, 78)} stroke={STATUS_COLORS[status].fg} strokeWidth={18} fill="none" />}
@@ -309,14 +380,14 @@ function BandGauge({ c }: { c: Extract<Chart, { type: "gauge" }> }) {
   const a = (p: number) => Math.PI * (1 - Math.min(scale, Math.max(0, p)) / scale);
   const pt = (p: number, r: number) => [110 + r * Math.cos(a(p)), 108 - r * Math.sin(a(p))];
   const arc = (from: number, to: number, r: number) => { const [x1, y1] = pt(from, r); const [x2, y2] = pt(to, r); return `M ${x1} ${y1} A ${r} ${r} 0 0 1 ${x2} ${y2}`; };
-  let from = 0;
-  const segs = bands.map((b) => { const seg = { from, to: b.to, color: b.color }; from = b.to; return seg; });
-  if (from < scale) segs.push({ from, to: scale, color: "#f3b4b4" });
+  const segs = bands.map((b, i) => ({ from: i ? bands[i - 1].to : 0, to: b.to, color: b.color }));
+  const last = bands[bands.length - 1].to;
+  if (last < scale) segs.push({ from: last, to: scale, color: "#f3b4b4" });
   const v = c.value;
   const [nx, ny] = pt(v ?? 0, 70);
   return (
-    <div className="flex w-full flex-col items-center">
-      <svg width="100%" height={150} viewBox="0 0 220 140" role="img" aria-label="Gauge" className="max-w-[300px]">
+    <div className="flex h-full w-full flex-col items-center justify-center">
+      <svg viewBox="0 0 220 136" role="img" aria-label="Gauge" className="min-h-0 w-full max-w-[380px] flex-1">
         {segs.map((sg) => <path key={sg.from} d={arc(sg.from, sg.to, 72)} stroke={sg.color} strokeWidth={30} fill="none" />)}
         {[0, ...bands.map((b) => b.to)].map((l) => { const [tx, ty] = pt(l, 98); return <text key={l} x={tx} y={ty} fontSize={8} textAnchor="middle" fill={MUTED}>{l === 0 ? "0" : `${l}%`}</text>; })}
         {c.prev != null && (() => { const [x1, y1] = pt(c.prev, 50); const [x2, y2] = pt(c.prev, 92); return <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="#111827" strokeWidth={1.6} strokeDasharray="2 2" />; })()}
@@ -324,52 +395,89 @@ function BandGauge({ c }: { c: Extract<Chart, { type: "gauge" }> }) {
         <circle cx={110} cy={108} r={4} fill="#111827" />
         <text x={110} y={130} textAnchor="middle" fontSize={17} fontWeight={700} fill={INK}>{v == null ? "—" : `${v}%`}</text>
       </svg>
-      {c.caption && <p className="-mt-1 text-center text-[10px] text-[#6b7280]">{c.caption}</p>}
+      {c.caption && <p className="shrink-0 text-center text-[10px] text-[#6b7280]">{c.caption}</p>}
+      {c.dist && <GaugeDist rows={c.dist} />}
+    </div>
+  );
+}
+
+/** How many staff are in each band of the gauge. */
+function GaugeDist({ rows }: { rows: { label: string; value: number; color: string }[] }) {
+  const max = Math.max(1, ...rows.map((x) => x.value));
+  return (
+    <div className="mt-2 w-full shrink-0 border-t border-[#eef0f4] pt-2 text-[10.5px]" data-gauge-dist>
+      <div className="mb-0.5 font-semibold text-[#4b5563]">Staff by utilisation</div>
+      {rows.map((x) => (
+        <div key={x.label} className="flex h-[24px] items-center gap-2">
+          <span className="w-[66px] shrink-0 text-[#4b5563]">{x.label}</span>
+          <span className="h-[12px] min-w-0 flex-1 rounded-[2px] bg-[#f3f5f9]">{x.value > 0 && <span className="block h-full rounded-[2px]" style={{ width: `${(x.value / max) * 100}%`, background: x.color }} />}</span>
+          <span className={`w-[22px] shrink-0 text-right tabular-nums ${x.value ? "font-bold text-[#1f2937]" : "text-[#9ca3af]"}`}>{x.value}</span>
+        </div>
+      ))}
     </div>
   );
 }
 
 // ---------------------------------------------------------------- line
 
-function Line({ c, h }: { c: Extract<Chart, { type: "line" }>; h: number }) {
-  const [ref, width] = useWidth<HTMLDivElement>();
-  const vals = c.points.flatMap((p) => [p.value, p.prev ?? null]).filter((v): v is number => v != null);
-  const max = Math.max(c.max ?? 0, ...vals, 1) * 1.1;
-  const top = 16;
-  const left = 10;
-  const step = (width - left * 2) / Math.max(1, c.points.length - 1);
-  const x = (i: number) => left + i * step;
-  const y = (v: number) => top + h - (v / max) * h;
-  const segs: string[] = [];
-  let cur = "";
-  c.points.forEach((p, i) => { if (p.value == null) { if (cur) segs.push(cur); cur = ""; } else cur += `${cur ? " L" : "M"} ${x(i)} ${y(p.value)}`; });
-  if (cur) segs.push(cur);
-  const prevSegs: string[] = [];
-  let pc = "";
-  c.points.forEach((p, i) => { if (p.prev == null) { if (pc) prevSegs.push(pc); pc = ""; } else pc += `${pc ? " L" : "M"} ${x(i)} ${y(p.prev)}`; });
-  if (pc) prevSegs.push(pc);
+function Line({ c, z }: { c: Extract<Chart, { type: "line" }>; z: Size }) {
+  const pts = c.points;
+  const vals = pts.flatMap((p) => [p.value, p.prev ?? null]).filter((v): v is number => v != null);
+  const max = Math.max(c.max ?? 0, ...vals, 1);
+  const top = 20;
+  const base = z.h - 22;
+  const side = 22;
+  const step = (z.w - side * 2) / Math.max(1, pts.length - 1);
+  const x = (i: number) => (pts.length === 1 ? z.w / 2 : side + i * step);
+  const y = (v: number) => base - (v / max) * (base - top);
+  // Dates and figures only where they fit (always on the last point).
+  const every = Math.max(1, Math.ceil((pts.some((p) => p.label.startsWith("w/c")) ? 62 : 42) / Math.max(1, step)));
+  const shown = (i: number) => (pts.length - 1 - i) % every === 0;
+  const path = (get: (p: (typeof pts)[number]) => number | null | undefined) => {
+    let d = "";
+    let on = false;
+    pts.forEach((p, i) => { const v = get(p); if (v == null) { on = false; return; } d += `${on ? " L" : " M"} ${x(i)} ${y(v)}`; on = true; });
+    return d.trim();
+  };
+  const prev = path((p) => p.prev);
+  const cur = path((p) => p.value);
+  /** Under the point when the line dips there, so the line does not cross the figure. */
+  const below = (i: number) => {
+    const v = pts[i].value!;
+    const l = pts[i - 1]?.value;
+    const r = pts[i + 1]?.value;
+    return (l != null || r != null) && (l == null || l > v) && (r == null || r > v) && y(v) + 18 < base;
+  };
+  const prevColor = c.prevColor ?? "#6b7280";
   return (
-    <div ref={ref} className="w-full">
-      <svg width={width} height={top + h + 22} role="img" aria-label="Line chart" className="block">
-        <line x1={0} x2={width} y1={top + h} y2={top + h} stroke="#cbd2db" />
-        {prevSegs.map((d) => <path key={`p${d}`} d={d} fill="none" stroke={c.prevColor ?? "#6b7280"} strokeWidth={1.5} strokeDasharray="4 3" />)}
-        {segs.map((d) => <path key={d} d={d} fill="none" stroke={c.color} strokeWidth={2.2} />)}
-        {c.points.map((p, i) => (
-          <g key={`${p.label}-${i}`}>
-            <title>{`${p.label}: ${p.value == null ? "no data" : fmt(p.value)}${p.prev != null ? ` · comparison ${fmt(p.prev)}` : ""}`}</title>
-            {p.value != null && <><circle cx={x(i)} cy={y(p.value)} r={3.5} fill={c.color} /><text x={x(i)} y={y(p.value) - 7} textAnchor="middle" fontSize={10} fontWeight={700} fill={INK}>{fmt(p.value)}{c.unit === "%" ? "%" : ""}</text></>}
-            {p.value == null && <text x={x(i)} y={top + h - 6} textAnchor="middle" fontSize={9} fill="#9ca3af">no data</text>}
-            <text x={x(i)} y={top + h + 15} textAnchor={i === 0 ? "start" : i === c.points.length - 1 ? "end" : "middle"} fontSize={10} fill={MUTED}>{p.label}</text>
-          </g>
-        ))}
-      </svg>
-    </div>
+    <svg width={z.w} height={z.h} role="img" aria-label="Line chart" className="block">
+      {[0.5, 1].map((g) => <line key={g} x1={0} x2={z.w} y1={y(max * g)} y2={y(max * g)} stroke="#eef0f4" />)}
+      <line x1={0} x2={z.w} y1={base} y2={base} stroke="#cbd2db" />
+      {prev && <path d={prev} fill="none" stroke={prevColor} strokeWidth={1.4} strokeDasharray="4 3" />}
+      {pts.map((p, i) => (p.prev != null ? <circle key={i} cx={x(i)} cy={y(p.prev)} r={1.8} fill={prevColor} /> : null))}
+      {cur && <path d={cur} fill="none" stroke={c.color} strokeWidth={2.2} strokeLinejoin="round" />}
+      {pts.map((p, i) => (
+        <g key={`${p.label}-${i}`}>
+          <title>{`${p.label}: ${p.value == null ? "no data" : withUnit(p.value, c.unit)}${p.prev != null ? ` · comparison ${withUnit(p.prev, c.unit)}` : ""}`}</title>
+          <rect x={x(i) - step / 2} y={0} width={Math.max(8, step)} height={z.h} fill="transparent" />
+          {p.value != null && <circle cx={x(i)} cy={y(p.value)} r={every > 1 ? 2.6 : 3.6} fill={c.color} />}
+          {p.value != null && shown(i) && <text x={x(i)} y={below(i) ? y(p.value) + 16 : y(p.value) - 8} textAnchor="middle" fontSize={10.5} fontWeight={700} fill={INK} style={HALO}>{figure(p.value, c.unit)}</text>}
+          {p.value == null && shown(i) && <text x={x(i)} y={base - 6} textAnchor="middle" fontSize={9} fill="#9ca3af" style={HALO}>no data</text>}
+          {shown(i) && <text x={x(i)} y={base + 15} textAnchor="middle" fontSize={10} fill={MUTED}>{p.label}</text>}
+        </g>
+      ))}
+    </svg>
   );
 }
 
 // ---------------------------------------------------------------- heat map
 
-function Heat({ c }: { c: Extract<Chart, { type: "heat" }> }) {
+function Heat({ c, z }: { c: Extract<Chart, { type: "heat" }>; z: Size }) {
+  const nameW = Math.min(z.w * 0.34, Math.max(...c.rows.map((x) => x.length)) * CHAR + 12);
+  const cellW = (z.w - nameW) / Math.max(1, c.cols.length);
+  const figures = c.mode === "scale" && cellW >= 22;
+  const every = Math.max(1, Math.ceil(18 / Math.max(1, cellW))); // a month has narrow columns: every 2nd date
+  const many = c.rows.length > 10;
   const max = Math.max(1, ...c.values.flat().map((v) => v ?? 0));
   const cell = (v: number | null) => {
     if (c.mode === "missing") return v == null ? "#f3f4f6" : v ? "#e05252" : "#cdebd9";
@@ -379,21 +487,22 @@ function Heat({ c }: { c: Extract<Chart, { type: "heat" }> }) {
     return `rgba(${c.rgb ?? "44,79,143"},${0.12 + t * 0.8})`;
   };
   return (
-    <div className="max-h-[420px] w-full overflow-auto">
-      <table className="w-full border-separate border-spacing-[2px] text-[10px]">
+    <div className="h-full w-full">
+      <table className={`w-full table-fixed border-separate border-spacing-[2px] text-[10px] leading-none ${many ? "h-full" : ""}`}>
+        <colgroup><col style={{ width: nameW }} />{c.cols.map((h, j) => <col key={`${h}-${j}`} />)}</colgroup>
         <thead>
           <tr>
-            <th className="sticky top-0 left-0 z-10 bg-white" />
-            {c.cols.map((h) => <th key={h} className="sticky top-0 bg-white px-0.5 font-normal whitespace-nowrap text-[#6b7280]">{h}</th>)}
+            <th aria-label="Employee" />
+            {c.cols.map((h, j) => <th key={`${h}-${j}`} className="h-[14px] p-0 font-normal whitespace-nowrap text-[#6b7280]">{(c.cols.length - 1 - j) % every === 0 ? h : ""}</th>)}
           </tr>
         </thead>
         <tbody>
           {c.rows.map((r, i) => (
             <tr key={`${r}-${i}`}>
-              <td className="sticky left-0 bg-white pr-2 text-right whitespace-nowrap text-[#374151]">{r}</td>
+              <td className="truncate p-0 pr-1.5 text-right text-[#374151]" title={r}>{r}</td>
               {c.values[i].map((v, j) => (
-                <td key={j} className={`h-[18px] min-w-[20px] rounded-[2px] text-center ${c.mode === "calendar" ? "border border-white" : ""}`} style={{ background: cell(v), color: c.mode === "scale" && v != null && v / max > 0.55 ? "#fff" : "#1f2937" }} title={`${r} · ${c.cols[j]}: ${c.mode === "calendar" ? (v == null ? "not marked present" : ["timesheet filed", "present, no timesheet", "leave / off", "today, day not over"][v]) : c.mode === "missing" ? (v == null ? "not present" : v ? "present, no timesheet" : "timesheet filled") : `${fmt(v ?? 0)} ${c.unit ?? ""}`}`}>
-                  {c.mode === "scale" && v ? fmt(v) : ""}
+                <td key={j} className={`${many ? "h-[12px]" : "h-[22px]"} rounded-[2px] p-0 text-center`} style={{ background: cell(v), color: c.mode === "scale" && v != null && v / max > 0.55 ? "#fff" : "#1f2937" }} title={`${r} · ${c.cols[j]}: ${c.mode === "calendar" ? (v == null ? "not marked present" : ["timesheet filed", "present, no timesheet", "leave / off", "today, day not over"][v]) : c.mode === "missing" ? (v == null ? "not present" : v ? "present, no timesheet" : "timesheet filled") : `${fmt(v ?? 0)} ${c.unit ?? ""}`}`}>
+                  {figures && v ? fmt(v) : ""}
                 </td>
               ))}
             </tr>
@@ -407,18 +516,19 @@ function Heat({ c }: { c: Extract<Chart, { type: "heat" }> }) {
 // ---------------------------------------------------------------- table
 
 function Table({ c }: { c: Extract<Chart, { type: "table" }> }) {
+  const dense = c.rows.length > 10 && !c.scroll;
   return (
-    <div className="max-h-[420px] w-full overflow-auto">
-      <table className="w-full text-[11px]">
+    <div className={`h-full w-full ${c.scroll ? "overflow-x-hidden overflow-y-auto" : ""}`}>
+      <table className={`w-full ${dense ? "h-full text-[10.5px] leading-none" : "text-[11px] leading-tight"}`}>
         <thead>
-          <tr>{c.columns.map((h, i) => <th key={h} className={`sticky top-0 border-b border-[#e5e7eb] bg-white px-2 py-1.5 font-semibold text-[#374151] ${i ? "text-center" : "text-left"}`}>{h}</th>)}</tr>
+          <tr>{c.columns.map((h, i) => <th key={h} className={`sticky top-0 border-b border-[#e5e7eb] bg-white ${dense ? "px-1 py-1" : "px-2 py-1.5"} font-semibold text-[#374151] ${i ? "text-center" : "text-left"}`}>{h}</th>)}</tr>
         </thead>
         <tbody>
           {c.rows.map((r, i) => (
             <tr key={i} className="border-b border-[#f1f3f5]">
               {r.cells.map((v, j) => {
                 const tone = r.tones[j];
-                return <td key={j} className={`px-2 py-1 ${j ? "text-center tabular-nums" : "text-left"} ${j === 0 ? "max-w-[220px] truncate" : ""}`} style={tone ? { background: STATUS_COLORS[tone].bg, color: STATUS_COLORS[tone].fg, fontWeight: 600 } : undefined} title={String(v)}>{v}</td>;
+                return <td key={j} className={`${dense ? "px-1 py-0" : "px-2 py-1"} ${j ? "text-center tabular-nums" : "text-left"} ${j === 0 ? "max-w-[220px] truncate" : ""}`} style={tone ? { background: STATUS_COLORS[tone].bg, color: STATUS_COLORS[tone].fg, fontWeight: 600 } : undefined} title={String(v)}>{v}</td>;
               })}
             </tr>
           ))}

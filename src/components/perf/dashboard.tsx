@@ -129,7 +129,7 @@ async function KpiSlot({ scope, id, print }: { scope: Scope; id: KpiId; print: b
 
 async function ChartSlot({ scope, id, print, tall, full }: { scope: Scope; id: ChartId; print: boolean; tall: boolean; full: boolean }) {
   const w = await attempt(`chart ${id}`, () => CHART_FNS[id](scope));
-  return w ? <ChartCard w={w} print={print} tall={tall} height={full ? 170 : 140} /> : <WidgetError what="This chart" tall />;
+  return w ? <ChartCard w={w} print={print} tall={tall} /> : <WidgetError what="This chart" tall />;
 }
 
 function WidgetError({ what, tall = false }: { what: string; tall?: boolean }) {

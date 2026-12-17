@@ -10,7 +10,7 @@ import type { Status } from "@/lib/perf/types";
 import { HeaderActions } from "@/components/perf/controls";
 import { ChartSkeleton, KpiSkeleton } from "@/components/perf/cards";
 import { ChartCard2, KpiCard2, Sparkline } from "./cards";
-import { ExportReportButton, FilterBar2, PageNav } from "./controls";
+import { AiReportingButton, ExportReportButton, FilterBar2, PageNav } from "./controls";
 import { View1Page } from "./view1";
 
 // The second Daily Performance Report (/new/dashboard2): the client's two-page design of 9 Dec 2026.
@@ -33,6 +33,16 @@ const dmy = (iso: string) => `${iso.slice(8, 10)} ${MONTHS[Number(iso.slice(5, 7
 /** "16 Dec 2026" or "01 Dec 2026 – 16 Dec 2026": the period an export covers (exports do not say "live"). */
 const periodText = (from: string, to: string) => (from === to ? dmy(from) : `${dmy(from)} – ${dmy(to)}`);
 const TALL: Chart2Id[] = ["weekheat", "scorecard", "top10clients", "unallocated", "missingcal"];
+
+/** Cards of View 2 that take more than one cell of the four columns: a row per employee stands two rows high. */
+const CELL: Partial<Record<Chart2Id, string>> = {
+  utillimits: "xl:row-span-2",
+  scorecard: "xl:row-span-2",
+  ageing: "xl:col-span-2",
+  top10clients: "xl:col-span-2",
+  missingcal: "xl:row-span-2",
+};
+const CHART_GRID = "grid grid-flow-row-dense grid-cols-1 gap-2.5 md:grid-cols-2 xl:grid-cols-4";
 
 export async function PerfDashboard2({ scope, page, options, userName = "Admin", print = false, printPages = [1, 2], generatedAt, view = 2 }: Props) {
   const p = scope.period;
@@ -66,10 +76,10 @@ export async function PerfDashboard2({ scope, page, options, userName = "Admin",
               <h1 className="text-[22px] leading-tight font-bold">{pg === 3 ? "AI Powered Daily Report" : view === 1 ? "Daily Performance Dashboard" : "Daily Performance Report"}</h1>
               <p className="text-[11.5px] text-white/75" data-header-date>{pg === 3 ? <>{longDay(reportDay)}&nbsp;&nbsp;|&nbsp;&nbsp;6:00 PM</> : <>{longDay(p.today)}&nbsp;&nbsp;|&nbsp;&nbsp;Generated {timeOf(generatedAt, scope.tz)}</>}</p>
             </div>
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
               {print
                 ? <span className="flex h-[30px] items-center rounded-full bg-white/15 px-5 text-[11.5px] font-bold tracking-wide">PERIOD:&nbsp;&nbsp;{pg === 3 ? periodText(reportDay, reportDay) : periodText(p.cur.from, p.cur.to)}</span>
-                : <span className="hidden h-[30px] items-center rounded-full bg-[#f5a524] px-5 text-[11.5px] font-bold tracking-wide text-[#1b2048] md:flex">LIVE DATA&nbsp;&nbsp;|&nbsp;&nbsp;{p.label.toUpperCase()}</span>}
+                : <AiReportingButton state={{ ...state, page: pg }} />}
               {!print && <HeaderActions pdfHref={`/api/perf2/pdf${exportQ.size ? `?${exportQ}` : ""}`} />}
               {!print && (
                 <div className="flex items-center gap-2">
@@ -123,7 +133,7 @@ function Page1({ scope, print }: { scope: Scope; print: boolean }) {
       </section>
       <section>
         <SectionHead title="CHARTS" sub={`${PAGE1_CHARTS.length + PAGE2_CHARTS.length} charts across 2 pages`} />
-        <div className={`grid gap-2.5 ${print ? "grid-cols-4" : "grid-cols-1 md:grid-cols-2 2xl:grid-cols-4"}`}>
+        <div className={CHART_GRID}>
           {PAGE1_CHARTS.map((id) => <Slot key={id} scope={scope} id={id} print={print} k={k} />)}
         </div>
       </section>
@@ -137,7 +147,7 @@ function Page2({ scope, print }: { scope: Scope; print: boolean }) {
   return (
     <section className="min-w-0">
       <SectionHead title="CHARTS (continued)" right={<PageNav state={state} print={print} />} />
-      <div className={`grid gap-2.5 ${print ? "grid-cols-4" : "grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4"}`}>
+      <div className={CHART_GRID}>
         {PAGE2_CHARTS.map((id) => <Slot key={id} scope={scope} id={id} print={print} k={k} />)}
       </div>
     </section>
@@ -158,8 +168,8 @@ function Page3({ scope, print, report, reportHref }: { scope: Scope; print: bool
 function Slot({ scope, id, print, k }: { scope: Scope; id: Chart2Id; print: boolean; k: string }) {
   const tall = TALL.includes(id);
   return (
-    <div className="min-w-0">
-      <Suspense key={`${k}-${id}`} fallback={<ChartSkeleton tall={tall} />}><ChartSlot scope={scope} id={id} print={print} tall={tall} /></Suspense>
+    <div className={`min-w-0 ${CELL[id] ?? ""}`}>
+      <Suspense key={`${k}-${id}`} fallback={<ChartSkeleton tall={tall} />}><ChartSlot scope={scope} id={id} print={print} /></Suspense>
     </div>
   );
 }
@@ -182,9 +192,9 @@ async function Spark({ scope, id, status }: { scope: Scope; id: Kpi2Id; status: 
   const values = await attempt(`spark ${id}`, () => sparkOf(scope, id));
   return <Sparkline values={values ?? []} status={status} />;
 }
-async function ChartSlot({ scope, id, print, tall }: { scope: Scope; id: Chart2Id; print: boolean; tall: boolean }) {
+async function ChartSlot({ scope, id, print }: { scope: Scope; id: Chart2Id; print: boolean }) {
   const w = await attempt(`chart ${id}`, () => CHARTS2[id](scope));
-  return w ? <ChartCard2 w={w} print={print} tall={tall} height={150} /> : <WidgetError what="This chart" tall />;
+  return w ? <ChartCard2 w={w} print={print} /> : <WidgetError what="This chart" tall />;
 }
 function WidgetError({ what, tall = false }: { what: string; tall?: boolean }) {
   return <div className={`flex items-center justify-center rounded-[8px] border border-dashed border-[#e3a09a] bg-[#fff7f6] p-3 text-center text-[11.5px] text-[#b42318] ${tall ? "min-h-[262px]" : "min-h-[88px]"}`}>{what} could not be calculated. Refresh to try again.</div>;

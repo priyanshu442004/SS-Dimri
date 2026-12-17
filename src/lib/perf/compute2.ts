@@ -303,9 +303,15 @@ async function cGauge(s: Scope): Promise<ChartWidget> {
   const [cur, prev] = await Promise.all([C.utilisationIn(s, s.period.cur), C.utilisationIn(s, s.period.prev)]);
   const c = C.totalsOf(cur);
   const p = C.totalsOf(prev);
+  const staff = (test: (u: number) => boolean) => cur.filter((r) => r.util != null && test(r.util)).length;
+  const dist = [
+    { label: "Under 60%", value: staff((u) => u < 60), color: "#ef9a9a" }, { label: "60–75%", value: staff((u) => u >= 60 && u < 75), color: "#f5c456" },
+    { label: "75–95%", value: staff((u) => u >= 75 && u <= 95), color: "#7ccb98" }, { label: "95–100%", value: staff((u) => u > 95 && u <= 100), color: "#f5c456" },
+    { label: "Above 100%", value: staff((u) => u > 100), color: "#e5686b" },
+  ];
   return {
     title: "Overall Utilisation Rate", legend: { text: `vs ${vs(s)} ${p0(p.util)}` },
-    chart: { type: "gauge", value: c.util == null ? null : Math.round(c.util), prev: p.util == null ? null : Math.round(p.util), limits: [60, 100], bands: [{ to: 60, color: "#f3b4b4" }, { to: 75, color: "#f9d78a" }, { to: 95, color: "#b5e3c4" }, { to: 100, color: "#f9d78a" }], caption: `${vs(s)} ${p0(p.util)} (dotted marker)  |  Target 75–95%` },
+    chart: { type: "gauge", value: c.util == null ? null : Math.round(c.util), prev: p.util == null ? null : Math.round(p.util), limits: [60, 100], bands: [{ to: 60, color: "#f3b4b4" }, { to: 75, color: "#f9d78a" }, { to: 95, color: "#b5e3c4" }, { to: 100, color: "#f9d78a" }], caption: `${vs(s)} ${p0(p.util)} (dotted marker)  |  Target 75–95%`, dist },
     detail: C.utilDetail(cur, "Utilisation by employee"),
   };
 }
@@ -337,6 +343,13 @@ async function cWeekHeat(s: Scope): Promise<ChartWidget> {
     chart: rows.length ? { type: "heat", mode: "scale", rgb: BLUE.rgb, unit: "hrs", rows: rows.map((e) => e.name), cols: days.map((d) => (long ? d.slice(8) : dow(d))), values: rows.map((e) => days.map((d) => { const m = by.get(`${e.id}|${d}`); return m ? hrs(m) : null; })) } : { type: "empty", text: "No hours booked in these days." },
     detail: { title: "Hours booked per employee and day", columns: ["Employee", ...days.map(dayMonth)], rows: rows.map((e) => [e.full, ...days.map((d) => hrs(by.get(`${e.id}|${d}`) ?? 0))]) },
   };
+}
+/** With nothing given in the period there is no bar to draw: say so, with the comparison figure. */
+async function cTasks(s: Scope): Promise<ChartWidget> {
+  const w = { ...blue(await CHART_FNS.tasks(s)), title: "Tasks Assigned vs Tasks Completed" };
+  if (w.chart.type !== "columns" || w.chart.series.some((x) => x.values.some((v) => v > 0))) return w;
+  const done = (w.chart.ticks ?? []).reduce((a, b) => a + b, 0);
+  return { ...w, legend: null, chart: { type: "empty", text: `No task was given in this period. ${vs(s)}: ${num(done)} completed of the tasks given then.` } };
 }
 async function cOnTimeDonut(s: Scope): Promise<ChartWidget> {
   const w = { ...(await CHART_FNS.ontimedonut(s)), title: "On-time vs Late Task Completion" };
@@ -449,7 +462,7 @@ async function cUnallocated(s: Scope): Promise<ChartWidget> {
   const tone = (p: string): Status => (p === "HIGH" ? "BAD" : p === "MEDIUM" ? "WATCH" : "GOOD");
   return {
     title: "Unallocated Tasks Register", legend: { text: `${plural(c.length, "task")} without owner` },
-    chart: c.length ? { type: "table", columns: ["Task", "Client", "Due", "Priority"], rows: c.map((t) => ({ cells: [t.title, t.client, t.due ? dayMonth(t.due) : "—", t.priority === "MEDIUM" ? "Med" : t.priority[0] + t.priority.slice(1).toLowerCase()], tones: [null, null, t.due && t.due < s.period.cur.to ? "BAD" : null, tone(t.priority)] })) } : { type: "empty", text: "Every open task has an owner." },
+    chart: c.length ? { type: "table", scroll: true, columns: ["Task", "Client", "Due", "Priority"], rows: c.map((t) => ({ cells: [t.title, t.client, t.due ? dayMonth(t.due) : "—", t.priority === "MEDIUM" ? "Med" : t.priority[0] + t.priority.slice(1).toLowerCase()], tones: [null, null, t.due && t.due < s.period.cur.to ? "BAD" : null, tone(t.priority)] })) } : { type: "empty", text: "Every open task has an owner." },
   };
 }
 /** Filed / missing / leave-or-off per employee and working day (the last 8 working days, or the period). */
@@ -475,7 +488,7 @@ async function cMissingCal(s: Scope): Promise<ChartWidget> {
   const rows = staff.filter((e) => days.some((d) => pres.has(`${e.id}|${d}`)));
   return {
     title: "Missing Timesheet Days (calendar)", legend: { text: "Green = filed · Red = missing · Grey = leave / off" },
-    chart: rows.length ? { type: "heat", mode: "calendar", rows: rows.map((e) => e.name), cols: days.map((d) => (d === s.period.today ? `${Number(d.slice(8))} (today)` : String(Number(d.slice(8))))), values: rows.map((e) => days.map((d) => value(e.id, d, e.joined, e.exit))) } : { type: "empty", text: "Nobody was marked present in these days." },
+    chart: rows.length ? { type: "heat", mode: "calendar", rows: rows.map((e) => e.name), cols: days.map((d) => (d === s.period.today && !long ? "Today" : String(Number(d.slice(8))))), values: rows.map((e) => days.map((d) => value(e.id, d, e.joined, e.exit))) } : { type: "empty", text: "Nobody was marked present in these days." },
   };
 }
 async function cStages(s: Scope): Promise<ChartWidget> {
@@ -526,7 +539,7 @@ export const CHARTS2 = {
   workload: cWorkload,
   weekheat: cWeekHeat,
   utillimits: async (s: Scope) => blue(await CHART_FNS.utillimits(s)),
-  tasks: async (s: Scope) => ({ ...blue(await CHART_FNS.tasks(s)), title: "Tasks Assigned vs Tasks Completed" }),
+  tasks: cTasks,
   ontimedonut: cOnTimeDonut,
   ontimetrend: cOnTimeTrend,
   hourspertask: cHoursPerTask,
@@ -551,7 +564,7 @@ export const CHARTS2 = {
   penaltytype: cPenaltyTypes,
 } as const satisfies Record<string, (s: Scope) => Promise<ChartWidget>>;
 export type Chart2Id = keyof typeof CHARTS2;
-export const PAGE1_CHARTS: Chart2Id[] = ["gauge", "hours", "workload", "weekheat", "utillimits", "tasks", "ontimedonut", "ontimetrend", "hourspertask", "ageing", "scorecard", "top10clients"];
+export const PAGE1_CHARTS: Chart2Id[] = ["gauge", "hours", "workload", "weekheat", "utillimits", "tasks", "ontimedonut", "scorecard", "ontimetrend", "hourspertask", "ageing", "top10clients"];
 export const PAGE2_CHARTS: Chart2Id[] = ["clientsplit", "service", "worktypes", "engagement", "pendingageing", "delayed", "approvals", "unallocated", "missingcal", "stages", "checkers", "exceptions", "latetrend", "penaltyemp", "penaltytype"];
 
 /** Today's minute of day in the firm's timezone (used by the page to say whether the evening summary is due). */

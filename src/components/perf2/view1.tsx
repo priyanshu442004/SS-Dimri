@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import type { Scope } from "@/lib/perf/compute";
 import { CHARTS2, KPIS2, sparkOf, type Chart2Id, type Kpi2Id } from "@/lib/perf/compute2";
 import { STATUS_COLORS, type Kpi, type Status } from "@/lib/perf/types";
-import { VIEW1_DIMS, VIEW1_PALETTES, countStatuses, focusAreas, insightOf, sectionStatus, tint, type DimDef, type Palette } from "@/lib/perf/view1";
+import { VIEW1_DIMS, VIEW1_PALETTES, countStatuses, focusAreas, insightOf, sectionStatus, tint, type DimDef, type DimNo, type Palette } from "@/lib/perf/view1";
 import { ChartSkeleton, KpiSkeleton } from "@/components/perf/cards";
 import { ChartCard2, Chip2, KpiCard2, Sparkline } from "./cards";
 import { PageNav } from "./controls";
@@ -12,8 +12,27 @@ import { PageNav } from "./controls";
 // page 2 = Operational Efficiency and the Critical Focus Areas & Action Plan. Every card streams in on its own.
 
 const TALL: Chart2Id[] = ["weekheat", "scorecard", "top10clients", "unallocated", "missingcal"];
-/** One row per employee: on screen they scroll inside the card, so the other cards of the row keep their size (the PDF shows every row). */
-const SCROLL: Chart2Id[] = ["weekheat", "missingcal", "scorecard"];
+/**
+ * The grid of each section and the cards that take more than one cell (17 Dec 2026). Charts with a row per
+ * employee share a row of the grid or stand two rows high beside the smaller charts; the charts fill their cards.
+ */
+const GRID: Record<DimNo, string> = {
+  1: "md:grid-cols-2 xl:grid-cols-6 2xl:grid-cols-5",
+  2: "md:grid-cols-2 xl:grid-cols-4",
+  3: "md:grid-cols-2 xl:grid-cols-3",
+  4: "md:grid-cols-2 xl:grid-cols-4",
+};
+const CELL: Partial<Record<Chart2Id, string>> = {
+  gauge: "md:col-span-2 2xl:col-span-1",
+  hours: "xl:col-span-2 2xl:col-span-1",
+  workload: "xl:col-span-2 2xl:col-span-1",
+  weekheat: "xl:col-span-3 2xl:col-span-1",
+  utillimits: "xl:col-span-3 2xl:col-span-1",
+  scorecard: "md:col-span-2 xl:col-span-1 xl:row-span-2",
+  ontimetrend: "xl:col-span-2",
+  missingcal: "md:col-span-2 xl:col-span-1 xl:row-span-2",
+  latetrend: "md:col-span-2",
+};
 
 async function attempt<T>(what: string, fn: () => Promise<T>): Promise<T | null> {
   try {
@@ -43,8 +62,6 @@ function DimSection({ scope, dim, print }: { scope: Scope; dim: DimDef; print: b
   const pal = VIEW1_PALETTES[dim.no];
   const k = scope.rid;
   const kpiCols = print ? "grid-cols-7" : "grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-7";
-  const charts = dim.charts.length;
-  const chartCols = print ? (charts === 6 ? "grid-cols-6" : "grid-cols-5") : `grid-cols-1 md:grid-cols-2 xl:grid-cols-3 ${charts === 6 ? "2xl:grid-cols-6" : "2xl:grid-cols-5"}`;
   return (
     <section aria-label={dim.title} data-dimension={dim.no} className="space-y-2.5">
       <Suspense key={`${k}-head${dim.no}`} fallback={<HeadFrame dim={dim} pal={pal} />}>
@@ -58,9 +75,9 @@ function DimSection({ scope, dim, print }: { scope: Scope; dim: DimDef; print: b
           </div>
         )}
       </div>
-      <div className={`grid gap-2.5 ${chartCols}`}>
+      <div className={`grid grid-flow-row-dense grid-cols-1 gap-2.5 ${GRID[dim.no]}`}>
         {dim.charts.map((id) => (
-          <div key={id} className={`min-w-0 ${!print && SCROLL.includes(id) ? "max-h-[420px] overflow-y-auto rounded-[8px]" : ""}`}>
+          <div key={id} className={`min-w-0 ${CELL[id] ?? ""}`}>
             <Suspense key={`${k}-${id}`} fallback={<ChartSkeleton tall={TALL.includes(id)} />}><ChartSlot scope={scope} id={id} pal={pal} print={print} /></Suspense>
           </div>
         ))}
@@ -139,7 +156,7 @@ async function Spark({ scope, id, status }: { scope: Scope; id: Kpi2Id; status: 
 async function ChartSlot({ scope, id, pal, print }: { scope: Scope; id: Chart2Id; pal: Palette; print: boolean }) {
   const w = await attempt(`chart ${id}`, () => CHARTS2[id](scope));
   const tall = TALL.includes(id);
-  return w ? <ChartCard2 w={tint(w, id, pal)} print={print} tall={tall} height={150} accent={pal.main} /> : <WidgetError what="This chart" tall={tall} />;
+  return w ? <ChartCard2 w={tint(w, id, pal)} print={print} accent={pal.main} /> : <WidgetError what="This chart" tall={tall} />;
 }
 function WidgetError({ what, tall = false }: { what: string; tall?: boolean }) {
   return <div className={`flex items-center justify-center rounded-[8px] border border-dashed border-[#e3a09a] bg-[#fff7f6] p-3 text-center text-[11.5px] text-[#b42318] ${tall ? "min-h-[262px]" : "min-h-[88px]"}`}>{what} could not be calculated. Refresh to try again.</div>;

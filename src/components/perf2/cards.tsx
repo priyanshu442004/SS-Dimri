@@ -3,7 +3,7 @@
 import { useState, type ReactNode } from "react";
 import type { ChartWidget, Kpi, Status } from "@/lib/perf/types";
 import { STATUS_COLORS } from "@/lib/perf/types";
-import { ChartView, Legend } from "@/components/perf/charts";
+import { ChartView, Legend, isRows } from "@/components/perf/charts";
 import { DetailModal } from "@/components/perf/cards";
 
 // KPI cards (status colour bar on the left, sparkline on the right) and chart cards of /new/dashboard2.
@@ -27,8 +27,8 @@ export function KpiCard2({ kpi, spark, print = false }: { kpi: Kpi; spark: React
         <Chip2 status={kpi.status} />
       </div>
       <div className="mt-1 flex min-w-0 items-end justify-between gap-2">
-        <div className="flex min-w-0 items-baseline gap-1.5">
-          <span className={`min-w-0 truncate leading-none font-bold text-[#111827] tabular-nums ${/\d/.test(kpi.value) || kpi.value === "—" ? "shrink-0 text-[19px] sm:text-[23px]" : "text-[16px] sm:text-[18px]"}`} data-value title={kpi.value}>{kpi.value}</span>
+        <div className="flex min-w-0 items-baseline gap-1.5 overflow-hidden">
+          <span className={`shrink-0 leading-[1.15] font-bold whitespace-nowrap text-[#111827] tabular-nums ${/\d/.test(kpi.value) || kpi.value === "—" ? "text-[19px] sm:text-[23px]" : "text-[16px] sm:text-[18px]"}`} data-value title={kpi.value}>{kpi.value}</span>
           <span className="min-w-0 truncate text-[10px] text-[#6b7280]" title={kpi.sub}>{kpi.sub}</span>
         </div>
         <div className="shrink-0">{spark}</div>
@@ -44,7 +44,7 @@ export function KpiCard2({ kpi, spark, print = false }: { kpi: Kpi; spark: React
       </div>
     </>
   );
-  const cls = "relative block h-full w-full min-w-0 overflow-hidden rounded-[8px] border border-[#e3e7ef] bg-white py-2 pr-2.5 pl-3.5 text-left";
+  const cls = "relative flex h-full w-full min-w-0 flex-col justify-start overflow-hidden rounded-[8px] border border-[#e3e7ef] bg-white py-2 pr-2.5 pl-3.5 text-left";
   return (
     <>
       {clickable
@@ -75,14 +75,14 @@ export function Sparkline({ values, status }: { values: (number | null)[]; statu
   );
 }
 
-/** accent: the colour of the bar on the left (View 1: the dimension's colour). */
-export function ChartCard2({ w, height = 150, print = false, tall = false, accent = "#3b5bf6" }: { w: ChartWidget; height?: number; print?: boolean; tall?: boolean; accent?: string }) {
+/** accent: the colour of the bar on the left (View 1: the dimension's colour). The chart fills the card. */
+export function ChartCard2({ w, print = false, accent = "#3b5bf6" }: { w: ChartWidget; print?: boolean; accent?: string }) {
   const [open, setOpen] = useState(false);
   const clickable = !!w.detail && !print;
   return (
-    <div className={`relative flex h-full min-w-0 flex-col overflow-hidden rounded-[8px] border border-[#e3e7ef] bg-white py-2.5 pr-3 pl-4 ${tall ? "min-h-[262px]" : "min-h-[236px]"}`} data-chart={w.title}>
+    <div className="relative flex h-full min-h-[236px] min-w-0 flex-col overflow-hidden rounded-[8px] border border-[#e3e7ef] bg-white py-2.5 pr-3 pl-4" data-chart={w.title}>
       <span className="absolute inset-y-0 left-0 w-[4px]" style={{ background: accent }} aria-hidden />
-      <div className="mb-1.5 flex items-start justify-between gap-3">
+      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5">
         <div className="flex min-w-0 items-center gap-1.5">
           <h4 className="text-[12.5px] leading-tight font-bold text-[#111827]">{w.title}</h4>
           {clickable && <button type="button" onClick={() => setOpen(true)} className="shrink-0 rounded px-1 text-[10px] font-semibold hover:bg-[#eef1ff]" style={{ color: accent }} aria-label={`Open the list behind ${w.title}`}>List</button>}
@@ -92,15 +92,15 @@ export function ChartCard2({ w, height = 150, print = false, tall = false, accen
             {"text" in w.legend ? <span className="whitespace-nowrap">{w.legend.text}</span> : (
               <>
                 <span className="flex items-center gap-1 whitespace-nowrap"><span className="size-2 rounded-[1px]" style={{ background: w.legend.color }} />{w.legend.cur}</span>
-                <span className="flex items-center gap-1 whitespace-nowrap"><span className="h-[2px] w-3 bg-[#111827]" />{w.legend.prev}</span>
+                <span className="flex items-center gap-1 whitespace-nowrap"><span className={isRows(w.chart) ? "h-2.5 w-[2px] bg-[#111827]" : "h-[2px] w-3 bg-[#111827]"} />{w.legend.prev}</span>
               </>
             )}
           </Legend>
         )}
       </div>
       <SeriesKey w={w} />
-      <div className={`min-h-0 flex-1 ${clickable ? "cursor-pointer" : ""}`} onClick={clickable ? () => setOpen(true) : undefined}>
-        <ChartView chart={w.chart} height={height} print={print} />
+      <div className={`flex flex-1 flex-col ${clickable ? "cursor-pointer" : ""}`} onClick={clickable ? () => setOpen(true) : undefined}>
+        <ChartView chart={w.chart} print={print} />
       </div>
       {open && w.detail && <DetailModal detail={w.detail} onClose={() => setOpen(false)} />}
     </div>
@@ -111,6 +111,7 @@ export function ChartCard2({ w, height = 150, print = false, tall = false, accen
 function SeriesKey({ w }: { w: ChartWidget }) {
   const c = w.chart;
   const items = c.type === "columns" && c.series.length > 1 ? c.series.map((s) => ({ name: s.name, color: s.color }))
+    : c.type === "stackedColumns" || c.type === "stackedHbars" ? c.stacks.map((s) => ({ name: s.name, color: s.color }))
     : c.type === "heat" && c.mode === "calendar" ? [{ name: "Filed", color: "#bfeccb" }, { name: "Missing", color: "#f6a5a5" }, { name: "Leave / off", color: "#d6d9de" }]
         : [];
   if (!items.length) return null;
