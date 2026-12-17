@@ -42,8 +42,12 @@ export function setFilters(q: URLSearchParams, f: Filters | undefined) {
 /** A stable text of the filters (cache keys, signed print links). */
 export const filtersKey = (f: Filters | undefined) => FILTER_KEYS.map((k) => `${k}=${f?.[k] ?? ""}`).join("&");
 
-/** Where /new/dashboard2 is: period, filters and page. */
-export type Dash2State = { period: PeriodKey; from?: string; to?: string; f: Filters; page: 1 | 2 | 3 };
+/** Where the dashboard is: period, filters, page and view (1 = /new/dashboard by dimension, 2 = /new/dashboard2; default 2). */
+export type Dash2State = { period: PeriodKey; from?: string; to?: string; f: Filters; page: 1 | 2 | 3; view?: 1 | 2 };
+/** The two dashboard views (client, 17 Dec 2026): View 1 (default) by dimension, View 2 the two-page report with the AI report. */
+export const VIEW_PATHS = { 1: "/new/dashboard", 2: "/new/dashboard2" } as const;
+/** Pages of each view. */
+export const VIEW_PAGES = { 1: 2, 2: 3 } as const;
 /** The query string of /new/dashboard2 (links, Ask AI, PDF). */
 export function dash2Query(p: Dash2State, withPage = true) {
   const q = new URLSearchParams();

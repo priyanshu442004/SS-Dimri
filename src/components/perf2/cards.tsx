@@ -75,16 +75,17 @@ export function Sparkline({ values, status }: { values: (number | null)[]; statu
   );
 }
 
-export function ChartCard2({ w, height = 150, print = false, tall = false }: { w: ChartWidget; height?: number; print?: boolean; tall?: boolean }) {
+/** accent: the colour of the bar on the left (View 1: the dimension's colour). */
+export function ChartCard2({ w, height = 150, print = false, tall = false, accent = "#3b5bf6" }: { w: ChartWidget; height?: number; print?: boolean; tall?: boolean; accent?: string }) {
   const [open, setOpen] = useState(false);
   const clickable = !!w.detail && !print;
   return (
     <div className={`relative flex h-full min-w-0 flex-col overflow-hidden rounded-[8px] border border-[#e3e7ef] bg-white py-2.5 pr-3 pl-4 ${tall ? "min-h-[262px]" : "min-h-[236px]"}`} data-chart={w.title}>
-      <span className="absolute inset-y-0 left-0 w-[4px] bg-[#3b5bf6]" aria-hidden />
+      <span className="absolute inset-y-0 left-0 w-[4px]" style={{ background: accent }} aria-hidden />
       <div className="mb-1.5 flex items-start justify-between gap-3">
         <div className="flex min-w-0 items-center gap-1.5">
           <h4 className="text-[12.5px] leading-tight font-bold text-[#111827]">{w.title}</h4>
-          {clickable && <button type="button" onClick={() => setOpen(true)} className="shrink-0 rounded px-1 text-[10px] font-semibold text-[#3b5bf6] hover:bg-[#eef1ff]" aria-label={`Open the list behind ${w.title}`}>List</button>}
+          {clickable && <button type="button" onClick={() => setOpen(true)} className="shrink-0 rounded px-1 text-[10px] font-semibold hover:bg-[#eef1ff]" style={{ color: accent }} aria-label={`Open the list behind ${w.title}`}>List</button>}
         </div>
         {w.legend && (
           <Legend>

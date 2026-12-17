@@ -17,13 +17,15 @@ export async function GET(request: Request) {
     period: pick("period", /^(today|yesterday|week|month|custom)$/), from: pick("from", /^\d{4}-\d{2}-\d{2}$/), to: pick("to", /^\d{4}-\d{2}-\d{2}$/),
     ...f,
     only: u.get("only") === "report" ? "report" : null,
+    view: u.get("view") === "1" ? "1" : null,
   });
+  const view1 = u.get("view") === "1";
   const reportOnly = u.get("only") === "report";
   try {
     const pdf = await perf2Pdf(ctx.organization.id, query);
     const day = isoDateInTz(new Date(), ctx.organization.timezone);
     const dmy = `${day.slice(8, 10)}-${day.slice(5, 7)}-${day.slice(0, 4)}`;
-    const name = reportOnly ? `Daily_Management_Report_${dmy}.pdf` : `Daily_Performance_Report_2_pages_${dmy}.pdf`;
+    const name = view1 ? `Daily_Performance_Dashboard_${dmy}.pdf` : reportOnly ? `Daily_Management_Report_${dmy}.pdf` : `Daily_Performance_Report_2_pages_${dmy}.pdf`;
     return new NextResponse(new Uint8Array(pdf), { headers: { "Content-Type": "application/pdf", "Content-Disposition": `attachment; filename="${name}"`, "Cache-Control": "private, no-store" } });
   } catch (e) {
     console.error("Performance report 2 PDF failed", e instanceof Error ? e.message : e);

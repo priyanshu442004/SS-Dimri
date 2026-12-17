@@ -11,6 +11,7 @@ import { HeaderActions } from "@/components/perf/controls";
 import { ChartSkeleton, KpiSkeleton } from "@/components/perf/cards";
 import { ChartCard2, KpiCard2, Sparkline } from "./cards";
 import { ExportReportButton, FilterBar2, PageNav } from "./controls";
+import { View1Page } from "./view1";
 
 // The second Daily Performance Report (/new/dashboard2): the client's two-page design of 9 Dec 2026.
 // Page 1 = 28 KPI cards and 12 charts; page 2 = 15 charts; page 3 = the AI Daily Management Report (own PDF export). Every card
@@ -21,7 +22,8 @@ const noto = Noto_Sans({ subsets: ["latin"], weight: ["400", "500", "600", "700"
 
 type PageNo = 1 | 2 | 3;
 /** printPages: the pages a print (PDF) shows: [1, 2] = the dashboard, [3] = only the AI report. */
-type Props = { scope: Scope; page: PageNo; options: FilterOptions; userName?: string; print?: boolean; printPages?: PageNo[]; generatedAt: Date };
+/** view: 1 = /new/dashboard (by dimension, 2 pages), 2 = /new/dashboard2 (2 pages + the AI report). */
+type Props = { scope: Scope; page: PageNo; options: FilterOptions; userName?: string; print?: boolean; printPages?: PageNo[]; generatedAt: Date; view?: 1 | 2 };
 
 const firmTitle = (firm: string) => (/dimri/i.test(firm) ? "SS Dimri Office ERP" : `${firm} · Office ERP`);
 const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join("") || "AD";
@@ -32,15 +34,20 @@ const dmy = (iso: string) => `${iso.slice(8, 10)} ${MONTHS[Number(iso.slice(5, 7
 const periodText = (from: string, to: string) => (from === to ? dmy(from) : `${dmy(from)} – ${dmy(to)}`);
 const TALL: Chart2Id[] = ["weekheat", "scorecard", "top10clients", "unallocated", "missingcal"];
 
-export function PerfDashboard2({ scope, page, options, userName = "Admin", print = false, printPages = [1, 2], generatedAt }: Props) {
+export async function PerfDashboard2({ scope, page, options, userName = "Admin", print = false, printPages = [1, 2], generatedAt, view = 2 }: Props) {
   const p = scope.period;
   const f = scope.f ?? {};
-  const state = { period: p.key, from: p.cur.from, to: p.cur.to, f, page };
+  const state = { period: p.key, from: p.cur.from, to: p.cur.to, f, page, view };
   const pdfQ = setFilters(new URLSearchParams(), f);
   if (p.key !== "today") pdfQ.set("period", p.key);
   if (p.key === "custom") { pdfQ.set("from", p.cur.from); pdfQ.set("to", p.cur.to); }
   const pages: PageNo[] = print ? printPages : [page];
   const reportOnly = print && pages.length === 1 && pages[0] === 3;
+  // Page 3 (the AI report) is dated by its report: the day it was written for, at 6:00 PM (client, 17 Dec 2026).
+  const report = view === 2 && pages.includes(3) ? await attempt("AI report", () => perf2ReportFor(scope.orgId, p.cur.to)) : null;
+  const reportDay = report?.day ?? p.cur.to;
+  const exportQ = new URLSearchParams(pdfQ);
+  if (view === 1) exportQ.set("view", "1");
   const reportQ = new URLSearchParams(pdfQ);
   reportQ.set("only", "report");
   return (
@@ -56,14 +63,14 @@ export function PerfDashboard2({ scope, page, options, userName = "Admin", print
               </div>
             </div>
             <div className="order-3 w-full text-center lg:order-none lg:w-auto">
-              <h1 className="text-[22px] leading-tight font-bold">{pg === 3 ? "AI Powered Daily Report" : "Daily Performance Report"}</h1>
-              <p className="text-[11.5px] text-white/75">{longDay(p.today)}&nbsp;&nbsp;|&nbsp;&nbsp;Generated {timeOf(generatedAt, scope.tz)}</p>
+              <h1 className="text-[22px] leading-tight font-bold">{pg === 3 ? "AI Powered Daily Report" : view === 1 ? "Daily Performance Dashboard" : "Daily Performance Report"}</h1>
+              <p className="text-[11.5px] text-white/75" data-header-date>{pg === 3 ? <>{longDay(reportDay)}&nbsp;&nbsp;|&nbsp;&nbsp;6:00 PM</> : <>{longDay(p.today)}&nbsp;&nbsp;|&nbsp;&nbsp;Generated {timeOf(generatedAt, scope.tz)}</>}</p>
             </div>
             <div className="flex items-center gap-3">
               {print
-                ? <span className="flex h-[30px] items-center rounded-full bg-white/15 px-5 text-[11.5px] font-bold tracking-wide">PERIOD:&nbsp;&nbsp;{periodText(p.cur.from, p.cur.to)}</span>
+                ? <span className="flex h-[30px] items-center rounded-full bg-white/15 px-5 text-[11.5px] font-bold tracking-wide">PERIOD:&nbsp;&nbsp;{pg === 3 ? periodText(reportDay, reportDay) : periodText(p.cur.from, p.cur.to)}</span>
                 : <span className="hidden h-[30px] items-center rounded-full bg-[#f5a524] px-5 text-[11.5px] font-bold tracking-wide text-[#1b2048] md:flex">LIVE DATA&nbsp;&nbsp;|&nbsp;&nbsp;{p.label.toUpperCase()}</span>}
-              {!print && <HeaderActions pdfHref={`/api/perf2/pdf${pdfQ.size ? `?${pdfQ}` : ""}`} />}
+              {!print && <HeaderActions pdfHref={`/api/perf2/pdf${exportQ.size ? `?${exportQ}` : ""}`} />}
               {!print && (
                 <div className="flex items-center gap-2">
                   <span className="flex size-[30px] items-center justify-center rounded-full bg-white/20 text-[11px] font-bold">{initials(userName)}</span>
@@ -77,13 +84,13 @@ export function PerfDashboard2({ scope, page, options, userName = "Admin", print
           {hasFilters(f) && pg !== 3 && <p className="mx-4 mt-1.5 text-[11px] text-[#4b5563]">Filters applied. Staff and Department filters apply to every figure; Client, Service and Work Type filters apply to hours, tasks, engagements and pending work (attendance, approvals and penalties are about people).</p>}
 
           <div className="flex-1 px-4 pt-3 pb-2">
-            {pg === 1 ? <Page1 scope={scope} print={print} /> : pg === 2 ? <Page2 scope={scope} print={print} /> : <Page3 scope={scope} print={print} reportHref={`/api/perf2/pdf?${reportQ}`} />}
+            {view === 1 ? <View1Page scope={scope} page={pg === 2 ? 2 : 1} print={print} /> : pg === 1 ? <Page1 scope={scope} print={print} /> : pg === 2 ? <Page2 scope={scope} print={print} /> : <Page3 scope={scope} print={print} report={report} reportHref={`/api/perf2/pdf?${reportQ}`} />}
           </div>
 
           <footer className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 px-5 pt-1 pb-3 text-[10.5px] text-[#6b7280]">
             {!reportOnly && <PageNav state={{ ...state, page: pg }} print={print} />}
             {pg !== 3 && <span>Left bar on KPI card = status colour&nbsp; | &nbsp;Green arrow = better, red arrow = worse than comparison period&nbsp; | &nbsp;Black tick / dashed line = comparison period&nbsp; | &nbsp;TREND = no benchmark</span>}
-            <span>{print ? `Data from the ERP as of ${longDay(p.today)}, ${timeOf(generatedAt, scope.tz)}` : "Live data from the ERP"}</span>
+            <span>{pg === 3 ? (print ? `Data from the ERP as of ${longDay(reportDay)}, 6:00 PM` : "") : print ? `Data from the ERP as of ${longDay(p.today)}, ${timeOf(generatedAt, scope.tz)}` : "Live data from the ERP"}</span>
           </footer>
         </div>
       ))}
@@ -138,14 +145,12 @@ function Page2({ scope, print }: { scope: Scope; print: boolean }) {
 }
 
 /** Page 3: the AI Daily Management Report on its own, with its own PDF export. */
-function Page3({ scope, print, reportHref }: { scope: Scope; print: boolean; reportHref: string }) {
+function Page3({ scope, print, report, reportHref }: { scope: Scope; print: boolean; report: Perf2Report | null; reportHref: string }) {
   const state = { period: scope.period.key, from: scope.period.cur.from, to: scope.period.cur.to, f: scope.f ?? {}, page: 3 as const };
   return (
     <section className="mx-auto w-full max-w-[960px] min-w-0">
       {!print && <SectionHead title="AI POWERED DAILY REPORT" right={<div className="flex flex-wrap items-center gap-2"><ExportReportButton href={reportHref} /><PageNav state={state} print={print} /></div>} />}
-      <Suspense key={scope.rid} fallback={<AiSkeleton />}>
-        <AiPanel scope={scope} />
-      </Suspense>
+      <AiPanel report={report} />
     </section>
   );
 }
@@ -192,23 +197,12 @@ function Rich({ text }: { text: string }) {
   return <>{text.split(/\*\*(.+?)\*\*/g).map((t, i) => (i % 2 ? <strong key={i} className="font-bold text-[#111827]">{t}</strong> : t))}</>;
 }
 
-async function AiPanel({ scope }: { scope: Scope }) {
-  const report: Perf2Report | null = await attempt("AI panel", () => perf2ReportFor(scope.orgId, scope.period.cur.to));
-  const p = scope.period;
+/** The report itself. No title bar or "report date / written at" note (client, 17 Dec 2026): the page header already says "AI Powered Daily Report" and its date at 6:00 PM. */
+function AiPanel({ report }: { report: Perf2Report | null }) {
   const n = report?.narrative ?? null;
-  const at = report ? new Date(report.completedAt) : null;
-  const sub = report ? `Report date: ${longDay(report.day)}  |  Written at ${at ? timeOf(at, scope.tz) : "6:00 PM"}` : "Written by AI every day at 6:00 PM";
   return (
     <div className="flex h-full flex-col overflow-hidden rounded-[10px] border-2 border-[#c9b8f5] bg-white" data-ai-panel>
-      <div className="flex items-center gap-3 bg-[#1b2048] px-4 py-3.5 text-white">
-        <span className="flex size-[34px] shrink-0 items-center justify-center rounded-[8px] bg-[#7c5cf0] text-[13px] font-bold">AI</span>
-        <div className="min-w-0">
-          <h3 className="text-[16px] leading-tight font-bold">Daily Management Report</h3>
-          <p className="truncate text-[11px] whitespace-pre text-white/75">{sub}</p>
-        </div>
-      </div>
       <div className="flex-1 space-y-4 px-4 py-4">
-        {report && report.day !== p.cur.to && <p className="rounded-[6px] bg-[#f1f3f8] px-3 py-2 text-[11.5px] text-[#4b5563]">{p.key === "today" ? "Today's report is written at 6:00 PM. " : "The report is written daily at 6:00 PM. "}Showing the report of {longDay(report.day)}.</p>}
         {!report && <p className="text-[13px] leading-relaxed text-[#4b5563]">The AI report is written every day at 6:00 PM from all 28 KPIs and 27 charts. The figures on both pages are live in the meantime.</p>}
         {report && !n && <p className="text-[13px] leading-relaxed text-[#b42318]">The AI report could not be written for {longDay(report.day)}. The figures are complete; it is written again at the next 6:00 PM run.</p>}
         {n && (
@@ -264,13 +258,5 @@ function Block({ title, children }: { title: string; children: ReactNode }) {
       <h4 className="mb-2 border-b border-[#e3e6ec] pb-1 text-[13px] font-bold tracking-[0.03em] text-[#1c2452]">{title}</h4>
       {children}
     </section>
-  );
-}
-function AiSkeleton() {
-  return (
-    <div data-skeleton className="space-y-3 rounded-[10px] border-2 border-[#c9b8f5] bg-white p-4" aria-busy="true">
-      <div className="h-12 animate-pulse rounded bg-[#e9edf3]" />
-      {[90, 70, 85, 60, 75, 50].map((w, i) => <div key={i} className="h-3 animate-pulse rounded bg-[#e9edf3]" style={{ width: `${w}%` }} />)}
-    </div>
   );
 }

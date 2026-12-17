@@ -69,12 +69,13 @@ const factsOf = (snap: Snapshot2, meta: { firm: string; day: string; period: str
 
 // ---------------------------------------------------------------- the evening summary
 
-const SYSTEM = `You write the "Daily Management Report" of an Indian CA / accounting practice for the owner (admin). You read the Daily Performance Report as JSON: 28 KPIs (value, status, change against the comparison period, and the list behind each) and 27 charts.
+const SYSTEM = `You write the "Daily Management Report" of an Indian CA / accounting practice for the owner (admin), who is the one reading it. You read the Daily Performance Report as JSON: 28 KPIs (value, status, change against the comparison period, and the list behind each) and 27 charts.
 Write it the way a sensible office manager would explain the day to the owner: simple, everyday English, full sentences, no jargon, no long or technical words, no bullet fragments. Anyone in the office should understand every sentence on the first reading. Prefer "staff", "work", "late", "waiting", "not yet given to anyone", "check" over words like "material", "accountable", "validate", "ageing", "allocation", "throughput", "bandwidth", "KPI".
 Write in full paragraphs that give the figure, what it means and what should be done, like this example of one area:
-"Staff have recorded work for 68.5% of their available time, against the expected range of 75–95%. Eight employees have little or no work recorded, while eight have high workloads, including two above 100%. However, 19.5% of timesheet records are missing, so Admin should check the records before drawing conclusions."
+"Staff have recorded work for 68.5% of their available time, against the expected range of 75–95%. Eight employees have little or no work recorded, while eight have high workloads, including two above 100%. However, 19.5% of timesheet records are missing, so you should check the records before drawing conclusions."
 
 Rules:
+- The reader is the admin: speak to them as "you" ("you should clear …", "your team"). Never write "Admin", "the admin" or "the administrator".
 - Use ONLY the figures, names, clients and dates in the JSON. Never invent a number, person, client, target, reason or date. Round as the report does. Write numbers as figures ("224 tasks"); small counts may be words ("eight employees").
 - Do not guess why something happened. The figures show what happened, not why: say "check why" instead of giving a cause. If a figure looks wrong (for example a negative number of days, or a date in the future), say it looks like a data entry error that needs to be corrected.
 - Low recorded hours can come from missing timesheets: if timesheets are missing, say so before judging anyone's workload.
@@ -91,7 +92,7 @@ Reply with JSON only, in exactly this shape:
   work = employee productivity: tasks closed, the on-time rate, overdue tasks and how long they have been pending, the desk or person with the most overdue work.
   clients = client engagements: client hours and the biggest client, engagements behind plan or not closed, pending client work and waiting time, anything the data cannot show yet.
   flow = operational efficiency: tasks waiting for review or approval and the oldest one, tasks not yet given to anyone, missing timesheet days, late arrivals, absences and penalties.
-- actions: 4 to 5 things to do, most urgent first. "title" max 50 characters, a short instruction starting with a verb ("Clear tasks waiting for review"); "detail" 2 full sentences (120 to 260 characters): what exactly to do, with the counts, people or clients, and where to start; "owner" who does it (Admin, Admin team, Team leads, Team leads with Admin, Relevant team lead, Business owner with Admin, Admin with engagement leads, Payroll, or a named person); "timing" when, in a few plain words, e.g. "Today", "By the next working day", "Start today; first tasks cleared by the next working day", "Within two working days", "This week".
+- actions: 4 to 5 things to do, most urgent first. "title" max 50 characters, a short instruction starting with a verb ("Clear tasks waiting for review"); "detail" 2 full sentences (120 to 260 characters): what exactly to do, with the counts, people or clients, and where to start; "owner" who does it (You, Your office team, Team leads, Team leads with you, Relevant team lead, You with engagement leads, Payroll, or a named person); "timing" when, in a few plain words, e.g. "Today", "By the next working day", "Start today; first tasks cleared by the next working day", "Within two working days", "This week".
 - next: "Next working day – what to check" (do not repeat this heading): 3 to 4 sentences (250 to 450 characters) on what to look at on the next working day to see whether today's problems have moved, using the same figures.
 - note: one sentence (max 200 characters): the main caution in reading these figures (for example missing timesheets making utilisation incomplete), ending with "Refer to the dashboard for full details."`;
 
@@ -115,7 +116,7 @@ function clean(raw: unknown): Perf2Narrative | null {
     const o = (a ?? {}) as Record<string, unknown>;
     const title = plain(str(o.title, 90)).replace(/^\d+[.)]\s*/, "");
     const detail = str(o.detail, 380);
-    return title || detail ? [{ title: title || plain(detail).slice(0, 60), detail: title ? detail : "", owner: plain(str(o.owner, 60)) || "Admin", timing: plain(str(o.timing, 90)) || "Today", check: plain(str(o.check, 160)) }] : [];
+    return title || detail ? [{ title: title || plain(detail).slice(0, 60), detail: title ? detail : "", owner: plain(str(o.owner, 60)) || "You", timing: plain(str(o.timing, 90)) || "Today", check: plain(str(o.check, 160)) }] : [];
   }).slice(0, 5);
   const next = str(r.next, 620).replace(/^(next working day|tomorrow)[^:]{0,30}:\s*/i, "");
   const note = plain(str(r.note, 260)).replace(/^note:\s*/i, "");
@@ -124,6 +125,28 @@ function clean(raw: unknown): Perf2Narrative | null {
 
 /** A stored narrative in today's shape. Summaries written before 16 Dec 2026 had another shape: their text is carried over. */
 export function readPerf2Narrative(raw: unknown): Perf2Narrative | null {
+  const n = readStored(raw);
+  if (!n) return null;
+  return { ...n, overview: youify(n.overview), highlights: n.highlights.map((h) => ({ ...h, text: youify(h.text) })), actions: n.actions.map((a) => ({ ...a, title: youify(a.title), detail: youify(a.detail), owner: youify(a.owner), check: youify(a.check) })), next: youify(n.next), note: youify(n.note) };
+}
+
+/**
+ * The report is read by the admin, so "Admin should check …" reads as "You should check …" (client, 17 Dec 2026).
+ * The prompt asks for "you" since then; this turns the reports written before into the same wording.
+ */
+export function youify(text: string): string {
+  if (!text || !/\badmin/i.test(text)) return text;
+  const A = String.raw`\b(?:the\s+)?admin(?:istrator)?`;
+  const verbs: Record<string, string> = { has: "have", is: "are", was: "were", needs: "need", wants: "want", does: "do" };
+  return text
+    .replace(new RegExp(`${A}'s\\b`, "gi"), "your")
+    .replace(new RegExp(`${A}\\s+team\\b`, "gi"), "your team")
+    .replace(new RegExp(`${A}\\s+(has|is|was|needs|wants|does)\\b`, "gi"), (_m, v: string) => `you ${verbs[v.toLowerCase()]}`)
+    .replace(new RegExp(`${A}\\b`, "gi"), "you")
+    .replace(/(^|[.!?:]\s+|\*\*)you(r?)\b/g, (_m, pre: string, r: string) => `${pre}You${r}`);
+}
+
+function readStored(raw: unknown): Perf2Narrative | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
   if (r.v === 2) return { v: 2, overview: String(r.overview ?? ""), highlights: list(r.highlights) as Perf2Narrative["highlights"], actions: list(r.actions) as Perf2Narrative["actions"], next: String(r.next ?? ""), note: String(r.note ?? "") };
@@ -223,7 +246,7 @@ export function checkPerf2PrintToken(organizationId: string, query: string, toke
 /** The query a print page is signed for: period, from, to and the five filters — in that order. */
 export function print2Query(p: Record<string, string | null | undefined>) {
   const q = new URLSearchParams();
-  for (const k of ["period", "from", "to", "staff", "client", "service", "dept", "work", "only"]) if (p[k]) q.set(k, p[k]!);
+  for (const k of ["period", "from", "to", "staff", "client", "service", "dept", "work", "only", "view"]) if (p[k]) q.set(k, p[k]!);
   return q.toString();
 }
 

@@ -211,30 +211,14 @@ export function printQuery(p: { period?: string | null; from?: string | null; to
 }
 
 const baseUrl = () => (process.env.AI_REPORT_BASE_URL || process.env.BETTER_AUTH_URL || "http://127.0.0.1:3000").replace(/\/$/, "");
-let printing: Promise<unknown> = Promise.resolve();
-/** The dashboard as one tall PDF page, exactly as the screen shows it (1800 px wide, as the wireframe). */
+/**
+ * The PDF of /new/dashboard. Since 17 Dec 2026 that page is View 1 (by dimension, two pages), printed like
+ * View 2 by perf2Pdf; `query` keeps its period / from / to (the old ?dim= is dropped).
+ */
 export async function perfPdf(organizationId: string, query: string): Promise<Buffer> {
-  const run = printing.then(async () => {
-    const { chromium } = await import("playwright-core");
-    const browser = await chromium.launch({ args: ["--no-sandbox", "--disable-dev-shm-usage"] });
-    try {
-      const page = await browser.newPage({ viewport: { width: 1800, height: 1200 }, deviceScaleFactor: 1 });
-      const url = `${baseUrl()}/print/perf?o=${organizationId}${query ? `&${query}` : ""}&t=${perfPrintToken(organizationId, query)}`;
-      const res = await page.goto(url, { waitUntil: "networkidle", timeout: 120_000 });
-      if (!res?.ok()) throw new Error(`Print page answered ${res?.status() ?? "nothing"}`);
-      await page.waitForSelector("[data-perf-ready]", { timeout: 120_000 });
-      await page.waitForFunction(() => document.querySelectorAll("[data-skeleton]").length === 0, undefined, { timeout: 120_000 });
-      await page.evaluate(() => document.fonts.ready);
-      await page.waitForTimeout(400);
-      const height = await page.evaluate(() => Math.ceil(document.documentElement.scrollHeight));
-      await page.emulateMedia({ media: "screen" });
-      return await page.pdf({ width: "1800px", height: `${height + 4}px`, printBackground: true, pageRanges: "1", margin: { top: "0", bottom: "0", left: "0", right: "0" } });
-    } finally {
-      await browser.close();
-    }
-  });
-  printing = run.catch(() => undefined);
-  return run;
+  const { perf2Pdf, print2Query } = await import("./report2");
+  const q = new URLSearchParams(query);
+  return perf2Pdf(organizationId, print2Query({ period: q.get("period"), from: q.get("from"), to: q.get("to"), view: "1" }));
 }
 
 // ---------------------------------------------------------------- mail
