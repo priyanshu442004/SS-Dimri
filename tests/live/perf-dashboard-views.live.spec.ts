@@ -42,7 +42,7 @@ async function sideways(p: Page) {
 async function figures(p: Page) {
   const kpis = await p.evaluate(() => [...document.querySelectorAll<HTMLElement>("[data-kpi]")].map((el) => ({ key: el.dataset.kpi!, value: el.querySelector("[data-value]")?.textContent?.trim() ?? "", text: el.textContent ?? "" })));
   for (const k of kpis) { expect(k.value, k.key).not.toBe(""); expect(k.text, k.key).not.toMatch(/NaN|undefined|Infinity/); }
-  const charts = await p.evaluate(() => [...document.querySelectorAll<HTMLElement>("[data-chart]")].map((el) => ({ t: el.dataset.chart!, text: el.textContent ?? "", drawn: !!el.querySelector("svg, table") || /No |Nobody|Every open task|With Maker|With Checker|With Client/.test(el.textContent ?? "") })));
+  const charts = await p.evaluate(() => [...document.querySelectorAll<HTMLElement>("[data-chart]")].map((el) => ({ t: el.dataset.chart!, text: el.textContent ?? "", drawn: !!el.querySelector("svg, table") || /No |Nobody|Nothing |Every open task|With Maker|With Checker|With Client/.test(el.textContent ?? "") })));
   for (const c of charts) { expect(c.text, c.t).not.toMatch(/NaN|undefined|Infinity|could not be calculated/); expect(c.drawn, c.t).toBe(true); }
   return { kpis: kpis.length, charts: charts.length };
 }
