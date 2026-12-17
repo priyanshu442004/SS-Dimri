@@ -12,6 +12,8 @@ import { PageNav } from "./controls";
 // page 2 = Operational Efficiency and the Critical Focus Areas & Action Plan. Every card streams in on its own.
 
 const TALL: Chart2Id[] = ["weekheat", "scorecard", "top10clients", "unallocated", "missingcal"];
+/** One row per employee: on screen they scroll inside the card, so the other cards of the row keep their size (the PDF shows every row). */
+const SCROLL: Chart2Id[] = ["weekheat", "missingcal"];
 
 async function attempt<T>(what: string, fn: () => Promise<T>): Promise<T | null> {
   try {
@@ -58,7 +60,7 @@ function DimSection({ scope, dim, print }: { scope: Scope; dim: DimDef; print: b
       </div>
       <div className={`grid gap-2.5 ${chartCols}`}>
         {dim.charts.map((id) => (
-          <div key={id} className="min-w-0">
+          <div key={id} className={`min-w-0 ${!print && SCROLL.includes(id) ? "max-h-[420px] overflow-y-auto rounded-[8px]" : ""}`}>
             <Suspense key={`${k}-${id}`} fallback={<ChartSkeleton tall={TALL.includes(id)} />}><ChartSlot scope={scope} id={id} pal={pal} print={print} /></Suspense>
           </div>
         ))}
