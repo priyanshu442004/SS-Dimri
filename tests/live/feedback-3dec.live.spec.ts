@@ -233,7 +233,7 @@ test("7 · Advance policy: a request beyond the limit is stopped before approval
 test("8 · Trackers: the GSTR-1 task shows step by step; the step button on the home screen opens it", async () => {
   const page = pages.owner;
   await page.goto("/app/trackers?tab=gst");
-  await expect(page.getByText(/GST – returns without payment \(1\)/)).toBeVisible();
+  await expect(page.getByText(/GST – returns without payment.*\(1\)/)).toBeVisible();
   const row = page.getByRole("row").filter({ hasText: `Beta Traders ${run}` });
   await expect(row.getByText("In progress")).toBeVisible();
   await expect(row.getByText(/Step 2 of 7/)).toBeVisible();

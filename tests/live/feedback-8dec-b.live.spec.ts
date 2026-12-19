@@ -254,7 +254,10 @@ test("8 · Team daily log: hours available / utilised / unutilised and the Excep
   for (const h of ["Available", "Utilised", "Unutilised"]) await expect(card.getByRole("columnheader", { name: h, exact: true }).first()).toBeVisible();
   await expect(card.locator("tr").filter({ hasText: "Sita" })).toContainText("2");
   await shot(page, "8-hours");
-  const [dl] = await Promise.all([page.waitForEvent("download"), page.getByRole("main").getByRole("link", { name: "Exception report", exact: true }).click()]);
+  // Since 18 Dec 2026 (S.No. 195) the link opens the one Exception report; its Excel downloads there.
+  await page.getByRole("main").getByRole("link", { name: "Exception report", exact: true }).click();
+  await page.waitForURL(/\/app\/exceptions/);
+  const [dl] = await Promise.all([page.waitForEvent("download", { timeout: 30_000 }), page.getByRole("link", { name: "Full report (Excel)" }).click()]);
   expect(dl.suggestedFilename()).toMatch(/\.xlsx$/);
 });
 
