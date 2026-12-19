@@ -17,6 +17,7 @@ describe("advance: earliest salary month (S.No. 191)", () => {
 describe("addresses (S.No. 194)", () => {
   it("is short, without repeats, and falls back to the full name", () => {
     expect(shortAddress({ road: "Nehru Place Rd", suburb: "Kalkaji", city: "New Delhi", state: "Delhi", postcode: "110019" })).toBe("Nehru Place Rd, Kalkaji, New Delhi, Delhi 110019");
+    expect(shortAddress({ suburb: "Naraina", city: "Delhi", state: "Delhi", postcode: "110028" })).toBe("Naraina, Delhi 110028");
     expect(shortAddress({ suburb: "Noida", city: "Noida" })).toBe("Noida");
     expect(shortAddress(undefined, "Somewhere")).toBe("Somewhere");
     expect(shortAddress(undefined)).toBeNull();

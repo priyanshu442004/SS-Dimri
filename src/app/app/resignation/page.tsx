@@ -27,7 +27,7 @@ export default async function ResignationPage() {
     <>
       <PageHeader icon={<DoorOpen />} title="Resignation"
         description={admin ? "Resignations applied by the team: accept them with the last working day (or not). The person keeps working until the last working day and moves to Ex-Employees the day after; the acceptance / relieving letter is printed on the letterhead." : "Apply for resignation with your last working day. The administrator accepts it; your acceptance letter, and after your last day your relieving letter, can then be downloaded here."} />
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+      <div className={`grid grid-cols-1 gap-6 ${ctx.employee && ctx.role !== "OWNER" ? "xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]" : ""}`}>
         <div className="min-w-0 space-y-6">
           {admin && (
             <Card title={`Waiting for your decision (${pending.length})`}>
@@ -48,17 +48,16 @@ export default async function ResignationPage() {
           {admin && (
             <Card title="All resignations" padded={false}>
               {all.length === 0 ? <div className="p-4"><EmptyState kind="inbox" title="No resignation yet">Resignations applied from the ERP appear here.</EmptyState></div> : (
-                <Table minWidth={760}>
-                  <thead><tr><Th>Team member</Th><Th>Resigned on</Th><Th>Last working day</Th><Th>Status</Th><Th>Decided by</Th><Th>Letter</Th></tr></thead>
+                <Table minWidth={620}>
+                  <thead><tr><Th>Team member</Th><Th>Resigned on</Th><Th>Last working day</Th><Th>Status</Th><Th>Decided by</Th></tr></thead>
                   <tbody>
                     {all.map((r) => (
                       <tr key={r.id}>
                         <Td><Link href={`/app/employees/${r.employee.id}`} className="font-medium text-ink hover:underline">{nameOf(r.employee)}</Link><div className="max-w-64 truncate text-xs text-muted" title={r.reason}>{r.reason}</div></Td>
                         <Td className="whitespace-nowrap text-xs">{formatDate(r.resignedOn)}</Td>
                         <Td className="whitespace-nowrap text-xs">{formatDate(r.lastWorkingDay)}</Td>
-                        <Td className="text-xs"><StatusBadge status={r.status} label={label(r.status)} />{r.exitedAt && <div className="mt-1"><Badge tone="neutral">Moved to Ex-Employees</Badge></div>}</Td>
+                        <Td className="text-xs"><StatusBadge status={r.status} label={label(r.status)} />{r.status === "APPROVED" && <div className="mt-1"><a href={`/app/resignation/${r.id}/letter`} className="font-medium text-brand-700 hover:underline">Download letter (PDF)</a></div>}{r.exitedAt && <div className="mt-1"><Badge tone="neutral">Moved to Ex-Employees</Badge></div>}</Td>
                         <Td className="text-xs">{r.decidedBy?.name ?? "—"}{r.decisionNote && <div className="text-muted">{r.decisionNote}</div>}</Td>
-                        <Td className="text-xs">{r.status === "APPROVED" ? <a href={`/app/resignation/${r.id}/letter`} className="font-medium text-brand-700 hover:underline">Download PDF</a> : "—"}</Td>
                       </tr>
                     ))}
                   </tbody>

@@ -176,7 +176,7 @@ export default async function TrackersPage({ searchParams }: { searchParams: Pro
                       </Td>
                     ))}
                     <Td className="text-xs"><Badge tone={STATUS_TONE[r.status]}>{r.pick && r.status === "not_started" ? "No task yet" : TRACKER_STATUS_LABELS[r.status]}</Badge><div className="mt-1 max-w-52 truncate text-muted" title={r.stepLabel}>{r.pick && r.taskDate && r.status === "not_started" ? `Task on ${formatDate(r.taskDate)}` : r.stepLabel}</div>
-                      {r.pick && manage && <div className="mt-1 flex flex-wrap gap-1"><CreateMissing picks={[r.pick]} label="Create task" /><NotApplicable itemId={r.pick.itemId} clientId={r.pick.clientId} /></div>}</Td>
+                      {r.pick && manage && <div className="mt-1 flex gap-1 whitespace-nowrap"><CreateMissing picks={[r.pick]} label="Create task" /><NotApplicable itemId={r.pick.itemId} clientId={r.pick.clientId} /></div>}</Td>
                     <Td className="whitespace-nowrap text-xs">{r.filedOn ? formatDate(r.filedOn) : "—"}{r.evidence && <div className="max-w-40 truncate text-muted" title={r.evidence}>{r.evidence}</div>}</Td>
                     <Td className="text-xs">{r.maker ?? "—"}</Td>
                   </tr>
