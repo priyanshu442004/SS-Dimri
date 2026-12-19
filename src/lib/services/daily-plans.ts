@@ -8,6 +8,7 @@ import { PLAN_PRIORITY_KEYS, sortByPriority, type PlanPriority } from "@/lib/dom
 import { carriesOver, nextWorkingDay, eodDeadlines, eodProblems, eodRuleApplies, eodState, leadFined, needsEscalation, personFined, planIsLate, planRuleApplies, type EodState } from "@/lib/domain/daily-plan";
 import type { AppContext } from "@/lib/session";
 import { NO_EMPLOYEE } from "@/lib/ids";
+import { properName } from "@/lib/names";
 import { audit } from "./audit";
 import { notifyEmployees, notifyRoles } from "./notifications";
 import { actsAsLeadFor, getPolicy, holidaySet, isOffDay, leadScopeIds, leadsOf, plansApplyTo, ruleSubjects, scheduleOf, type Policy } from "./office-rules";
@@ -15,9 +16,6 @@ import { actsAsLeadFor, getPolicy, holidaySet, isOffDay, leadScopeIds, leadsOf, 
 // Morning plan → Team Lead approves or edits → EOD report (the timesheet) with every line Done /
 // Pending / Carried Forward → unfinished lines come back the next morning as old work.
 // Fines (₹100 person, ₹200 Team Lead) are worked out from these rows, never stored.
-
-/** A day in filing season can hold a compliance task for every client of the person. */
-const MAX_LINES = 300;
 
 const nameOf = (e: { firstName: string; lastName: string | null }) => `${e.firstName} ${e.lastName ?? ""}`.trim();
 
@@ -37,7 +35,10 @@ const lineSchema = z.object({
 });
 export type PlanLine = z.infer<typeof lineSchema>;
 
-/** The form posts its lines as JSON in one hidden field. */
+/**
+ * The form posts its lines as JSON in one hidden field. There is no limit on how many (client, 19 Dec 2026): in
+ * filing season a day holds a compliance task for every client of the person, over a thousand for some.
+ */
 export function parseLines(raw: FormDataEntryValue | null): PlanLine[] {
   let data: unknown;
   try {
@@ -45,7 +46,7 @@ export function parseLines(raw: FormDataEntryValue | null): PlanLine[] {
   } catch {
     throw new BusinessRuleError("The list could not be read. Reload the page and try again.");
   }
-  const parsed = z.array(lineSchema).max(MAX_LINES, `At most ${MAX_LINES} lines a day`).safeParse(data);
+  const parsed = z.array(lineSchema).safeParse(data);
   if (!parsed.success) throw new BusinessRuleError(parsed.error.issues[0]?.message ?? "Check the lines.");
   return parsed.data;
 }
@@ -131,11 +132,15 @@ export async function dayView(ctx: AppContext, employeeId: string, iso: string) 
 async function writeLines(tx: Prisma.TransactionClient, planId: string, lines: PlanLine[], clients: Map<string, string>, mode: "plan" | "eod") {
   const existing = await tx.dailyPlanItem.findMany({ where: { planId }, select: { id: true, taskId: true, utilityBillId: true, startedAt: true, workedMinutes: true, carriedFromId: true } });
   // An old-work line offered by the page may have been added to the plan by itself meanwhile: the same line, not a second one.
-  const idOf = (l: PlanLine) => (l.id && existing.some((e) => e.id === l.id) ? l.id : l.carriedFromId ? existing.find((e) => e.carriedFromId === l.carriedFromId)?.id : undefined);
+  const ids = new Set(existing.map((e) => e.id));
+  const byOld = new Map(existing.filter((e) => e.carriedFromId).map((e) => [e.carriedFromId, e.id]));
+  const idOf = (l: PlanLine) => (l.id && ids.has(l.id) ? l.id : l.carriedFromId ? byOld.get(l.carriedFromId) : undefined);
   const keep = new Set(lines.map(idOf).filter(Boolean));
   // Lines of assigned tasks and of bills to pay, and lines already timed, stay even if a form left them out.
   const gone = existing.filter((e) => !keep.has(e.id) && !e.taskId && !e.utilityBillId && !e.startedAt && !e.workedMinutes).map((e) => e.id);
   if (gone.length) await tx.dailyPlanItem.deleteMany({ where: { id: { in: gone }, planId } });
+  const changed = new Map<string, Record<string, unknown>>();
+  const added: Prisma.DailyPlanItemCreateManyInput[] = [];
   // Listed by priority, then expected date (tracker S.No. 129).
   for (const [i, l] of sortByPriority(lines).entries()) {
     const clientName = l.clientId ? (clients.get(l.clientId) ?? l.clientName ?? null) : l.clientName?.trim() || null;
@@ -149,9 +154,27 @@ async function writeLines(tx: Prisma.TransactionClient, planId: string, lines: P
       ...(mode === "eod" ? { status: l.status ?? null, reason: l.status && l.status !== "DONE" ? l.reason?.trim() || null : null, pendingWith: l.status && l.status !== "DONE" ? l.pendingWith ?? null : null } : {}),
     };
     const id = idOf(l);
-    if (id) await tx.dailyPlanItem.update({ where: { id }, data: base });
-    else await tx.dailyPlanItem.create({ data: { ...base, planId, origin: mode === "eod" && l.origin !== "CARRIED" ? "NEW" : l.origin, carriedFromId: l.carriedFromId ?? null } });
+    // Raw SQL goes past the name formatting of lib/db.ts, so it is done here.
+    if (id) changed.set(id, { ...base, id, clientName: clientName && properName(clientName), expectedBy: l.expectedBy || null });
+    else added.push({ ...base, planId, origin: mode === "eod" && l.origin !== "CARRIED" ? "NEW" : l.origin, carriedFromId: l.carriedFromId ?? null });
   }
+  // All lines in one statement: one by one, a day of a thousand lines does not fit in the transaction's time.
+  if (changed.size) {
+    const eod = mode === "eod";
+    await tx.$executeRaw`
+      UPDATE daily_plan_items i SET
+        client_id = v."clientId", client_name = v."clientName", task = v.task, expected_by = v."expectedBy",
+        priority = v.priority, sort_order = v."sortOrder",
+        status = CASE WHEN ${eod}::boolean THEN v.status::"PlanItemStatus" ELSE i.status END,
+        reason = CASE WHEN ${eod}::boolean THEN v.reason ELSE i.reason END,
+        pending_with = CASE WHEN ${eod}::boolean THEN v."pendingWith" ELSE i.pending_with END,
+        updated_at = now()
+      FROM jsonb_to_recordset(${JSON.stringify([...changed.values()])}::jsonb) AS v(
+        id uuid, "clientId" uuid, "clientName" text, task text, "expectedBy" date, priority text, "sortOrder" int,
+        status text, reason text, "pendingWith" text)
+      WHERE i.id = v.id AND i.plan_id = ${planId}::uuid`;
+  }
+  if (added.length) await tx.dailyPlanItem.createMany({ data: added });
 }
 
 async function clientNames(organizationId: string, lines: PlanLine[]) {
