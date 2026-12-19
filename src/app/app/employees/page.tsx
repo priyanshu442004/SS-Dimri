@@ -1,3 +1,4 @@
+import { leadNamesOf } from "@/lib/services/office-rules";
 import { personNameWhere } from "@/lib/services/text-search";
 import { SearchBox } from "@/components/suggest-input";
 import { MultiSelect } from "@/components/multi-select";
@@ -82,6 +83,8 @@ export default async function EmployeesPage({ searchParams }: PageProps<"/app/em
     distinct: ["relatedUserId"],
     select: { relatedUserId: true, status: true, template: true, createdAt: true },
   });
+  // Team Lead / Manager from the reporting lines (tracker S.No. 192).
+  const leadNames = await leadNamesOf(employees.map((e) => e.id));
   const emailOf = new Map(lastEmails.map((m) => [m.relatedUserId, m]));
   const invite = can(ctx, "employees.invite");
 
@@ -142,9 +145,9 @@ export default async function EmployeesPage({ searchParams }: PageProps<"/app/em
             ))}
           </ul>
           <div className="hidden md:block">
-            <Table minWidth={900}>
+            <Table minWidth={1040}>
               <thead>
-                <tr><Th>Name</Th><Th>Email & mobile</Th><Th>Role</Th><Th>Stage</Th><Th>Invitation</Th><Th>Employee ID</Th><Th>Invited</Th></tr>
+                <tr><Th>Name</Th><Th>Email & mobile</Th><Th>Role</Th><Th>Team Lead / Manager</Th><Th>Stage</Th><Th>Invitation</Th><Th>Employee ID</Th><Th>Invited</Th></tr>
               </thead>
               <tbody>
                 {employees.map((e) => {
@@ -157,6 +160,7 @@ export default async function EmployeesPage({ searchParams }: PageProps<"/app/em
                       </Td>
                       <Td className="text-xs">{e.email ?? "—"}<div className="text-muted">{e.mobile ?? ""}</div></Td>
                       <Td>{e.membership ? ROLE_LABELS[e.membership.role as Role] : "—"}</Td>
+                      <Td className="text-xs">{leadNames.get(e.id) || <span className="text-muted">Not set</span>}</Td>
                       <Td>
                         <StatusBadge status={STAGE_STATUS[stageLabel(e)]} label={stageLabel(e) === "Ex-employees" ? `Ex-Employee${e.exitDate ? ` · left ${formatDate(e.exitDate)}` : ""}` : stageLabel(e)} />
                         {e.membership?.status === "DISABLED" && <div className="mt-1"><StatusBadge status="INACTIVE" label="Login disabled" /></div>}

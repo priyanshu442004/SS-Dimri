@@ -203,9 +203,8 @@ test("4 · notifications have an Exception reports tab; the Team Lead sees the t
   const page = pages.lead;
   await page.goto("/app/notifications?tab=exceptions");
   await expect(page.getByRole("link", { name: /Exception reports/ }).first()).toBeVisible();
-  const eod = page.getByText("EOD reports · last 7 days");
-  await expect(eod).toBeVisible();
-  await expect(page.getByRole("link", { name: "Open Exception reports" })).toBeVisible();
+  // Since 18 Dec 2026 the tab holds the whole report (S.No. 195).
+  await expect(page.getByRole("region", { name: "Exception report" })).toBeVisible();
   await shot(page, "05-exception-tab");
   await pages.sita.goto("/app/notifications?tab=exceptions");
   await expect(pages.sita.getByText("Notices about your own morning plan")).toBeVisible();

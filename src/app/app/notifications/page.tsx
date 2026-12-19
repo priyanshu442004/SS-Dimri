@@ -8,7 +8,8 @@ import { EmptyState, PageHeader, TabNav } from "@/components/ui";
 import { Bell } from "lucide-react";
 import { requestsWaitingCount } from "@/lib/services/requests-inbox";
 import { RequestsTab } from "./requests-tab";
-import { ExceptionSummary } from "./exception-summary";
+import { exceptionScope } from "@/lib/services/exception-reports";
+import { ExceptionReport } from "../exceptions/report";
 
 const LIMIT = 300;
 
@@ -30,6 +31,7 @@ export default async function NotificationsPage({ searchParams }: PageProps<"/ap
   const ctx = await requireCapability("app.use"); // locked (awaiting approval) accounts cannot read notifications
   const sp = await searchParams;
   const tab: NotificationTab | "requests" = sp.tab === "observations" || sp.tab === "exceptions" || sp.tab === "requests" ? sp.tab : "notifications";
+  const scope = tab === "exceptions" ? await exceptionScope(ctx).catch(() => null) : null;
   const waiting = await requestsWaitingCount(ctx);
   const all = await prisma.notification.findMany({
     where: { userId: ctx.user.id, organizationId: ctx.organization.id },
@@ -53,7 +55,9 @@ export default async function NotificationsPage({ searchParams }: PageProps<"/ap
       />
       {tab === "requests" && <RequestsTab ctx={ctx} />}
       {tab === "observations" && <p className="mb-3 text-sm text-muted">Things that went wrong or need correcting: client observations, an automatic absent mark, a missed mark-out, overdue work, memos and corrections asked for.</p>}
-      {tab === "exceptions" && <ExceptionSummary ctx={ctx} />}
+      {tab === "exceptions" && (scope
+        ? <><ExceptionReport ctx={ctx} scope={scope} sp={sp} embedded /><h2 className="mb-2 mt-6 text-base font-semibold">Notices sent to you</h2></>
+        : <p className="mb-3 text-sm text-muted">Notices about your own morning plan, EOD report and attendance location.</p>)}
       {tab === "requests" ? null : items.length === 0 ? <EmptyState kind="inbox" title={tab === "observations" ? "No observations or error reports" : tab === "exceptions" ? "No exception notices" : "No notifications yet"} /> : (
         <ul className="divide-y divide-line rounded-lg border border-line bg-surface">
           {items.map((n) => (

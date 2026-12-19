@@ -11,7 +11,10 @@ import { getPolicy } from "@/lib/services/office-rules";
 import { LeaveCancelDecisionForm, LeaveDecisionForm, RequestDecisionForm } from "../attendance/forms";
 import { decideLeaveAction, decideLeaveCancelAction, decideMarkRequestAction, decideRequestAction, withdrawLeaveAction } from "../attendance/actions";
 import { AdvanceDecisionForm } from "../payroll/forms";
+import { earliestDeductionMonth } from "@/lib/domain/advance";
 import { decideAdvanceRequestAction } from "../payroll/actions";
+import { DecideResignationForm } from "../resignation/forms";
+import { decideResignationAction } from "../resignation/actions";
 
 const nameOf = (e: { firstName: string; lastName: string | null }) => `${e.firstName} ${e.lastName ?? ""}`.trim();
 const inr = (n: number) => `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
@@ -36,6 +39,7 @@ export async function RequestsTab({ ctx }: { ctx: AppContext }) {
   const tz = ctx.organization.timezone;
   const today = toIsoDate(todayDateOnly(tz));
   const [inbox, mine, policy] = await Promise.all([requestsToDecideAll(ctx), myRequestsAll(ctx), getPolicy(ctx.organization.id)]);
+  const payDay = policy.row.salaryPayDay ?? 10;
   const nowMin = minutesOfDayInTz(new Date(), tz);
   const cutoffs = new Map(await Promise.all(inbox.marks.map(async (r) => [r.id, await cutoffFor(ctx, r.employeeId, r)] as const)));
   const [y, m] = today.slice(0, 7).split("-").map(Number);
@@ -44,12 +48,12 @@ export async function RequestsTab({ ctx }: { ctx: AppContext }) {
   const late = inbox.attendance.filter((r) => r.kind === "LATE_ARRIVAL");
   const permissions = inbox.attendance.filter((r) => r.kind !== "LATE_ARRIVAL");
 
-  const mineCount = mine ? mine.att.length + mine.leave.length + mine.conv.length + mine.adv.length : 0;
+  const mineCount = mine ? mine.att.length + mine.leave.length + mine.conv.length + mine.adv.length + mine.resign.length : 0;
   return (
     <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
       <div className="min-w-0 space-y-6">
         <h2 className="text-sm font-semibold text-ink">Waiting for your decision ({inbox.total})</h2>
-        {inbox.total === 0 && <EmptyState kind="inbox" title="Nothing waiting for you">Requests from your team (late / half-day, leave, weekly off, Sunday work, mark attendance, advance) appear here to approve or reject.</EmptyState>}
+        {inbox.total === 0 && <EmptyState kind="inbox" title="Nothing waiting for you">Requests from your team (late / half-day, leave, weekly off, Sunday work, mark attendance, advance, resignation) appear here to approve or reject.</EmptyState>}
 
         <Section title="Please mark attendance — today" count={inbox.marks.length} href="/app/attendance?tab=requests">
           {inbox.marks.map((r) => {
@@ -97,13 +101,23 @@ export async function RequestsTab({ ctx }: { ctx: AppContext }) {
           ))}
         </Section>
 
+        <Section title="Resignations" count={inbox.resignations.length} href="/app/resignation">
+          {inbox.resignations.map((r) => (
+            <Item key={r.id}>
+              <p className="font-medium">{nameOf(r.employee)} · resigned on {formatDate(r.resignedOn)} · last working day asked {formatDate(r.lastWorkingDay)}</p>
+              <p className="mt-1">{r.reason}</p>
+              <div className="mt-2"><DecideResignationForm action={decideResignationAction.bind(null, r.id)} lastWorkingDay={toIsoDate(r.lastWorkingDay)} /></div>
+            </Item>
+          ))}
+        </Section>
+
         <Section title="Advance requests" count={inbox.advances.length} href="/app/payroll?tab=advances">
           {inbox.advances.map((r) => (
             <Item key={r.id}>
               <p className="font-medium">{nameOf(r.employee)} · {inr(Number(r.amount))} · {inr(Number(r.monthlyDeduction))} a month</p>
               <p className="text-xs text-muted">{formatDate(r.createdAt)} · {r.reason}</p>
               {r.policyProblems.length ? <p className="mt-2 rounded-md bg-warn-bg px-2 py-1 text-xs text-warn">Advance policy: {r.policyProblems.join(" ")}</p> : <p className="mt-2 text-xs text-ok">Meets the advance policy.</p>}
-              <div className="mt-2"><AdvanceDecisionForm action={decideAdvanceRequestAction.bind(null, r.id)} amount={Number(r.amount)} emi={Number(r.monthlyDeduction)} startMonth={nextMonth} minMonth={today.slice(0, 7)} /></div>
+              <div className="mt-2"><AdvanceDecisionForm action={decideAdvanceRequestAction.bind(null, r.id)} amount={Number(r.amount)} emi={Number(r.monthlyDeduction)} startMonth={nextMonth} minMonth={earliestDeductionMonth(today, payDay)} /></div>
             </Item>
           ))}
         </Section>
@@ -116,6 +130,7 @@ export async function RequestsTab({ ctx }: { ctx: AppContext }) {
             <Link href="/app/attendance?tab=leave" className="rounded-md border border-line px-2 py-1 font-medium hover:bg-subtle">+ Leave</Link>
             <Link href="/app/payroll?tab=conveyance" className="rounded-md border border-line px-2 py-1 font-medium hover:bg-subtle">+ Conveyance</Link>
             <Link href="/app/payroll#advances" className="rounded-md border border-line px-2 py-1 font-medium hover:bg-subtle">+ Advance</Link>
+            {ctx.role !== "OWNER" && <Link href="/app/resignation" className="rounded-md border border-line px-2 py-1 font-medium hover:bg-subtle">+ Resignation</Link>}
           </div>
           {!mine || mineCount === 0 ? <p className="text-sm text-muted">No request in the last 45 days.</p> : (
             <ul className="divide-y divide-line text-sm">
@@ -135,6 +150,12 @@ export async function RequestsTab({ ctx }: { ctx: AppContext }) {
                 <li key={c.id} className="flex flex-wrap items-start justify-between gap-2 py-2">
                   <span className="min-w-0"><span className="font-medium">Conveyance</span> · {formatDate(c.claimDate)} · {inr(Number(c.amount))}<span className="block text-xs text-muted">{[c.client?.tradeName, c.place].filter(Boolean).join(" · ")}</span></span>
                   <StatusBadge status={c.status} label={c.status === "APPROVED" ? "In payroll" : undefined} />
+                </li>
+              ))}
+              {mine.resign.map((r) => (
+                <li key={r.id} className="flex flex-wrap items-start justify-between gap-2 py-2">
+                  <span className="min-w-0"><Link href="/app/resignation" className="font-medium hover:underline">Resignation</Link> · last working day {formatDate(r.lastWorkingDay)}<span className="block text-xs text-muted">{r.decidedBy ? `${r.decidedBy.name}${r.decisionNote ? `: ${r.decisionNote}` : ""}` : r.reason}</span></span>
+                  <StatusBadge status={r.status} label={r.status === "APPROVED" ? "Accepted" : r.status === "REJECTED" ? "Not accepted" : undefined} />
                 </li>
               ))}
               {mine.adv.map((r) => (

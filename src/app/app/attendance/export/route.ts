@@ -33,13 +33,19 @@ export async function GET(request: Request) {
   const visits = await prisma.clientVisit.findMany({
     where: { organizationId: ctx.organization.id, visitDate: { gte: dateOnly(f.from), lte: dateOnly(f.to) } },
     orderBy: { startedAt: "asc" },
-    select: { employeeId: true, visitDate: true, placeName: true, startedAt: true, endedAt: true, startFence: true, startDistanceM: true, endFence: true, endDistanceM: true },
+    select: { employeeId: true, visitDate: true, placeName: true, startedAt: true, endedAt: true, startFence: true, startDistanceM: true, endFence: true, endDistanceM: true, startLatitude: true, startLongitude: true, endLatitude: true, endLongitude: true, startAddress: true, endAddress: true },
   });
   const visitText = (key: string) =>
     visits
       .filter((v) => `${v.employeeId}|${toIsoDate(v.visitDate)}` === key)
       .map((v) => `${v.placeName} ${formatTime(v.startedAt, tz)}${v.startFence === "OUT" ? ` (check-in OUTSIDE, ${distanceText(v.startDistanceM)})` : ""}-${v.endedAt ? formatTime(v.endedAt, tz) : ""}${v.endFence === "OUT" ? ` (check-out OUTSIDE, ${distanceText(v.endDistanceM)})` : ""}`)
       .join("; ");
+  // Client check-in / check-out with address and map (tracker S.No. 194).
+  const visitPlaces = (key: string) =>
+    visits
+      .filter((v) => `${v.employeeId}|${toIsoDate(v.visitDate)}` === key)
+      .map((v) => `${v.placeName}: in ${formatTime(v.startedAt, tz)} at ${v.startAddress ?? "—"}${v.startLatitude != null ? ` (${link(v.startLatitude, v.startLongitude)})` : ""}${v.endedAt ? `; out ${formatTime(v.endedAt, tz)} at ${v.endAddress ?? "—"}${v.endLatitude != null ? ` (${link(v.endLatitude, v.endLongitude)})` : ""}` : ""}`)
+      .join(" | ");
   const REVIEW: Record<string, string> = { PENDING: "To check", ACCEPTED: "Accepted", REJECTED: "Marked absent" };
 
   // New columns go at the end so the existing column order stays the same.
@@ -48,7 +54,10 @@ export async function GET(request: Request) {
     "Work location", "Client / place", "Late (minutes)", "Late intimation", "Left early", "Stayed after 18:45 (minutes)", "Overtime approved", "Marked absent by the ERP",
     "Mark-out location", "Mark-out client / place", "Reporting time (that day)", "Driver overtime (hours)", "Driver overtime (₹)",
     // Attendance location (tracker S.No. 176): map links of every mark and the place check (8 Dec 2026).
-    "Mark-in map", "Mark-in check", "Lunch-out map", "Lunch-in map", "Mark-out map", "Mark-out check"];
+    "Mark-in map", "Mark-in check", "Lunch-out map", "Lunch-in map", "Mark-out map", "Mark-out check",
+    // Addresses of every mark and client check-in / check-out (tracker S.No. 194, 18 Dec 2026).
+    "Mark-in address", "Lunch-out address", "Lunch-in address", "Mark-out address", "Client check-in / check-out (address, map)"];
+  const addr = (a: string | null | undefined, lat: unknown) => a ?? (lat != null ? "Address being looked up — see the map link" : "");
   const link = (lat: unknown, lng: unknown) => (lat != null && lng != null ? mapLink(Number(lat), Number(lng)) : "");
   const check = (fence: string | null | undefined, d: number | null | undefined, place: string | null | undefined) =>
     fence === "IN" ? `Within range of ${place ?? "the place"} (${distanceText(d)})` : fence === "OUT" ? `OUTSIDE: ${distanceText(d)} from ${place ?? "the place"}` : "";
@@ -89,6 +98,8 @@ export async function GET(request: Request) {
     link(r?.timeInLatitude, r?.timeInLongitude), check(r?.timeInFence, r?.timeInDistanceM, r?.timeInPlaceName),
     link(r?.lunchOutLatitude, r?.lunchOutLongitude), link(r?.lunchInLatitude, r?.lunchInLongitude),
     link(r?.timeOutLatitude, r?.timeOutLongitude), check(r?.timeOutFence, r?.timeOutDistanceM, r?.timeOutPlaceName),
+    addr(r?.timeInAddress, r?.timeInLatitude), addr(r?.lunchOutAddress, r?.lunchOutLatitude), addr(r?.lunchInAddress, r?.lunchInLatitude), addr(r?.timeOutAddress, r?.timeOutLatitude),
+    visitPlaces(key),
   ]);
   const period = f.from === f.to ? formatDate(new Date(`${f.from}T00:00:00Z`)) : `${formatDate(new Date(`${f.from}T00:00:00Z`))} to ${formatDate(new Date(`${f.to}T00:00:00Z`))}`;
   return xlsxResponse(`attendance-${f.from}${f.from === f.to ? "" : `-to-${f.to}`}.xlsx`, [

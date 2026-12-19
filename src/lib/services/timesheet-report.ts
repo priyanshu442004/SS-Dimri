@@ -15,26 +15,27 @@ export async function timesheetReviewers(organizationId: string, entries: { id: 
     allocationIds.length
       ? prisma.teamAllocation.findMany({
           where: { id: { in: allocationIds } },
-          select: { id: true, reportsTo: { select: { firstName: true, lastName: true } }, teamLeader: { select: { firstName: true, lastName: true } } },
+          select: { id: true, reportsToEmployeeId: true, reportsTo: { select: { firstName: true, lastName: true } }, teamLeader: { select: { firstName: true, lastName: true } } },
         })
       : [],
     employeeIds.length
       ? prisma.employeeReportingRelationship.findMany({
           where: { employeeId: { in: employeeIds } },
           orderBy: { isPrimary: "desc" },
-          select: { employeeId: true, manager: { select: { firstName: true, lastName: true } } },
+          select: { employeeId: true, managerId: true, manager: { select: { firstName: true, lastName: true } } },
         })
       : [],
     prisma.organizationMembership.findFirst({ where: { organizationId, role: "OWNER" }, select: { user: { select: { name: true } } } }),
   ]);
   const byAllocation = new Map(allocations.map((a) => [a.id, a]));
-  const managerOf = new Map<string, string>();
-  for (const r of reporting) if (!managerOf.has(r.employeeId)) managerOf.set(r.employeeId, nameOf(r.manager)!);
-  const out = new Map<string, { reviewer: string | null; escalateTo: string | null }>();
+  const managerOf = new Map<string, { id: string; name: string }>();
+  for (const r of reporting) if (!managerOf.has(r.employeeId)) managerOf.set(r.employeeId, { id: r.managerId, name: nameOf(r.manager)! });
+  const out = new Map<string, { reviewer: string | null; reviewerId: string | null; escalateTo: string | null }>();
   for (const e of entries) {
     const a = e.teamAllocationId ? byAllocation.get(e.teamAllocationId) : undefined;
     out.set(e.id, {
-      reviewer: nameOf(a?.reportsTo) ?? managerOf.get(e.employeeId) ?? null,
+      reviewer: nameOf(a?.reportsTo) ?? managerOf.get(e.employeeId)?.name ?? null,
+      reviewerId: a?.reportsToEmployeeId ?? managerOf.get(e.employeeId)?.id ?? null,
       escalateTo: nameOf(a?.teamLeader) ?? owner?.user.name ?? null,
     });
   }

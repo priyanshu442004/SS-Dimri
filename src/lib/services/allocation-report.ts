@@ -6,7 +6,7 @@ import { dateOnly } from "@/lib/dates";
 import { capacityFromPolicy, describeHours, spanHours } from "@/lib/domain/allocation";
 import { ALLOCATION_ROLES } from "@/lib/domain/allocation-import";
 import { describeSchedule } from "@/lib/domain/allocation-schedule";
-import { getPolicy } from "./office-rules";
+import { getPolicy, leadNamesOf } from "./office-rules";
 import { appendList, isUuid, listParam } from "@/lib/list-params";
 
 const statusWhere = (f: ReportFilters): Prisma.ClientWhereInput => (f.status.length ? { status: { in: f.status as Prisma.EnumClientStatusFilter["in"] } } : {});
@@ -117,6 +117,8 @@ export async function teamAllocationReport(organizationId: string, f: ReportFilt
       reportsTo: { select: { firstName: true, lastName: true } },
     },
   });
+  // No reviewer set on the allocation: the person's usual Team Lead / Manager (S.No. 192).
+  const leads = await leadNamesOf([...new Set(allocations.map((a) => a.employeeId))]);
   const num = (d: unknown) => (d === null || d === undefined ? null : Number(d));
   const rows = allocations.map((a) => {
     const span = { firstHalfHours: num(a.firstHalfHours), secondHalfHours: num(a.secondHalfHours) };
@@ -126,7 +128,7 @@ export async function teamAllocationReport(organizationId: string, f: ReportFilt
       designation: a.employee.designation?.name ?? "", client: a.client.tradeName, clientCode: a.client.clientCode ?? "",
       role: a.seniorityLevel ? ALLOCATION_ROLES[a.seniorityLevel] : "", resourceType: a.resourceType ?? "",
       days: describeSchedule(a), hours: describeHours(span, cap), hoursPerDay: Math.round((h.first + h.second) * 100) / 100,
-      from: a.startDate, to: a.endDate, planned: a.status === "PLANNED", reportsTo: a.reportsTo ? person(a.reportsTo) : "",
+      from: a.startDate, to: a.endDate, planned: a.status === "PLANNED", reportsTo: a.reportsTo ? person(a.reportsTo) : leads.get(a.employeeId) ?? "",
     };
   });
   const people = await prisma.employee.findMany({

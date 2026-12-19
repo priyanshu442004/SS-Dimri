@@ -2,15 +2,16 @@ import { matchesText } from "@/lib/domain/search-match";
 import { staffSuggestions } from "@/lib/services/suggest";
 import { SearchBox } from "@/components/suggest-input";
 import Link from "next/link";
-import { advancePolicyProblems } from "@/lib/domain/advance";
+import { advancePolicyProblems, earliestDeductionMonth } from "@/lib/domain/advance";
 import { DeleteFileButton } from "@/components/delete-file-button";
 import { canDeleteFiles } from "@/lib/services/file-removal";
 import { IndianRupee, TrendingUp, Wallet } from "lucide-react";
 import { can } from "@/lib/permissions";
 import { requireCapability } from "@/lib/session";
-import { dateOnly, formatDate, formatDateTime, isoDateInTz, minutesToHhmm, toIsoDate } from "@/lib/dates";
+import { dateOnly, formatDate, formatDateTime, isoDateInTz, minutesToHhmm, monthRange, toIsoDate } from "@/lib/dates";
+import { penaltiesHref } from "@/lib/domain/penalties";
 import { payrollForMonth, salaryHistory, salaryOverview, salaryScope, validMonth, type PayrollRow } from "@/lib/services/payroll";
-import { advanceRequestsWaiting, myAdvanceRequests } from "@/lib/services/claims";
+import { advanceRequestsWaiting, myAdvanceRequests, salaryPayDay } from "@/lib/services/claims";
 import { advancesOf, advanceStanding, conveyanceClientOptions, conveyanceForMonth, conveyanceSheet, isOwnVehicle, monthLabel, myConveyance } from "@/lib/services/claims";
 import { prisma } from "@/lib/db";
 import { ActionButton } from "@/components/action-button";
@@ -35,6 +36,8 @@ export default async function PayrollPage({ searchParams }: PageProps<"/app/payr
   const tz = ctx.organization.timezone;
   const today = isoDateInTz(new Date(), tz);
   const month = validMonth(sp.month, today);
+  const monthEnd = toIsoDate(monthRange(`${month}-01`).end);
+  const finesHref = (employee?: string) => penaltiesHref({ from: `${month}-01`, to: monthEnd < today ? monthEnd : today, employee });
   const tab = sp.tab === "team" && manage ? "team" : sp.tab === "salaries" && salaries ? "salaries" : sp.tab === "conveyance" ? "conveyance" : sp.tab === "advances" && manage ? "advances" : "mine";
   // Employee search (tracker S.No. 102): by name or employee code, on every list of people.
   const q = typeof sp.q === "string" ? sp.q.trim().slice(0, 60) : "";
@@ -162,7 +165,7 @@ export default async function PayrollPage({ searchParams }: PageProps<"/app/payr
         <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
           <Stat label="Days payable" value={s.payableDays} hint={`of ${s.countedDays} counted so far`} icon={<IndianRupee />} tone="ok" />
           <Stat label="Days deducted" value={s.unpaidDays} tone={s.unpaidDays ? "warn" : "ok"} hint={s.unpaidDays ? "See the breakdown below" : "Nothing deducted"} />
-          <Stat label="Fines" value={inr(r.fines.amount)} tone={r.fines.amount ? "danger" : "neutral"} />
+          <Stat label="Fines" value={inr(r.fines.amount)} tone={r.fines.amount ? "danger" : "neutral"} href={finesHref(r.employeeId)} />
           <Stat label={p.complete ? "Net pay" : "Earned so far"} value={inr(r.pay.net)} tone="ok" />
         </div>
         <Card title={`Payslip · ${monthName(month)}`} actions={<span className="flex gap-3 text-sm print:hidden"><a href={`/app/payroll/slip?month=${month}&view=1`} target="_blank" rel="noopener noreferrer" className="font-medium text-brand-700 hover:underline">View salary slip</a><a href={`/app/payroll/slip?month=${month}`} className="font-medium text-brand-700 hover:underline">Download PDF</a></span>}>
@@ -262,7 +265,7 @@ export default async function PayrollPage({ searchParams }: PageProps<"/app/payr
         <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
           <Stat label={p.complete ? "Total net pay" : "Earned so far"} value={inr(total)} tone="ok" hint={monthName(month)} />
           <Stat label="Team members" value={p.rows.length} />
-          <Stat label="Fines" value={inr(finesTotal)} tone={finesTotal ? "danger" : "neutral"} hint="EOD and escalation" />
+          <Stat label="Fines" value={inr(finesTotal)} tone={finesTotal ? "danger" : "neutral"} hint="Who, when and why" href={finesHref()} />
           <Stat label="Salary not entered" value={missing} tone={missing ? "warn" : "neutral"} hint={missing ? "Fix it on the Salaries tab" : undefined} href={missing ? "/app/payroll?tab=salaries" : undefined} />
         </div>
         {open && (
@@ -402,10 +405,11 @@ export default async function PayrollPage({ searchParams }: PageProps<"/app/payr
 
   /** Salary advances (tracker S.No. 85): recorded with a monthly deduction; the balance updates every month. */
   async function Advances() {
-    const [allRows, employees, requests] = await Promise.all([
+    const [allRows, employees, requests, payDay] = await Promise.all([
       advancesOf(ctx.organization.id, null, month),
       prisma.employee.findMany({ where: { organizationId: ctx.organization.id, approvalStatus: "APPROVED", employmentStatus: { not: "EXITED" } }, orderBy: { firstName: "asc" }, select: { id: true, firstName: true, lastName: true } }),
       advanceRequestsWaiting(ctx),
+      salaryPayDay(ctx.organization.id),
     ]);
     const [cy, cm] = today.slice(0, 7).split("-").map(Number);
     const nextMonth = `${cm === 12 ? cy + 1 : cy}-${String(cm === 12 ? 1 : cm + 1).padStart(2, "0")}`;
@@ -450,14 +454,14 @@ export default async function PayrollPage({ searchParams }: PageProps<"/app/payr
                     <p className="font-medium">{r.employee.firstName} {r.employee.lastName ?? ""} · {inr(Number(r.amount))} · {inr(Number(r.monthlyDeduction))} a month</p>
                     <p className="text-xs text-muted">{formatDate(r.createdAt)} · {r.reason}</p>
                     {r.policyProblems.length ? <p className="mt-2 rounded-md bg-warn-bg px-2 py-1 text-xs text-warn">Advance policy: {r.policyProblems.join(" ")}</p> : <p className="mt-2 text-xs text-ok">Meets the advance policy.</p>}
-              <div className="mt-2"><AdvanceDecisionForm action={decideAdvanceRequestAction.bind(null, r.id)} amount={Number(r.amount)} emi={Number(r.monthlyDeduction)} startMonth={nextMonth} minMonth={today.slice(0, 7)} /></div>
+              <div className="mt-2"><AdvanceDecisionForm action={decideAdvanceRequestAction.bind(null, r.id)} amount={Number(r.amount)} emi={Number(r.monthlyDeduction)} startMonth={nextMonth} minMonth={earliestDeductionMonth(today, payDay)} /></div>
                   </li>
                 ))}
               </ul>
             )}
           </Card>
           <Card title="Record an advance">
-            <AdvanceForm action={addAdvanceAction} employees={employees.map((e) => ({ value: e.id, label: `${e.firstName} ${e.lastName ?? ""}`.trim() }))} today={today} month={month} />
+            <AdvanceForm action={addAdvanceAction} employees={employees.map((e) => ({ value: e.id, label: `${e.firstName} ${e.lastName ?? ""}`.trim() }))} today={today} month={month} payDay={payDay} />
           </Card>
         </div>
       </div>

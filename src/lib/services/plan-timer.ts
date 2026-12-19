@@ -10,7 +10,7 @@ import { billState, needsAction } from "@/lib/domain/utility-bills";
 import type { AppContext } from "@/lib/session";
 import { carryCandidates } from "./daily-plans";
 import { getPolicy, plansApplyTo, ruleSubjects } from "./office-rules";
-import { loadTaskForCtx, performTaskAction, taskActionsFor } from "./tasks";
+import { clientTeamTasks, loadTaskForCtx, performTaskAction, taskActionsFor } from "./tasks";
 
 // The to-do list (client feedback, 17 Nov 2026): every line of today's morning plan — and every open
 // task given to the person, added to the plan by itself — has Start / Stop. Stop writes the timed
@@ -56,8 +56,8 @@ export async function syncTodosOfFirm(organizationId: string, tz: string): Promi
 }
 
 /**
- * Today's to-do list fills itself (client, 12 Dec 2026): the person's open tasks — compliance tasks from the
- * rules included —, every utility bill they must pay (Maker, or Owner when there is no Maker) once its internal
+ * Today's to-do list fills itself (client, 12 Dec 2026): the person's open tasks, the open compliance tasks of every
+ * client they are on the team of or check / review (18 Dec 2026, S.No. 196: Junior, Mid-level and Senior alike), every utility bill they must pay (Maker, or Owner when there is no Maker) once its internal
  * due date has come, until it is paid, and, once per day, the lines left unfinished on their last day. Each is
  * added once; lines typed by hand stay as they are. Nothing is added after the EOD report is filed.
  */
@@ -70,10 +70,11 @@ export async function syncTodo({ organizationId, tz, employeeId }: TodoOwner): P
     OR: [{ assignments: { some: { employeeId, removedAt: null } } }, { makerEmployeeId: employeeId }],
     AND: [{ OR: [{ startAt: null }, { startAt: { lt: endOfDay } }] }],
   } satisfies Prisma.TaskWhereInput;
+  const team = { ...mine, OR: [...mine.OR, { checkerEmployeeId: employeeId }, { reviewerEmployeeId: employeeId }, clientTeamTasks(employeeId, day)] } satisfies Prisma.TaskWhereInput;
   const orderBy = [{ isAsap: "desc" }, { dueAt: { sort: "asc", nulls: "last" } }] satisfies Prisma.TaskOrderByWithRelationInput[];
   const [ordinary, compliance, bills, existing] = await Promise.all([
     prisma.task.findMany({ where: { ...mine, complianceEntry: null }, orderBy, take: MAX_TASK_LINES, select: taskSelect }),
-    prisma.task.findMany({ where: { ...mine, complianceEntry: { isNot: null } }, orderBy, take: MAX_COMPLIANCE_LINES, select: taskSelect }),
+    prisma.task.findMany({ where: { ...team, complianceEntry: { isNot: null } }, orderBy, take: MAX_COMPLIANCE_LINES, select: taskSelect }),
     prisma.utilityBill.findMany({
       where: { organizationId, isActive: true, nextDueDate: { not: null, lte: addDays(day, 60) }, OR: [{ makerId: employeeId }, { makerId: null, ownerId: employeeId }] },
       select: { id: true, name: true, nextDueDate: true, leadDays: true },
@@ -232,7 +233,7 @@ export async function stopTodo(ctx: AppContext, itemId: string, done: boolean): 
   const minutes = await stopRunning(ctx, item, done);
   let extra = "";
   if (done) {
-    await prisma.dailyPlanItem.update({ where: { id: item.id }, data: { status: "DONE", reason: null } });
+    await prisma.dailyPlanItem.update({ where: { id: item.id }, data: { status: "DONE", reason: null, pendingWith: null } });
     // The day's one entry for this line is now finished work.
     await prisma.timesheetEntry.updateMany({
       where: { employeeId: ctx.employee!.id, workDate: item.plan.planDate, typeOfWork: TIMER_WORK, status: { not: "REVIEWED" }, ...(item.taskId ? { taskId: item.taskId } : { taskId: null, clientId: item.clientId, workDetails: `${item.task} — timed from the to-do list` }) },

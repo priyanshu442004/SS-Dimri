@@ -162,7 +162,7 @@ export function ConveyancePayrollForm({ action, amount, rejected }: { action: Ac
 }
 
 /** Record an advance and its monthly deduction; the months to recover it are shown as you type. */
-export function AdvanceForm({ action, employees, today, month }: { action: Act; employees: { value: string; label: string }[]; today: string; month: string }) {
+export function AdvanceForm({ action, employees, today, month, payDay = 10 }: { action: Act; employees: { value: string; label: string }[]; today: string; month: string; payDay?: number }) {
   const [amount, setAmount] = useState("");
   const [emi, setEmi] = useState("");
   const months = Number(amount) > 0 && Number(emi) > 0 ? Math.ceil(Number(amount) / Number(emi)) : 0;
@@ -173,7 +173,7 @@ export function AdvanceForm({ action, employees, today, month }: { action: Act; 
         <TextField label="Given on" name="givenOn" type="date" required defaultValue={today} />
         <TextField label="Advance amount (₹)" name="amount" type="number" min={1} required value={amount} onChange={(e) => setAmount(e.target.value)} />
         <TextField label="Deduct every month (₹)" name="monthlyDeduction" type="number" min={1} required value={emi} onChange={(e) => setEmi(e.target.value)} hint={months ? `Recovered in ${months} month${months === 1 ? "" : "s"}` : undefined} />
-        <TextField label="First month to deduct" name="startMonth" type="month" required defaultValue={month} />
+        <TextField label="Deduct in salary of (first month)" name="startMonth" type="month" required defaultValue={month} hint={`Last month's salary can be chosen until it is paid on the ${payDay}th`} />
         <TextField label="Note" name="note" placeholder="e.g. medical advance" />
       </div>
       <SubmitButton>Record advance</SubmitButton>
@@ -230,7 +230,7 @@ export function AdvanceDecisionForm({ action, amount, emi, startMonth, minMonth 
       <div className="grid gap-2 sm:grid-cols-3">
         <TextField label="Amount (₹)" name="amount" type="number" min={1} defaultValue={String(amount)} />
         <TextField label="Per month (₹)" name="monthlyDeduction" type="number" min={1} defaultValue={String(emi)} />
-        <TextField label="First month to deduct" name="startMonth" type="month" min={minMonth} defaultValue={startMonth} />
+        <TextField label="Deduct in salary of (first month)" name="startMonth" type="month" min={minMonth} defaultValue={startMonth} />
       </div>
       <TextField label="Note (optional)" name="note" />
       <div className="flex gap-2">

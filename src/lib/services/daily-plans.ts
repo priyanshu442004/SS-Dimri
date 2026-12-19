@@ -31,6 +31,8 @@ const lineSchema = z.object({
   carriedFromId: z.uuid().optional().nullable(),
   status: z.enum(["DONE", "PENDING", "CARRIED_FORWARD"]).optional().nullable(),
   reason: z.string().trim().max(1000).optional().nullable(),
+  /** Who a line not done waits for: the client (it goes on the Client Pending Report) or our own team. */
+  pendingWith: z.enum(["CLIENT", "TEAM"]).optional().nullable(),
   priority: z.enum(PLAN_PRIORITY_KEYS).optional().nullable(),
 });
 export type PlanLine = z.infer<typeof lineSchema>;
@@ -66,7 +68,7 @@ const include = {
     orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
     // Compliance tasks show their work step, bills their cycle, on the to-do list (client, 8 Dec 2026).
     include: {
-      linkedTask: { select: { workflowCode: true, stageNo: true, status: true, complianceEntry: { select: { id: true, dueDate: true } } } },
+      linkedTask: { select: { workflowCode: true, stageNo: true, status: true, makerEmployeeId: true, checkerEmployeeId: true, maker: { select: { firstName: true } }, complianceEntry: { select: { id: true, dueDate: true } } } },
       utilityBill: { select: { name: true, nextDueDate: true, usualAmount: true } },
     },
   },
@@ -144,7 +146,7 @@ async function writeLines(tx: Prisma.TransactionClient, planId: string, lines: P
       expectedBy: l.expectedBy ? dateOnly(l.expectedBy) : null,
       priority: l.priority ?? null,
       sortOrder: i,
-      ...(mode === "eod" ? { status: l.status ?? null, reason: l.status && l.status !== "DONE" ? l.reason?.trim() || null : null } : {}),
+      ...(mode === "eod" ? { status: l.status ?? null, reason: l.status && l.status !== "DONE" ? l.reason?.trim() || null : null, pendingWith: l.status && l.status !== "DONE" ? l.pendingWith ?? null : null } : {}),
     };
     const id = idOf(l);
     if (id) await tx.dailyPlanItem.update({ where: { id }, data: base });

@@ -6,7 +6,7 @@ import { addDays, dateOnly, formatDate, monthRange, todayDateOnly, toIsoDate } f
 import { can } from "@/lib/permissions";
 import type { AppContext } from "@/lib/session";
 import { NO_EMPLOYEE } from "@/lib/ids";
-import { advanceInMonth, advanceLimit, advancePolicyProblems, serviceMonths, type AdvancePolicy, type AdvanceTerms } from "@/lib/domain/advance";
+import { advanceInMonth, advanceLimit, advancePolicyProblems, earliestDeductionMonth, serviceMonths, type AdvancePolicy, type AdvanceTerms } from "@/lib/domain/advance";
 import { monthlyAmount } from "@/lib/domain/payroll";
 export { advanceInMonth };
 import { audit } from "./audit";
@@ -257,7 +257,10 @@ export async function addAdvance(ctx: AppContext, v: z.infer<typeof advanceSchem
   const emp = await prisma.employee.findFirst({ where: { id: v.employeeId, organizationId: ctx.organization.id }, select: { id: true, firstName: true } });
   if (!emp) throw new BusinessRuleError("Team member not found.");
   if (v.monthlyDeduction > v.amount) throw new BusinessRuleError("The monthly deduction cannot be more than the advance.");
-  if (v.startMonth < v.givenOn.slice(0, 7)) throw new BusinessRuleError("Deductions cannot start before the month the advance was given.");
+  // Last month's salary is still open until its pay day (tracker S.No. 191): an advance given on 2 Dec may come off November's salary.
+  const payDay = await salaryPayDay(ctx.organization.id);
+  const earliest = earliestDeductionMonth(v.givenOn, payDay);
+  if (v.startMonth < earliest) throw new BusinessRuleError(earliest < v.givenOn.slice(0, 7) ? `The earliest salary it can be deducted from is ${monthLabel(earliest)} (that salary is paid on the ${payDay}th).` : `Deductions cannot start before ${monthLabel(earliest)}: last month's salary was released on the ${payDay}th.`);
   await prisma.$transaction(async (tx) => {
     const a = await tx.employeeAdvance.create({
       data: { organizationId: ctx.organization.id, employeeId: emp.id, givenOn: dateOnly(v.givenOn), amount: v.amount, monthlyDeduction: v.monthlyDeduction, startMonth: v.startMonth, note: v.note, createdById: ctx.user.id },
@@ -400,7 +403,8 @@ export async function decideAdvanceRequest(ctx: AppContext, id: string, v: z.inf
     const problems = advancePolicyProblems(st.policy, { amount, monthlyDeduction: emi, monthlySalary: st.monthlySalary, serviceMonths: st.serviceMonths, openBalance: st.openBalance });
     if (problems.length) throw new BusinessRuleError(`These figures are not as per the advance policy (Settings → Leave & timing): ${problems.join(" ")}`);
   }
-  if (approve && startMonth < today.slice(0, 7)) throw new BusinessRuleError("Deductions cannot start before this month.");
+  const earliest = earliestDeductionMonth(today, await salaryPayDay(ctx.organization.id));
+  if (approve && startMonth < earliest) throw new BusinessRuleError(`Deductions cannot start before ${monthLabel(earliest)} (that salary is already released).`);
   await prisma.$transaction(async (tx) => {
     let advanceId: string | null = null;
     if (approve) {
@@ -438,3 +442,9 @@ export async function advanceRequestsWaiting(ctx: AppContext) {
 
 export const monthLabel = (m: string) => new Date(`${m}-01T00:00:00Z`).toLocaleDateString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" });
 export const isoMonth = (d: Date) => toIsoDate(d).slice(0, 7);
+
+/** Day of the month salaries are paid (Settings → payroll), 10 by default. */
+export async function salaryPayDay(organizationId: string): Promise<number> {
+  const p = await prisma.attendancePolicy.findUnique({ where: { organizationId }, select: { salaryPayDay: true } });
+  return p?.salaryPayDay ?? 10;
+}

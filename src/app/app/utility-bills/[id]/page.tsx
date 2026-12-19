@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Receipt } from "lucide-react";
 import { requireCapability } from "@/lib/session";
@@ -31,8 +30,7 @@ export default async function UtilityBillPage({ params }: { params: Promise<{ id
   return (
     <>
       <PageHeader icon={<Receipt />} title={bill.name}
-        description={[bill.provider, bill.accountNumber && `A/c / consumer no. ${bill.accountNumber}`, bill.location].filter(Boolean).join(" · ") || "Utility bill"}
-        actions={<Link href="/app/utility-bills" className="text-sm text-muted hover:text-ink">← All bills</Link>} />
+        description={[bill.provider, bill.accountNumber && `A/c / consumer no. ${bill.accountNumber}`, bill.location].filter(Boolean).join(" · ") || "Utility bill"} />
       {myRoles && <p className="mb-4 text-sm text-muted">You are the <strong className="text-ink">{myRoles}</strong> of this bill.</p>}
       {!bill.isActive && <div className="mb-4"><Notice tone="info">This bill is stopped: no reminders.{manage && " Restart it below."}</Notice></div>}
       {bill.isActive && bill.state === "OVERDUE" && <div className="mb-4"><Notice tone="danger">Overdue by {bill.overdueDays} day{bill.overdueDays === 1 ? "" : "s"} — the last date was {formatDate(bill.nextDueDate)}. The Maker, Checker and Owner are reminded every day until it is marked paid.</Notice></div>}

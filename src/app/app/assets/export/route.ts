@@ -22,8 +22,8 @@ export async function GET(request: Request) {
   const history = rows.flatMap((a) => a.issues.map((i) => [a.code, a.description, name(i.employee), i.issuedOn, cond(i.issueCondition), i.returnedOn, cond(i.returnCondition), i.notes ?? ""]));
   const spares = rows.flatMap((a) => a.spareParts.map((p) => [a.code, a.description, p.name, p.issuedOn]));
   return xlsxResponse(`fixed-assets-${today}.xlsx`, [
-    { name: "Register", title: `${ctx.organization.tradeName} – Fixed Assets Register · ${today}`, rows: [["Asset code", "Description", "Category", "Serial no.", "Purchase date", "Vendor", "Cost", "Location", "Condition", "Status", "Issued to", "Issued on", "Notes"], ...register] },
-    { name: "Issue history", title: `${ctx.organization.tradeName} – Asset issue / return history`, rows: [["Asset code", "Description", "Employee", "Issued (out)", "Condition at issue", "Returned (in)", "Condition at return", "Notes"], ...history] },
+    { name: "Register", title: `${ctx.organization.tradeName} – Fixed Assets Register · ${today}`, rows: [["Asset code", "Description", "Category", "Serial no.", "Purchase date", "Vendor", "Cost", "Location", "Condition", "Status", "Allocated to", "Allocated on", "Notes"], ...register] },
+    { name: "Issue history", title: `${ctx.organization.tradeName} – Asset issue / return history`, rows: [["Asset code", "Description", "Allocated to", "Allocated on (out)", "Condition at issue", "Returned (in)", "Condition at return", "Notes"], ...history] },
     { name: "Spare parts", title: `${ctx.organization.tradeName} – Spare parts`, rows: [["Asset code", "Description", "Spare part", "Issue date"], ...spares] },
   ]);
 }

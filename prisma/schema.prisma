@@ -535,6 +535,7 @@ model User {
   decidedConveyance         ConveyanceClaim[]        @relation("ConveyanceDecidedBy")
   advancesGiven             EmployeeAdvance[]        @relation("AdvanceCreatedBy")
   advanceRequestsDecided    AdvanceRequest[]         @relation("AdvanceRequestDecidedBy")
+  resignationsDecided       Resignation[]            @relation("ResignationDecidedBy")
   handoversCreated          ResponsibilityHandover[] @relation("HandoverCreatedBy")
   recordedAttendance        AttendanceRecord[]       @relation("AttendanceRecordedBy")
   createdPendingItems       PendingItem[]
@@ -751,6 +752,7 @@ model Organization {
   conveyanceClaims       ConveyanceClaim[]
   employeeAdvances       EmployeeAdvance[]
   advanceRequests        AdvanceRequest[]
+  resignations           Resignation[]
   handovers              ResponsibilityHandover[]
   notifications          Notification[]
   followUps              FollowUp[]
@@ -1422,6 +1424,7 @@ model Employee {
   conveyanceClaims    ConveyanceClaim[]
   advances            EmployeeAdvance[]
   advanceRequests     AdvanceRequest[]
+  resignations        Resignation[]
   handoversFrom       ResponsibilityHandover[]     @relation("HandoverFrom")
   handoversTo         ResponsibilityHandover[]     @relation("HandoverTo")
   memos               EmployeeMemo[]               @relation("MemoEmployee")
@@ -2046,16 +2049,22 @@ model AttendanceRecord {
   /// Attendance location (tracker S.No. 176, geofence 8 Dec 2026): map location at lunch, and for mark-in /
   /// mark-out the distance (metres) to the place chosen (office or the client's location) and whether it was
   /// inside its range ("IN" / "OUT"; null = no location set for that place, nothing to check).
-  lunchOutLatitude    Decimal?      @map("lunch_out_latitude") @db.Decimal(9, 6)
-  lunchOutLongitude   Decimal?      @map("lunch_out_longitude") @db.Decimal(9, 6)
-  lunchInLatitude     Decimal?      @map("lunch_in_latitude") @db.Decimal(9, 6)
-  lunchInLongitude    Decimal?      @map("lunch_in_longitude") @db.Decimal(9, 6)
-  timeInDistanceM     Int?          @map("time_in_distance_m")
-  timeInFence         String?       @map("time_in_fence") @db.VarChar(4)
-  timeInPlaceName     String?       @map("time_in_place_name")
-  timeOutDistanceM    Int?          @map("time_out_distance_m")
-  timeOutFence        String?       @map("time_out_fence") @db.VarChar(4)
-  timeOutPlaceName    String?       @map("time_out_place_name")
+  lunchOutLatitude  Decimal? @map("lunch_out_latitude") @db.Decimal(9, 6)
+  lunchOutLongitude Decimal? @map("lunch_out_longitude") @db.Decimal(9, 6)
+  lunchInLatitude   Decimal? @map("lunch_in_latitude") @db.Decimal(9, 6)
+  lunchInLongitude  Decimal? @map("lunch_in_longitude") @db.Decimal(9, 6)
+  timeInDistanceM   Int?     @map("time_in_distance_m")
+  timeInFence       String?  @map("time_in_fence") @db.VarChar(4)
+  timeInPlaceName   String?  @map("time_in_place_name")
+  timeOutDistanceM  Int?     @map("time_out_distance_m")
+  timeOutFence      String?  @map("time_out_fence") @db.VarChar(4)
+  timeOutPlaceName  String?  @map("time_out_place_name")
+  /// Street address of each mark's map location (tracker S.No. 194, 18 Dec 2026), filled in after the mark from
+  /// the coordinates (OpenStreetMap reverse lookup, cached in geo_addresses).
+  timeInAddress     String?  @map("time_in_address") @db.Text
+  lunchOutAddress   String?  @map("lunch_out_address") @db.Text
+  lunchInAddress    String?  @map("lunch_in_address") @db.Text
+  timeOutAddress    String?  @map("time_out_address") @db.Text
 
   /// One record per employee per day (corrections update it; see attendance_corrections).
   @@unique([employeeId, attendanceDate])
@@ -2981,6 +2990,9 @@ model ClientVisit {
   startFence     String?   @map("start_fence") @db.VarChar(4)
   endDistanceM   Int?      @map("end_distance_m")
   endFence       String?   @map("end_fence") @db.VarChar(4)
+  /// Street address of the check-in / check-out location (tracker S.No. 194).
+  startAddress   String?   @map("start_address") @db.Text
+  endAddress     String?   @map("end_address") @db.Text
   createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
@@ -3146,29 +3158,29 @@ model AttendanceRequest {
 /// One person's day (sections 2 and 4): morning plan by 10:30, approved or edited by the Team Lead,
 /// then the EOD report (the timesheet) with each line Done / Pending / Carried Forward. Fines are derived.
 model DailyPlan {
-  id              String    @id @default(uuid(7)) @db.Uuid
-  organizationId  String    @map("organization_id") @db.Uuid
-  employeeId      String    @map("employee_id") @db.Uuid
-  planDate        DateTime  @map("plan_date") @db.Date
-  planSubmittedAt DateTime? @map("plan_submitted_at") @db.Timestamptz(3)
-  approvedById    String?   @map("approved_by_id") @db.Uuid
-  approvedAt      DateTime? @map("approved_at") @db.Timestamptz(3)
+  id                 String    @id @default(uuid(7)) @db.Uuid
+  organizationId     String    @map("organization_id") @db.Uuid
+  employeeId         String    @map("employee_id") @db.Uuid
+  planDate           DateTime  @map("plan_date") @db.Date
+  planSubmittedAt    DateTime? @map("plan_submitted_at") @db.Timestamptz(3)
+  approvedById       String?   @map("approved_by_id") @db.Uuid
+  approvedAt         DateTime? @map("approved_at") @db.Timestamptz(3)
   /// The Team Lead changed the plan (shown to the person).
-  leadEditedAt    DateTime? @map("lead_edited_at") @db.Timestamptz(3)
-  eodSubmittedAt  DateTime? @map("eod_submitted_at") @db.Timestamptz(3)
-  eodNote         String?   @map("eod_note") @db.Text
+  leadEditedAt       DateTime? @map("lead_edited_at") @db.Timestamptz(3)
+  eodSubmittedAt     DateTime? @map("eod_submitted_at") @db.Timestamptz(3)
+  eodNote            String?   @map("eod_note") @db.Text
   /// Team Lead escalated a missing EOD (section 2: the next day, immediately).
-  escalatedAt     DateTime? @map("escalated_at") @db.Timestamptz(3)
-  escalatedById   String?   @map("escalated_by_id") @db.Uuid
+  escalatedAt        DateTime? @map("escalated_at") @db.Timestamptz(3)
+  escalatedById      String?   @map("escalated_by_id") @db.Uuid
   /// One-time automatic flags to the Team Lead (section 2 auto-flags).
-  planFlaggedAt   DateTime? @map("plan_flagged_at") @db.Timestamptz(3)
-  eodFlaggedAt    DateTime? @map("eod_flagged_at") @db.Timestamptz(3)
+  planFlaggedAt      DateTime? @map("plan_flagged_at") @db.Timestamptz(3)
+  eodFlaggedAt       DateTime? @map("eod_flagged_at") @db.Timestamptz(3)
   /// One-time reminder to the approver: plan sent but not approved by the set time (tracker S.No. 175).
   approvalRemindedAt DateTime? @map("approval_reminded_at") @db.Timestamptz(3)
   /// When the last working day's unfinished lines were added to this plan (once; a removed line stays away).
-  carriedAt       DateTime? @map("carried_at") @db.Timestamptz(3)
-  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  carriedAt          DateTime? @map("carried_at") @db.Timestamptz(3)
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   employee     Employee        @relation(fields: [employeeId], references: [id], onDelete: Cascade)
@@ -3209,6 +3221,9 @@ model DailyPlanItem {
   utilityBillId String?         @map("utility_bill_id") @db.Uuid
   /// The cycle's last date to pay: the line is for that cycle only (marking it paid closes the line).
   billDueDate   DateTime?       @map("bill_due_date") @db.Date
+  /// Pending line of the EOD report (tracker S.No. 197): CLIENT = waiting for the client (documents, data,
+  /// payment, approval), TEAM = with our own team. Feeds the Client pending report.
+  pendingWith   String?         @map("pending_with") @db.VarChar(8)
   createdAt     DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt     DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -3974,4 +3989,44 @@ model GeofencePass {
   @@index([organizationId, status])
   @@index([employeeId, passDate])
   @@map("geofence_passes")
+}
+
+/// Resignation applied from the ERP (tracker S.No. 190, 18 Dec 2026). Administrators approve it (and may change
+/// the last working day); the person becomes an Ex-Employee after the last working day, and the acceptance /
+/// relieving letter is printed on the letterhead from these values.
+model Resignation {
+  id             String    @id @default(uuid(7)) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  employeeId     String    @map("employee_id") @db.Uuid
+  resignedOn     DateTime  @map("resigned_on") @db.Date
+  lastWorkingDay DateTime  @map("last_working_day") @db.Date
+  reason         String    @db.Text
+  /// PENDING, APPROVED, REJECTED or WITHDRAWN.
+  status         String    @default("PENDING") @db.VarChar(12)
+  decidedById    String?   @map("decided_by_id") @db.Uuid
+  decidedAt      DateTime? @map("decided_at") @db.Timestamptz(3)
+  decisionNote   String?   @map("decision_note") @db.Text
+  /// Set when the person was moved to Ex-Employees (on approval if the day has passed, else the day after it).
+  exitedAt       DateTime? @map("exited_at") @db.Timestamptz(3)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  employee     Employee     @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  decidedBy    User?        @relation("ResignationDecidedBy", fields: [decidedById], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, status])
+  @@index([employeeId])
+  @@map("resignations")
+}
+
+/// Reverse-lookup cache (tracker S.No. 194): coordinates rounded to 4 decimals (about 11 m) → street address.
+model GeoAddress {
+  latKey    Decimal  @map("lat_key") @db.Decimal(8, 4)
+  lngKey    Decimal  @map("lng_key") @db.Decimal(8, 4)
+  address   String   @db.Text
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@id([latKey, lngKey])
+  @@map("geo_addresses")
 }

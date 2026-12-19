@@ -668,16 +668,7 @@ test("team member: attendance with location, timesheet, pending item and day rep
   await page.getByLabel("What we asked").fill("September purchase invoices");
   await page.getByRole("button", { name: "Add pending item" }).click();
   await expect(page.getByText("Pending item added.")).toBeVisible();
-
-  await page.goto("/app/day-reports");
-  await expect(page.getByLabel("Work completed")).toHaveValue(/Bank Statement Posting/);
-  await page.getByLabel("Kamal Rawat — Senior").check();
-  await page.getByRole("button", { name: "Send report" }).click();
-  await page.waitForURL(/\/app\/day-reports\/[0-9a-f-]+$/);
-  dayReportUrl = page.url();
 });
-
-let dayReportUrl = "";
 
 test("senior returns a timesheet entry, the team member corrects it, and the senior reviews it with history", async ({ browser }) => {
   const seniorPage = await (await browser.newContext()).newPage();
@@ -720,15 +711,6 @@ test("senior returns a timesheet entry, the team member corrects it, and the sen
   await expect(seniorPage.getByText("Marked as reviewed.")).toBeVisible();
   await seniorPage.reload();
   await expect(seniorPage.getByRole("button", { name: "Checked – OK" })).toHaveCount(0);
-
-  // The day report recipient reviews it with a remark; the reporter sees the remark.
-  await seniorPage.goto(dayReportUrl);
-  await seniorPage.getByLabel("Review remark (optional)").fill("Good progress. Chase the invoices tomorrow.");
-  await seniorPage.getByRole("button", { name: "Mark reviewed" }).click();
-  await expect(seniorPage.getByText(/^Review recorded/)).toBeVisible();
-  await staffPage.goto(dayReportUrl);
-  await expect(staffPage.getByText(/Chase the invoices tomorrow/)).toBeVisible();
-  await expect(staffPage.getByRole("heading", { name: "Related work records" })).toBeVisible();
 });
 
 test("client report shows team-wise hours and pending items from source records", async ({ page }) => {
@@ -1471,9 +1453,6 @@ test("round 2: workflow tracker ↔ daily log, client pending report, compliance
   await sonu.goto("/app/timesheet?tab=mine");
   await expect(sonu.getByText(`Reconcile ITC ${tag}`)).toBeVisible();
   await expect(sonu.getByText(`October bank statement ${tag}`)).toBeVisible();
-  await sonu.goto("/app/timesheet?tab=day");
-  await expect(sonu.getByRole("heading", { name: "DAILY WORK REPORT" })).toBeVisible();
-  await expect(sonu.getByRole("cell", { name: "GST Work" }).first()).toBeVisible();
   await sonu.context().close();
 
   await page.goto(`/app/timesheet?tab=tracker&client=${encodeURIComponent(clientName)}`);

@@ -81,3 +81,15 @@ export function serviceMonths(joined: Date | null, today: Date): number | null {
   if (today.getUTCDate() < joined.getUTCDate()) m--;
   return Math.max(0, m);
 }
+
+const prevMonth = (m: string) => { const [y, mo] = m.split("-").map(Number); return mo === 1 ? `${y - 1}-12` : `${y}-${String(mo - 1).padStart(2, "0")}`; };
+
+/**
+ * The earliest salary month an advance may be deducted from (tracker S.No. 191, 18 Dec 2026): a month's salary is
+ * still open until it is released on the salary pay day of the next month — e.g. an advance taken on 2 Dec
+ * can still come off November's salary, paid on 10 Dec; from 11 Dec the earliest is December.
+ */
+export function earliestDeductionMonth(dayIso: string, payDay: number): string {
+  const month = dayIso.slice(0, 7);
+  return Number(dayIso.slice(8, 10)) <= Math.max(1, Math.min(28, payDay || 10)) ? prevMonth(month) : month;
+}

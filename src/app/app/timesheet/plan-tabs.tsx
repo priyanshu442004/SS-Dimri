@@ -5,7 +5,8 @@ import type { AppContext } from "@/lib/session";
 import { addDays, dateOnly, formatDate, formatDateTime, formatTime, isoDateInTz, minutesToHhmm, toIsoDate } from "@/lib/dates";
 import { ownWorkClientOptions, visibleClientOptions } from "@/lib/services/lookups";
 import { dayView, finesForMonth, teamPlans, toEscalate, type PlanWithItems } from "@/lib/services/daily-plans";
-import { getPolicy, leadsOf, plansApplyTo, reporteeIds } from "@/lib/services/office-rules";
+import { penaltiesHref } from "@/lib/domain/penalties";
+import { getPolicy, leadNamesOf, leadsOf, plansApplyTo, reporteeIds } from "@/lib/services/office-rules";
 import { PLAN_PRIORITIES, sortByPriority, type EodState, type PlanPriority } from "@/lib/domain/daily-plan";
 import { ActionButton } from "@/components/action-button";
 import { Badge, Card, EmptyState, Notice, Stat, Table, Td, Th } from "@/components/ui";
@@ -48,8 +49,8 @@ function todoGroups<T extends PlanWithItems["items"][number]>(items: T[]) {
   }
   return [...groups].map(([key, list]) => ({
     key, items: list, title: list[0].task,
-    done: list.filter((i) => i.status === "DONE").length,
-    open: list.filter((i) => i.status !== "DONE" && !i.startedAt).map((i) => i.id),
+    done: list.filter(isDone).length,
+    open: list.filter((i) => !isDone(i) && !i.startedAt).map((i) => i.id),
     due: list.map((i) => i.expectedBy).filter((d): d is Date => !!d).sort((x, y) => x.getTime() - y.getTime())[0] ?? null,
   }));
 }
@@ -57,18 +58,24 @@ function todoGroups<T extends PlanWithItems["items"][number]>(items: T[]) {
 const FINISHED_TASK = ["PENDING_REVIEW", "COMPLETED"];
 
 /** Lines of the editor. In the EOD report, automatic lines come pre-answered: a task sent for review is Done; one due later is carried forward. */
-const toLines = (plan: PlanWithItems | null, eodOf?: string): EditorLine[] =>
+const toLines = (plan: PlanWithItems | null, eodOf?: string, me?: string): EditorLine[] =>
   (plan?.items ?? []).map((i) => {
     const line: EditorLine = {
       id: i.id, clientId: i.clientId, clientName: i.clientName, task: i.task, expectedBy: i.expectedBy ? toIsoDate(i.expectedBy) : null, priority: i.priority,
-      origin: i.origin, carriedFromId: i.carriedFromId, status: i.status, reason: i.reason, auto: !!i.taskId || !!i.utilityBillId,
+      origin: i.origin, carriedFromId: i.carriedFromId, status: i.status, reason: i.reason, pendingWith: i.pendingWith === "CLIENT" || i.pendingWith === "TEAM" ? i.pendingWith : null, auto: !!i.taskId || !!i.utilityBillId,
     };
     if (!eodOf || i.status || !line.auto) return line;
     if (i.linkedTask && FINISHED_TASK.includes(i.linkedTask.status)) return { ...line, status: "DONE" };
     const due = i.linkedTask?.complianceEntry?.dueDate ?? i.expectedBy;
     if (due && toIsoDate(due) > eodOf) return { ...line, status: "CARRIED_FORWARD", reason: `Not due yet (due ${formatDate(due)})` };
+    // Waiting for the client, or another person's work on a client we share: said for them, and still changeable.
+    if (i.linkedTask?.status === "AWAITING_CLIENT") return { ...line, status: "PENDING", reason: "Waiting for the client", pendingWith: "CLIENT" };
+    if (me && i.linkedTask?.maker && i.linkedTask.makerEmployeeId !== me) return { ...line, status: "PENDING", reason: `With ${i.linkedTask.maker.firstName}`, pendingWith: "TEAM" };
     return line;
   });
+
+/** Finished for everyone who has it: this line is answered Done, or the shared task itself is with the checker or complete. */
+const isDone = (i: PlanWithItems["items"][number]) => i.status === "DONE" || (!!i.linkedTask && FINISHED_TASK.includes(i.linkedTask.status));
 
 function ItemsTable({ plan, withStatus }: { plan: PlanWithItems; withStatus: boolean }) {
   return (
@@ -82,7 +89,7 @@ function ItemsTable({ plan, withStatus }: { plan: PlanWithItems; withStatus: boo
             <Td className="max-w-sm">{i.task}</Td>
             <Td><PriorityBadge p={i.priority} /></Td>
             <Td className="whitespace-nowrap text-xs">{i.expectedBy ? formatDate(i.expectedBy) : "—"}</Td>
-            {withStatus && <><Td>{i.status ? <Badge tone={i.status === "DONE" ? "ok" : "warn"}>{STATUS_LABEL[i.status]}</Badge> : "—"}</Td><Td className="max-w-xs text-xs">{i.reason ?? ""}</Td></>}
+            {withStatus && <><Td>{i.status ? <Badge tone={i.status === "DONE" ? "ok" : "warn"}>{STATUS_LABEL[i.status]}</Badge> : "—"}</Td><Td className="max-w-xs text-xs">{i.status && i.status !== "DONE" && i.pendingWith && <Badge tone={i.pendingWith === "CLIENT" ? "warn" : "neutral"}>{i.pendingWith === "CLIENT" ? "With the client" : "With our team"}</Badge>} {i.reason ?? ""}</Td></>}
           </tr>
         ))}
       </tbody>
@@ -126,21 +133,23 @@ export async function MyPlanTab({ ctx, sp }: { ctx: AppContext; sp: SP }) {
               const bill = i.utilityBillId ? i.utilityBill : null;
               const billPaid = !!i.utilityBillId && (i.status === "DONE" || !bill || !i.billDueDate || bill.nextDueDate?.getTime() !== i.billDueDate.getTime());
               return (
-              <li key={i.id} className={`flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 ${i.startedAt ? "bg-ok-bg/60" : ""}`}>
+              <li key={i.id} className={`flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 ${i.startedAt || isDone(i) ? "bg-ok-bg/60" : ""}`}>
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium">
                     {i.taskId ? <Link href={`/app/tasks/${i.taskId}`} className="hover:underline">{i.task}</Link> : i.utilityBillId ? <Link href={`/app/utility-bills/${i.utilityBillId}`} className="hover:underline">{i.task}</Link> : i.task}
                     {i.taskId && <span className="ml-1.5 align-middle"><Badge tone={compliance ? "info" : "brand"}>{compliance ? "Compliance" : "Task"}</Badge></span>}
                     {i.utilityBillId && <span className="ml-1.5 align-middle"><Badge tone="info">Utility bill</Badge></span>}
                     {i.priority && i.priority !== "MEDIUM" && <span className="ml-1.5 align-middle"><PriorityBadge p={i.priority} /></span>}
-                    {i.status === "DONE" && <span className="ml-1.5 align-middle"><Badge tone="ok">{i.utilityBillId ? "Paid" : "Done"}</Badge></span>}
+                    {isDone(i) && <span className="ml-1.5 align-middle"><Badge tone="ok">{i.utilityBillId ? "Paid" : "Done"}</Badge></span>}
                   </p>
                   <p className="text-xs text-muted">
                     {i.utilityBillId ? (i.billDueDate ? `Last date ${formatDate(i.billDueDate)}` : "Utility bill") : (i.clientName ?? "Office / Other")}
                     {!i.utilityBillId && i.expectedBy ? ` · expected ${formatDate(i.expectedBy)}` : ""}
                     {steps && <> · <span className="text-ink">{steps.label}</span></>}
+                    {compliance && i.linkedTask?.maker && i.linkedTask.makerEmployeeId !== me && <> · maker {i.linkedTask.maker.firstName}</>}
+                    {i.linkedTask?.status === "PENDING_REVIEW" && i.linkedTask.checkerEmployeeId === me && <> · <Link href="/app/tasks?scope=review&state=all" className="font-medium text-brand-700 hover:underline">waiting for your review</Link></>}
                   </p>
-                  {steps && stepOpen && i.status !== "DONE" && (
+                  {steps && stepOpen && !isDone(i) && (
                     <details className="mt-1.5">
                       <summary className="cursor-pointer text-xs font-medium text-brand-700">Update status (work step)</summary>
                       <div className="mt-2 rounded-md border border-line bg-paper p-3"><PlanStepForm action={setTaskStageAction.bind(null, i.taskId!)} stages={steps.workflow.stages} current={steps.stageNo} /></div>
@@ -162,7 +171,7 @@ export async function MyPlanTab({ ctx, sp }: { ctx: AppContext; sp: SP }) {
                       <ActionButton action={stopTodoAction.bind(null, i.id, false)}><Pause className="size-3.5" aria-hidden /> Pause</ActionButton>
                       {!i.utilityBillId && <ActionButton variant="primary" action={stopTodoAction.bind(null, i.id, true)}><Check className="size-3.5" aria-hidden /> Done</ActionButton>}
                     </>
-                  ) : i.status !== "DONE" && !(i.utilityBillId && billPaid) ? (
+                  ) : !isDone(i) && !(i.utilityBillId && billPaid) ? (
                     <>
                       <ActionButton variant="primary" action={startTodoAction.bind(null, i.id)}><Play className="size-3.5" aria-hidden /> {i.workedMinutes > 0 ? "Resume" : "Start"}</ActionButton>
                       {i.workedMinutes > 0 && !i.utilityBillId && <ActionButton action={stopTodoAction.bind(null, i.id, true)}><Check className="size-3.5" aria-hidden /> Done</ActionButton>}
@@ -185,7 +194,7 @@ export async function MyPlanTab({ ctx, sp }: { ctx: AppContext; sp: SP }) {
       <details open={!submitted && iso === today} className="rounded-xl border border-info/30 bg-info-bg/40 px-4 py-3 text-sm">
         <summary className="cursor-pointer font-semibold text-ink">How the morning plan works — 5 steps</summary>
         <ol className="mt-2 list-decimal space-y-1.5 pl-5 text-ink/90">
-          <li><strong>Every morning, by {v.morningPlanBy}:</strong> under &ldquo;Morning plan&rdquo; below, add each piece of work you will do today — the client, what will be done, and when you expect to finish it. Work not finished yesterday is already carried over at the top. Tasks given to you — compliance tasks included — and utility bills you have to pay are added by themselves.</li>
+          <li><strong>Every morning, by {v.morningPlanBy}:</strong> under &ldquo;Morning plan&rdquo; below, add each piece of work you will do today — the client, what will be done, and when you expect to finish it. Work not finished yesterday is already carried over at the top. Tasks given to you — the compliance tasks of every client you are on the team of, and utility bills you have to pay are added by themselves; a compliance one of you finishes turns green for the whole team.</li>
           <li><strong>Press &ldquo;Send plan to my Team Lead&rdquo;.</strong> Your Team Lead sees it, may edit it and approves it. A plan sent after {v.morningPlanBy} is marked late.</li>
           <li><strong>During the day, use the To-do list:</strong> press <strong>Start</strong> on a line when you begin, <strong>Pause</strong> for a break and <strong>Resume</strong> to carry on. The time goes to your Timesheet by itself — one entry per task for the day — so you do not type it again. <strong>Done</strong> finishes the line (and sends a task for review).</li>
           <li><strong>Before you leave: file the EOD report.</strong> Mark each line Done or Pending (with the reason), and add any work that was not in the plan. Pending lines come back in tomorrow&apos;s plan.</li>
@@ -262,7 +271,7 @@ export async function MyPlanTab({ ctx, sp }: { ctx: AppContext; sp: SP }) {
               ? <>the next working morning (<strong className="text-ink">{formatDate(dateOnly(v.deadlines.nextDay))}</strong>) within <strong className="text-ink">1 hour of marking in</strong></>
               : <>before <strong className="text-ink">{formatDateTime(v.deadlines.fileBy, tz)}</strong> (1 hour after you marked in)</>}; after that a ₹{v.penalty} fine applies.
           </p>
-          <PlanEditor action={saveEodAction.bind(null, iso)} mode="eod" lines={submitted || plan?.items.length ? toLines(plan, iso) : planLines.map((l) => ({ ...l, status: null }))} clients={clients} today={iso} submitLabel="File EOD report" draftLabel="Save draft" note={plan?.eodNote} />
+          <PlanEditor action={saveEodAction.bind(null, iso)} mode="eod" lines={submitted || plan?.items.length ? toLines(plan, iso, me) : planLines.map((l) => ({ ...l, status: null }))} clients={clients} today={iso} submitLabel="File EOD report" draftLabel="Save draft" note={plan?.eodNote} />
         </Card>
       ))}
     </div>
@@ -288,6 +297,8 @@ export async function TeamPlansTab({ ctx, sp }: { ctx: AppContext; sp: SP }) {
     return <EmptyState kind="people" title="Nobody reports to you">Plans and EOD reports appear here for the people who report to you (set on each employee&apos;s record).</EmptyState>;
   }
   const open = typeof sp.open === "string" ? rows.find((r) => r.plan?.id === sp.open) : undefined;
+  // Each person's Team Lead / Manager by name (tracker S.No. 192: the column showed "—" when no plan was sent).
+  const leadNames = await leadNamesOf(rows.map((r) => r.employee.id));
   const base = `/app/timesheet?tab=team-plans${onlyMine ? "" : "&scope=all"}`;
   const dayHref = (d: string) => `${base}&date=${d}`;
   const sent = rows.filter((r) => r.plan?.planSubmittedAt).length;
@@ -327,8 +338,8 @@ export async function TeamPlansTab({ ctx, sp }: { ctx: AppContext; sp: SP }) {
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label="At work" value={atWork} hint={`of ${rows.length} in the team`} />
         <Stat label="Plans sent" value={`${sent} / ${atWork || rows.length}`} hint={`Due by ${policy.row.morningPlanBy}`} tone={sent < atWork ? "warn" : "ok"} />
-        <Stat label="Waiting for your approval" value={waiting} tone={waiting ? "info" : "neutral"} />
-        <Stat label="Your fines this month" value={`₹${myFine?.leadMissed.length ? myFine.leadMissed.length * policy.row.leadPenaltyRupees : 0}`} hint={myFine?.leadMissed.length ? `${myFine.leadMissed.length} missing EOD not escalated` : "Nothing missed"} icon={<IndianRupee />} tone={myFine?.leadMissed.length ? "danger" : "ok"} />
+        <Stat label="Waiting for your approval" value={waiting} tone={waiting ? "info" : "neutral"} href={`/app/exceptions?tab=plans&from=${iso}&to=${iso}`} />
+        <Stat label="Your fines this month" value={`₹${myFine?.leadMissed.length ? myFine.leadMissed.length * policy.row.leadPenaltyRupees : 0}`} hint={myFine?.leadMissed.length ? `${myFine.leadMissed.length} missing EOD not escalated` : "Nothing missed"} icon={<IndianRupee />} tone={myFine?.leadMissed.length ? "danger" : "ok"} href={penaltiesHref({ from: `${iso.slice(0, 7)}-01`, to: iso < today ? iso : today, employee: ctx.employee?.id })} />
       </div>
 
       {open?.plan && (
@@ -347,18 +358,19 @@ export async function TeamPlansTab({ ctx, sp }: { ctx: AppContext; sp: SP }) {
 
       <Card title="Plans & EOD reports" padded={false}>
         {rows.length === 0 ? <p className="p-4 text-sm text-muted">Nobody in this view.</p> : (
-          <Table minWidth={860}>
-            <thead><tr><Th>Team member</Th><Th>Attendance</Th><Th>Morning plan</Th><Th>Team Lead</Th><Th>EOD report</Th><Th /></tr></thead>
+          <Table minWidth={980}>
+            <thead><tr><Th>Team member</Th><Th>Team Lead / Manager</Th><Th>Attendance</Th><Th>Morning plan</Th><Th>Plan approval</Th><Th>EOD report</Th><Th /></tr></thead>
             <tbody>
               {rows.map((r) => (
                 <tr key={r.employee.id}>
                   <Td className="font-medium">{nameOf(r.employee)}</Td>
+                  <Td className="text-xs">{leadNames.get(r.employee.id) || <span className="text-warn">Not set</span>}</Td>
                   <Td className="text-xs">{r.attendance ? r.attendance.replace("_", " ").toLowerCase() : "not marked"}</Td>
                   <Td>{r.plan?.planSubmittedAt ? <><Badge tone={r.planLate ? "warn" : "ok"}>{r.planLate ? "Late" : "On time"} · {formatTime(r.plan.planSubmittedAt, tz)}</Badge><div className="text-xs text-muted">{r.plan.items.length} tasks</div></> : r.worked ? <Badge tone="danger">Missing</Badge> : <span className="text-xs text-muted">—</span>}</Td>
                   <Td>
                     {r.plan?.approvedAt ? <Badge tone="ok">Approved</Badge> : r.plan?.planSubmittedAt && !r.plan.eodSubmittedAt ? (
                       <ActionButton action={approvePlanAction.bind(null, r.plan.id)}>Approve</ActionButton>
-                    ) : "—"}
+                    ) : <span className="text-xs text-muted">{r.plan?.planSubmittedAt ? "—" : "No plan sent"}</span>}
                   </Td>
                   <Td><EodBadge state={r.state} />{r.state === "DUE" && <div className="text-xs text-muted">{r.openUntil > r.fileBy ? "within 1 h of next mark-in" : `by ${formatDateTime(r.fileBy, tz)}`}</div>}{r.plan?.escalatedAt && <div className="text-xs text-muted">Escalated {formatDateTime(r.plan.escalatedAt, tz)}</div>}</Td>
                   <Td>{r.plan?.items.length ? <Link href={`${dayHref(iso)}&open=${r.plan.id}`} className="whitespace-nowrap text-sm font-medium text-brand-700 hover:underline">{r.plan.eodSubmittedAt ? "View EOD" : "Open plan"}</Link> : null}</Td>
@@ -370,7 +382,7 @@ export async function TeamPlansTab({ ctx, sp }: { ctx: AppContext; sp: SP }) {
       </Card>
 
       {memberFines.length > 0 && (
-        <Card title={`EOD fines this month (₹${policy.row.eodPenaltyRupees} each)`} padded={false}>
+        <Card title={`EOD fines this month (₹${policy.row.eodPenaltyRupees} each)`} padded={false} actions={<Link href={penaltiesHref({ from: `${iso.slice(0, 7)}-01`, to: today, kind: "EOD" })} className="text-xs font-medium text-brand-700 hover:underline">All penalties</Link>}>
           <Table minWidth={480}>
             <thead><tr><Th>Team member</Th><Th>Days not filed in time</Th><Th>Fine</Th></tr></thead>
             <tbody>

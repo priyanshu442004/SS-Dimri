@@ -5,7 +5,7 @@ import { ArrowDownUp, Plus, Trash2 } from "lucide-react";
 import { ActionForm, inputCls, SubmitButton, type FormState } from "@/components/form";
 import { SuggestInput } from "@/components/suggest-input";
 import { Badge } from "@/components/ui";
-import { AutoLines } from "./plan-auto-lines";
+import { AutoLines, PendingWith } from "./plan-auto-lines";
 
 type Act = (p: FormState, fd: FormData) => Promise<FormState>;
 export type PlanStatus = "DONE" | "PENDING" | "CARRIED_FORWARD";
@@ -24,6 +24,8 @@ export type EditorLine = {
   carriedFromId?: string | null;
   status?: Status | null;
   reason?: string | null;
+  /** What a line not done waits for: the client or our team (null = not said). */
+  pendingWith?: "CLIENT" | "TEAM" | null;
   /** Shown only: where an old-work line came from. */
   note?: string | null;
   /** A task or bill that joined the plan by itself: shown grouped, not edited here. */
@@ -135,9 +137,12 @@ export function PlanEditor({ action, mode, lines: initial, clients, today, submi
                   </div>
                 </fieldset>
                 {l.status && l.status !== "DONE" && (
-                  <label className="text-xs font-medium">Reason it is not done
+                  <div className="flex flex-wrap items-end gap-2">
+                  <PendingWith value={l.pendingWith} onChange={(v) => update(l._k, { pendingWith: v })} label={`Pending with, line ${i + 1}`} />
+                  <label className="min-w-48 flex-1 text-xs font-medium">Reason it is not done
                     <input value={l.reason ?? ""} onChange={(e) => update(l._k, { reason: e.target.value })} placeholder="e.g. waiting for bank statement from client" className={`${inputCls} mt-1`} required />
                   </label>
+                  </div>
                 )}
               </div>
             )}

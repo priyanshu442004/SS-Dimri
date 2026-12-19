@@ -1,3 +1,5 @@
+import { after } from "next/server";
+import { fillMissingAddresses } from "@/lib/services/geocode";
 import { BirthdaysOnLanding } from "../birthdays-this-week";
 import { staffSuggestions } from "@/lib/services/suggest";
 import { SearchBox } from "@/components/suggest-input";
@@ -51,6 +53,8 @@ const nameOf = (e: { firstName: string; lastName: string | null }) => `${e.first
 export default async function AttendancePage({ searchParams }: PageProps<"/app/attendance">) {
   const ctx = await requireCapability("attendance.mark_own");
   const sp = await searchParams;
+  // Street addresses of recent map points still without one (tracker S.No. 194), after the page is sent.
+  after(() => fillMissingAddresses(ctx.organization.id, 15).then(() => undefined, () => undefined));
   const viewAll = can(ctx, "attendance.view_all");
   const firmAttendance = seesFirm(ctx, "attendance.view_all");
   // Team Lead = the person others report to (or an administrator, for everyone).
@@ -586,7 +590,7 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
       prisma.clientVisit.findMany({
         where: { organizationId: ctx.organization.id, visitDate: { gte: dateOnly(f.from), lte: dateOnly(f.to) } },
         orderBy: { startedAt: "asc" },
-        select: { employeeId: true, visitDate: true, placeName: true, startedAt: true, endedAt: true, startFence: true, startDistanceM: true, startLatitude: true, startLongitude: true, endFence: true, endDistanceM: true, endLatitude: true, endLongitude: true },
+        select: { employeeId: true, visitDate: true, placeName: true, startedAt: true, endedAt: true, startFence: true, startDistanceM: true, startLatitude: true, startLongitude: true, startAddress: true, endFence: true, endDistanceM: true, endLatitude: true, endLongitude: true, endAddress: true },
       }),
     ]);
     const visitsBy = new Map<string, typeof visitGroups>();
@@ -715,7 +719,7 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
                       <Td className="text-xs">
                         {stops.length === 0 ? "—" : (
                           <ul className="space-y-0.5">
-                            {stops.map((v, i) => <li key={i}><span className="font-medium text-ink">{v.placeName}</span> <span className="text-muted">{formatTime(v.startedAt, tz)}</span> <VisitFence fence={v.startFence} distanceM={v.startDistanceM} lat={v.startLatitude} lng={v.startLongitude} /> <span className="text-muted">– {v.endedAt ? formatTime(v.endedAt, tz) : "now"}</span>{v.endedAt && <> <VisitFence fence={v.endFence} distanceM={v.endDistanceM} lat={v.endLatitude} lng={v.endLongitude} /></>}</li>)}
+                            {stops.map((v, i) => <li key={i}><span className="font-medium text-ink">{v.placeName}</span> <span className="text-muted">{formatTime(v.startedAt, tz)}</span> <VisitFence fence={v.startFence} distanceM={v.startDistanceM} lat={v.startLatitude} lng={v.startLongitude} address={v.startAddress} /> <span className="text-muted">– {v.endedAt ? formatTime(v.endedAt, tz) : "now"}</span>{v.endedAt && <> <VisitFence fence={v.endFence} distanceM={v.endDistanceM} lat={v.endLatitude} lng={v.endLongitude} address={v.endAddress} /></>}</li>)}
                           </ul>
                         )}
                       </Td>

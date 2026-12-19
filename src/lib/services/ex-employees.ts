@@ -34,6 +34,20 @@ export async function moveToExEmployee(ctx: AppContext, employeeId: string, v: z
   if (e.employmentStatus === "EXITED") throw new BusinessRuleError("This person is already an Ex-Employee.");
   const last = dateOnly(v.exitDate);
   if (e.dateOfJoining && last < e.dateOfJoining) throw new BusinessRuleError(`The last working day cannot be before the date of joining (${formatDate(e.dateOfJoining)}).`);
+  return performExit(ctx.organization.id, ctx.user.id, e, v);
+}
+
+/**
+ * The exit itself, also run without a signed-in person: an approved resignation whose last working day has
+ * passed (tracker S.No. 190) is completed by the cron with the approver as the actor.
+ */
+export async function performExit(
+  organizationId: string,
+  actorUserId: string | null,
+  e: { id: string; firstName: string; lastName: string | null; membership: { id: string; userId: string } | null },
+  v: z.infer<typeof exitSchema>,
+) {
+  const last = dateOnly(v.exitDate);
   const ended = await prisma.$transaction(async (tx) => {
     await tx.employee.update({ where: { id: e.id }, data: { employmentStatus: "EXITED", exitDate: last, exitType: v.exitType, exitReason: v.exitReason ?? null } });
     if (e.membership) {
@@ -53,7 +67,7 @@ export async function moveToExEmployee(ctx: AppContext, employeeId: string, v: z
           : { endDate: last, status: "ENDED", changeReason: "Person left the firm" },
       });
     }
-    await audit(tx, ctx, "employee.exited", "employee", e.id, { exitType: v.exitType, exitDate: v.exitDate, allocationsEnded: open.length });
+    await tx.auditLog.create({ data: { organizationId, actorUserId, action: "employee.exited", entityType: "employee", entityId: e.id, metadata: { exitType: v.exitType, exitDate: v.exitDate, allocationsEnded: open.length } } });
     return open.length;
   });
   // Office assets still with the person (tracker S.No. 90): to be taken back in Assets.

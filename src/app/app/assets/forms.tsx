@@ -49,8 +49,10 @@ function SpareParts({ initial, today }: { initial: { name: string; issuedOn: str
   );
 }
 
-export function AssetForm({ action, categories, conditions, d = {}, edit = false, spareParts, today = "" }: {
+export function AssetForm({ action, categories, conditions, d = {}, edit = false, spareParts, today = "", employees }: {
   action: Act; categories: readonly string[]; conditions: Option[]; d?: Record<string, string>; edit?: boolean;
+  /** Add form (tracker S.No. 189): allocate the asset to a team member as it is added. */
+  employees?: Option[];
   /** Edit form only: the asset's spare parts. */
   spareParts?: { name: string; issuedOn: string }[]; today?: string;
 }) {
@@ -69,6 +71,12 @@ export function AssetForm({ action, categories, conditions, d = {}, edit = false
         {edit && d.status !== "ISSUED" && <SelectField label="Status" name="status" defaultValue={d.status} placeholder={null} options={[{ value: "IN_STOCK", label: "In stock" }, { value: "UNDER_REPAIR", label: "Under repair" }, { value: "DISPOSED", label: "Disposed" }]} />}
         <TextArea label="Notes" name="notes" rows={1} defaultValue={d.notes} />
         {edit && spareParts && <SpareParts initial={spareParts} today={today} />}
+        {!edit && employees && (
+          <>
+            <SearchSelect label="Allocated to (optional)" name="allocateTo" options={employees} placeholder="Search the team member…" />
+            <TextField label="Date of allocation" name="allocatedOn" type="date" defaultValue={today} hint="Used when a team member is chosen" />
+          </>
+        )}
       </div>
       <SubmitButton>{edit ? "Save asset" : "Add asset"}</SubmitButton>
     </ActionForm>
@@ -79,12 +87,12 @@ export function IssueForm({ action, employees, conditions, today }: { action: Ac
   return (
     <ActionForm action={action}>
       <div className="grid gap-2 sm:grid-cols-2">
-        <SearchSelect label="Issue to" name="employeeId" options={employees} required placeholder="Search the team member…" />
-        <TextField label="Issue (out) date" name="issuedOn" type="date" required defaultValue={today} />
+        <SearchSelect label="Allocate to" name="employeeId" options={employees} required placeholder="Search the team member…" />
+        <TextField label="Date of allocation" name="issuedOn" type="date" required defaultValue={today} />
         <SelectField label="Condition at issue" name="issueCondition" options={conditions} />
         <TextField label="Notes" name="notes" placeholder="e.g. with charger and bag" />
       </div>
-      <SubmitButton size="sm">Issue</SubmitButton>
+      <SubmitButton size="sm">Allocate</SubmitButton>
     </ActionForm>
   );
 }
@@ -94,13 +102,13 @@ export function AllocateForm({ action, assets, employees, conditions, today }: {
   return (
     <ActionForm action={action} resetOnSuccess>
       <SearchSelect label="Asset (in stock)" name="assetId" options={assets} required placeholder="Search code or description…" />
-      <SearchSelect label="Issue to" name="employeeId" options={employees} required placeholder="Search the team member…" />
+      <SearchSelect label="Allocate to" name="employeeId" options={employees} required placeholder="Search the team member…" />
       <div className="grid gap-2 sm:grid-cols-2">
-        <TextField label="Issue (out) date" name="issuedOn" type="date" required defaultValue={today} />
+        <TextField label="Date of allocation" name="issuedOn" type="date" required defaultValue={today} />
         <SelectField label="Condition at issue" name="issueCondition" options={conditions} />
       </div>
       <TextField label="Notes" name="notes" placeholder="e.g. with charger and bag" />
-      <SubmitButton>Issue asset</SubmitButton>
+      <SubmitButton>Allocate asset</SubmitButton>
     </ActionForm>
   );
 }

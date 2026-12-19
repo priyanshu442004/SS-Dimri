@@ -167,26 +167,6 @@ export function Workload({ data, title }: { data: Lead; title: string }) {
   );
 }
 
-export function DayReportsReceived({ data }: { data: Lead }) {
-  return (
-    <Card title="Day reports to read" icon={<Inbox />} actions={allLink("/app/day-reports?tab=received")}>
-      {data.dayReports.length === 0 ? <Quiet>All caught up.</Quiet> : (
-        <ul className="-mx-1 space-y-0.5 text-sm">
-          {data.dayReports.map((r) => (
-            <li key={r.id}>
-              <Link href={`/app/day-reports/${r.id}`} className="flex items-center gap-3 rounded-lg px-1 py-1.5 transition-colors hover:bg-paper">
-                <Avatar name={r.reportingEmployee.firstName} size="sm" />
-                <span className="flex-1 font-medium">{r.reportingEmployee.firstName}</span>
-                <span className="text-xs text-muted">{formatDate(r.reportDate)}</span>
-              </Link>
-            </li>
-          ))}
-        </ul>
-      )}
-    </Card>
-  );
-}
-
 export function LeadStats({ data }: { data: Lead }) {
   return (
     <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-4">
@@ -260,7 +240,7 @@ export function MyDay({ ctx, data, withDue }: { ctx: AppContext; data: Mine; wit
         {plan ? (
           <Stat label="EOD report today" value={plan.plan?.eodSubmittedAt ? "Filed" : "Due"} hint={plan.plan?.eodSubmittedAt ? undefined : plan.deadlines.openUntil > plan.deadlines.fileBy ? "Today, or within 1 h of next mark-in" : `By ${formatDateTime(plan.deadlines.fileBy, tz)}`} href="/app/timesheet?tab=plan" icon={<FileText />} tone={plan.plan?.eodSubmittedAt ? "ok" : "neutral"} />
         ) : (
-          <Stat label="Day report" value={data.dayReport ? data.dayReport.status.charAt(0) + data.dayReport.status.slice(1).toLowerCase() : "Not started"} href="/app/day-reports" icon={<FileText />} tone={data.dayReport ? "ok" : "neutral"} />
+          <Stat label="Work entries today" value={data.timesheetEntries} href="/app/timesheet?tab=daily" icon={<FileText />} tone={data.timesheetEntries ? "ok" : "neutral"} />
         )}
         <Stat label="My pending items" value={data.pending} href="/app/pending" icon={<Flag />} tone={data.pending ? "warn" : "neutral"} />
       </div>

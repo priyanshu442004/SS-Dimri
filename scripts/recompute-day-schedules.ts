@@ -6,6 +6,7 @@
 //   npx tsx scripts/recompute-day-schedules.ts <organizationId> 2026-12-01          (dry run: prints changes)
 //   npx tsx scripts/recompute-day-schedules.ts <organizationId> 2026-12-01 --apply  (writes them)
 //   … --team MULTI_CLIENT   only people of that team (client, 8 Dec 2026: the multi-client visit rules from 1 Dec)
+//   … --employee <id>     only this person (18 Dec 2026: moved to the multi-client team during the month)
 //   npx tsx scripts/recompute-day-schedules.ts --restore <backup.json>   puts the saved old values back
 // --apply first writes every record it will change (id, old and new start / end) to
 // backups/attendance/day-schedules-<timestamp>.json. A day with a revised reporting time (Admin) keeps it.
@@ -36,6 +37,10 @@ async function main() {
   const teamAt = args.indexOf("--team");
   const team = teamAt >= 0 ? args[teamAt + 1] : undefined;
 
+  const empAt = args.indexOf("--employee");
+  const employeeId = empAt >= 0 ? args[empAt + 1] : undefined;
+  if (empAt >= 0 && !/^[0-9a-f-]{36}$/.test(employeeId ?? "")) throw new Error("--employee needs an employee id.");
+
   const row = await prisma.attendancePolicy.findUniqueOrThrow({ where: { organizationId: orgId } });
   const times = {
     officeStart: row.officeStart, reportingGraceUntil: row.reportingGraceUntil, officeEnd: row.officeEnd, leavingGraceUntil: row.leavingGraceUntil,
@@ -44,7 +49,7 @@ async function main() {
   const clients = await prisma.client.findMany({ where: { organizationId: orgId, officeOpensAt: { not: null } }, select: { tradeName: true, officeOpensAt: true } });
   const opens = (place: string | null) => (place ? clients.find((c) => c.tradeName.toLowerCase() === place.trim().toLowerCase())?.officeOpensAt ?? null : null);
   const records = await prisma.attendanceRecord.findMany({
-    where: { organizationId: orgId, attendanceDate: { gte: new Date(`${from}T00:00:00Z`) }, timeIn: { not: null }, ...(team ? { employee: { attendanceProfile: team as never } } : {}) },
+    where: { organizationId: orgId, attendanceDate: { gte: new Date(`${from}T00:00:00Z`) }, timeIn: { not: null }, ...(team ? { employee: { attendanceProfile: team as never } } : {}), ...(employeeId ? { employeeId } : {}) },
     orderBy: [{ attendanceDate: "asc" }],
     select: { id: true, employeeId: true, attendanceDate: true, workLocation: true, workPlace: true, timeOutWorkLocation: true, scheduledStart: true, scheduledEnd: true, employee: { select: { firstName: true, lastName: true, attendanceProfile: true, siteReportingTime: true } } },
   });

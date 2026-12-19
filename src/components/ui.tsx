@@ -1,3 +1,4 @@
+import { StatJump } from "./stat-jump";
 import Link from "next/link";
 import { clsx } from "clsx";
 import { ArrowUpRight, CircleAlert, CircleCheck, Download, Info, TriangleAlert } from "lucide-react";
@@ -72,7 +73,7 @@ export function PageHeader({
   return (
     <div className="app-rise mb-6">
       {back && (
-        <Link href={back.href} className="group mb-3 inline-flex items-center gap-1 text-sm text-muted transition-colors hover:text-ink">
+        <Link href={back.href} className="group mb-3 inline-flex in-data-shell:hidden items-center gap-1 text-sm text-muted transition-colors hover:text-ink">
           <span aria-hidden className="transition-transform duration-300 group-hover:-translate-x-0.5">←</span> {back.label}
         </Link>
       )}
@@ -170,7 +171,7 @@ export function Stat({ label, value, href, hint, icon, tone = "neutral", spark, 
       {body}
     </Link>
   ) : (
-    <div className={cls}>{body}</div>
+    <StatJump className={clsx(cls, "w-full cursor-pointer text-left transition-colors hover:border-ink/25")}>{body}</StatJump>
   );
 }
 

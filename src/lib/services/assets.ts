@@ -17,7 +17,7 @@ import { notifyEmployees } from "./notifications";
 
 export const ASSET_CATEGORIES = ["Laptop", "Desktop", "Monitor", "Printer / scanner", "Mobile phone", "Tablet", "Networking", "Furniture", "Air conditioner", "Software licence", "Other"] as const;
 export const ASSET_CONDITIONS = { NEW: "New", GOOD: "Good", FAIR: "Fair", POOR: "Poor", DAMAGED: "Damaged" } as const;
-export const ASSET_STATUSES = { IN_STOCK: "In stock", ISSUED: "Issued", UNDER_REPAIR: "Under repair", DISPOSED: "Disposed" } as const;
+export const ASSET_STATUSES = { IN_STOCK: "In stock", ISSUED: "Allocated", UNDER_REPAIR: "Under repair", DISPOSED: "Disposed" } as const;
 const conditions = Object.keys(ASSET_CONDITIONS) as [keyof typeof ASSET_CONDITIONS, ...(keyof typeof ASSET_CONDITIONS)[]];
 
 const assertManage = (ctx: AppContext) => { if (!can(ctx, "assets.manage")) throw new BusinessRuleError("Only an administrator can change the assets register."); };
@@ -58,8 +58,14 @@ export function parseSpareParts(fd: FormData): { parts: SparePart[] } | { error:
   return { parts };
 }
 
-export async function saveAsset(ctx: AppContext, v: z.infer<typeof assetSchema>, id?: string, spareParts?: SparePart[]) {
+/** Add form (tracker S.No. 189): the asset can be allocated to a team member as it is added. */
+export const allocateOnAddSchema = z.object({ allocateTo: z.uuid("Select the team member").optional(), allocatedOn: zIsoDate.optional() });
+
+export async function saveAsset(ctx: AppContext, v: z.infer<typeof assetSchema>, id?: string, spareParts?: SparePart[], allocate?: { employeeId: string; issuedOn: string }) {
   assertManage(ctx);
+  const holder = allocate && !id ? await prisma.employee.findFirst({ where: { id: allocate.employeeId, organizationId: ctx.organization.id, employmentStatus: { not: "EXITED" } }, select: { id: true } }) : null;
+  if (allocate && !id && !holder) throw new BusinessRuleError("Team member not found (or has left).");
+  if (holder && v.status && v.status !== "IN_STOCK") throw new BusinessRuleError("An asset under repair or disposed cannot be allocated.");
   const clash = await prisma.officeAsset.findFirst({ where: { organizationId: ctx.organization.id, code: v.code, ...(id ? { id: { not: id } } : {}) }, select: { id: true } });
   if (clash) throw new BusinessRuleError(`Asset code ${v.code} is already used.`);
   const data = {
@@ -77,9 +83,14 @@ export async function saveAsset(ctx: AppContext, v: z.infer<typeof assetSchema>,
       await audit(tx, ctx, "asset.updated", "asset", id);
       return id;
     }
-    const a = await tx.officeAsset.create({ data: { ...data, organizationId: ctx.organization.id, status: v.status ?? "IN_STOCK" } });
+    const a = await tx.officeAsset.create({ data: { ...data, organizationId: ctx.organization.id, status: holder ? "ISSUED" : v.status ?? "IN_STOCK" } });
     if (spareParts?.length) await replaceSpareParts(tx, a.id, spareParts);
     await audit(tx, ctx, "asset.added", "asset", a.id);
+    if (holder && allocate) {
+      await tx.assetIssue.create({ data: { assetId: a.id, employeeId: holder.id, issuedOn: dateOnly(allocate.issuedOn), issueCondition: v.condition ?? null } });
+      await audit(tx, ctx, "asset.issued", "asset", a.id, { employeeId: holder.id });
+      await notifyEmployees(tx, ctx.organization.id, [holder.id], { type: "asset.issued", title: `Asset allocated to you: ${v.description} (${v.code})`, body: `From ${formatDate(dateOnly(allocate.issuedOn))}`, link: "/app/assets?tab=mine" });
+    }
     return a.id;
   });
 }

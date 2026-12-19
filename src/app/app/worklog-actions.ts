@@ -1,11 +1,9 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { redirect } from "next/navigation";
 import { z } from "zod";
 import { parseForm, safeAction, zOptionalText, type ActionState } from "@/lib/actions";
 import { actionContext } from "@/lib/session";
-import { setFlash } from "@/lib/flash";
 import {
   acknowledgeDayReport,
   addTimesheetEntry,
@@ -14,12 +12,10 @@ import {
   entryReviewSchema,
   reviewTimesheetEntry,
   createPendingItem,
-  dayReportSchema,
   deleteOwnTimesheetEntry,
   pendingSchema,
   pendingUpdateSchema,
   reviewTimesheet,
-  saveDayReport,
   timesheetSchema,
   updatePendingItem,
 } from "@/lib/services/worklog";
@@ -78,23 +74,6 @@ export async function updatePendingAction(itemId: string, _p: ActionState, fd: F
     revalidatePath("/app/pending");
     return { ok: true, message: "Updated." };
   });
-}
-
-export async function saveDayReportAction(_p: ActionState, fd: FormData): Promise<ActionState> {
-  const parsed = parseForm(dayReportSchema, fd);
-  if (!parsed.success) return parsed.state;
-  let id = "";
-  const r = await safeAction(async () => {
-    const ctx = await actionContext("dayreport.submit");
-    id = (await saveDayReport(ctx, parsed.data)).id;
-  });
-  if (r.ok === false) return r;
-  if (parsed.data.submit === "send") {
-    await setFlash("Day report sent.");
-    redirect(`/app/day-reports/${id}`);
-  }
-  revalidatePath("/app/day-reports");
-  return { ok: true, message: "Draft saved." };
 }
 
 const dayReportReviewSchema = z.object({ remark: zOptionalText(2000) });

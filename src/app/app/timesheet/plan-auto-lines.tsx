@@ -24,6 +24,19 @@ export function StatusPicker({ name, value, onChange, label }: { name: string; v
   );
 }
 
+/** Who a line not done waits for. "Client" puts it on the Client Pending Report. */
+export function PendingWith({ value, onChange, label }: { value: EditorLine["pendingWith"]; onChange: (v: EditorLine["pendingWith"]) => void; label: string }) {
+  return (
+    <label className="text-xs font-medium">Pending with
+      <select value={value ?? ""} onChange={(e) => onChange((e.target.value || null) as EditorLine["pendingWith"])} aria-label={label} className={`${inputCls} mt-1 block sm:w-40`}>
+        <option value="">Not said</option>
+        <option value="CLIENT">Client</option>
+        <option value="TEAM">Our team</option>
+      </select>
+    </label>
+  );
+}
+
 const day = (iso: string) => iso.split("-").reverse().join("-");
 const REASON_HINT = "e.g. waiting for data from the client";
 
@@ -50,6 +63,7 @@ function AutoGroup({ task, rows, eod, update }: { task: string; rows: Keyed<Edit
   const keys = rows.map((r) => r._k);
   const status = rows.every((r) => r.status === rows[0].status) ? rows[0].status : null;
   const reason = rows.every((r) => r.reason === rows[0].reason) ? rows[0].reason ?? "" : "";
+  const pendingWith = rows.every((r) => r.pendingWith === rows[0].pendingWith) ? rows[0].pendingWith ?? null : null;
   const open = rows.filter((r) => !r.status).length;
   const due = [...new Set(rows.map((r) => r.expectedBy).filter(Boolean))].sort()[0];
   const one = rows.length === 1;
@@ -62,7 +76,10 @@ function AutoGroup({ task, rows, eod, update }: { task: string; rows: Keyed<Edit
         {eod && <StatusPicker name={`g-${rows[0]._k}`} value={status} label={`Status of ${task}`} onChange={(s) => update(keys, { status: s })} />}
       </div>
       {eod && status && status !== "DONE" && (
-        <input value={reason} onChange={(e) => update(keys, { reason: e.target.value })} placeholder={`Reason it is not done, ${REASON_HINT}`} aria-label={`Reason for ${task}`} className={`${inputCls} mt-2`} required />
+        <div className="mt-2 flex flex-wrap items-end gap-2">
+          <PendingWith value={pendingWith} onChange={(v) => update(keys, { pendingWith: v })} label={`Pending with, ${task}`} />
+          <input value={reason} onChange={(e) => update(keys, { reason: e.target.value })} placeholder={`Reason it is not done, ${REASON_HINT}`} aria-label={`Reason for ${task}`} className={`${inputCls} min-w-48 flex-1`} required />
+        </div>
       )}
       {!one && (
         <details className="group mt-1.5">
@@ -71,6 +88,7 @@ function AutoGroup({ task, rows, eod, update }: { task: string; rows: Keyed<Edit
             {rows.map((r) => eod ? (
               <li key={r._k} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs">
                 <span className="min-w-0 flex-1 truncate">{r.clientName ?? "Office"}</span>
+                {r.status && r.status !== "DONE" && status === null && <PendingWith value={r.pendingWith} onChange={(v) => update([r._k], { pendingWith: v })} label={`Pending with, ${r.clientName ?? task}`} />}
                 {r.status && r.status !== "DONE" && status === null && <input value={r.reason ?? ""} onChange={(e) => update([r._k], { reason: e.target.value })} placeholder="Reason" aria-label={`Reason for ${r.clientName ?? task}`} className="h-8 w-full rounded-md border border-line bg-surface px-2 text-xs sm:w-56" required />}
                 <StatusPicker name={`s-${r._k}`} value={r.status} label={`Status of ${task} for ${r.clientName ?? "the office"}`} onChange={(s) => update([r._k], { status: s })} />
               </li>

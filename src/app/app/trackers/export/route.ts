@@ -16,12 +16,12 @@ export async function GET(request: Request) {
   const v = await trackerView(ctx, f);
   const sheets: Sheet[] = v.groups.map((g) => ({
     name: g.workflow.label.replace(/[\/?*[\]:]/g, " ").slice(0, 31),
-    title: `${ctx.organization.tradeName} – Tracker: ${g.workflow.label}${f.month ? ` (due in ${f.month})` : ""}`,
+    title: `${ctx.organization.tradeName} – Tracker: ${g.workflow.label}${v.item ? ` – ${v.item.name}` : ""}${f.month ? ` (due in ${f.month})` : ""}`,
     rows: [
-      ["Client", "GSTIN", "Task", "Period", "Due date", ...g.workflow.stages.map((s, i) => `${i + 1}. ${s.name}`), "Status", "Step reached", "Filed on", "ARN / evidence", "Maker"],
-      ...g.rows.map((r) => [r.client, r.gstin ?? "", r.title, r.period ?? "", r.due, ...r.cells.map((c) => CELL_LABELS[c]), TRACKER_STATUS_LABELS[r.status], r.stepLabel, r.filedOn, r.evidence ?? "", r.maker ?? ""]),
+      ["Client", "GSTIN", "Return", "Task", "Period", "Due date", ...g.workflow.stages.map((s, i) => `${i + 1}. ${s.name}`), "Status", "Step reached", "Filed on", "ARN / evidence", "Maker"],
+      ...g.rows.map((r) => [r.client, r.gstin ?? "", r.returnName ?? "", r.taskId ? r.title : "No task yet", r.period ?? "", r.due, ...r.cells.map((c) => CELL_LABELS[c]), TRACKER_STATUS_LABELS[r.status], r.stepLabel, r.filedOn, r.evidence ?? "", r.maker ?? ""]),
     ],
-    widths: [30, 18, 34, 14, 12, ...g.workflow.stages.map(() => 12), 18, 40, 12, 24, 18],
+    widths: [30, 18, 28, 34, 14, 12, ...g.workflow.stages.map(() => 12), 18, 40, 12, 24, 18],
   }));
   if (!sheets.length) sheets.push({ name: "Tracker", rows: [["Nothing to export with these filters."]] });
   return xlsxResponse(`tracker-${v.tab.key}.xlsx`, sheets);

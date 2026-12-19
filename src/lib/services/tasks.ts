@@ -20,6 +20,28 @@ import { workflowFor } from "@/lib/domain/compliance-workflows";
 import { dateOnly, todayDateOnly } from "@/lib/dates";
 
 /** Tasks the caller may see. Team members see tasks they created, or where they are assignee, maker or checker. */
+/**
+ * Compliance tasks of a client the person is on the team of today (client, 18 Dec 2026, S.No. 196): a return is the
+ * work of everyone allocated to that client, so any of them sees it and can finish it.
+ */
+export function clientTeamTasks(employeeId: string, today: Date): Prisma.TaskWhereInput {
+  return {
+    complianceEntry: { isNot: null },
+    client: { teamAllocations: { some: { employeeId, status: "ACTIVE", startDate: { lte: today }, OR: [{ endDate: null }, { endDate: { gte: today } }] } } },
+  };
+}
+
+/**
+ * Today's plan lines of a task, for everyone who has it: done for all as soon as one person finishes the work, open
+ * again for all when it is sent back. An EOD report already filed, and a line whose timer is running, stay as they are.
+ */
+async function markPlanLines(tx: Prisma.TransactionClient, taskId: string, today: Date, done: boolean) {
+  await tx.dailyPlanItem.updateMany({
+    where: { taskId, startedAt: null, plan: { planDate: { gte: today }, eodSubmittedAt: null }, ...(done ? { OR: [{ status: null }, { status: { not: "DONE" } }] } : { status: "DONE" }) },
+    data: { status: done ? "DONE" : null, reason: null, pendingWith: null },
+  });
+}
+
 export function taskScope(ctx: AppContext): Prisma.TaskWhereInput {
   // Hierarchy (tracker S.No. 97): the firm for owners / administrators, a lead's own line, else one's own.
   if (seesFirm(ctx, "tasks.view_all")) return { organizationId: ctx.organization.id };
@@ -30,6 +52,7 @@ export function taskScope(ctx: AppContext): Prisma.TaskWhereInput {
     OR: [
       { assignments: { some: { employeeId: me, removedAt: null } } }, { makerEmployeeId: me }, { checkerEmployeeId: me }, { reviewerEmployeeId: me }, { createdById: ctx.user.id },
       { assignments: { some: { assignedById: ctx.user.id } } },
+      clientTeamTasks(me, todayDateOnly(ctx.organization.timezone)),
       // A line member's task, when its client is one the lead sees (or it has no client) — 12 Dec 2026: an
       // automatic compliance task for an unallocated client, sent to the rule's fallback person, stays out.
       ...(line ? [{ AND: [{ OR: [{ assignments: { some: { removedAt: null, employee: line } } }, { maker: line }, { checker: line }] }, { OR: [{ clientId: null }, { client: clientScope(ctx) }] }] }] : []),
@@ -189,14 +212,18 @@ export async function editTask(ctx: AppContext, taskId: string, v: z.infer<typeo
 }
 
 export async function loadTaskForCtx(ctx: AppContext, taskId: string) {
-  return prisma.task.findFirst({
-    where: { AND: [taskScope(ctx), { id: taskId }] },
-    include: { assignments: { where: { removedAt: null }, select: { employeeId: true, assignedById: true } } },
-  });
+  const [task, team] = await Promise.all([
+    prisma.task.findFirst({
+      where: { AND: [taskScope(ctx), { id: taskId }] },
+      include: { assignments: { where: { removedAt: null }, select: { employeeId: true, assignedById: true } } },
+    }),
+    ctx.employee ? prisma.task.count({ where: { AND: [{ id: taskId, organizationId: ctx.organization.id }, clientTeamTasks(ctx.employee.id, todayDateOnly(ctx.organization.timezone))] } }) : 0,
+  ]);
+  return task && { ...task, onClientTeam: team > 0 };
 }
 
-function actorFor(ctx: AppContext, task: { assignments: { employeeId: string }[] }) {
-  return { role: ctx.role, member: ctx, employeeId: ctx.employee?.id ?? null, isAssignee: task.assignments.some((a) => a.employeeId === ctx.employee?.id) };
+function actorFor(ctx: AppContext, task: { assignments: { employeeId: string }[]; onClientTeam: boolean }) {
+  return { role: ctx.role, member: ctx, employeeId: ctx.employee?.id ?? null, isAssignee: task.onClientTeam || task.assignments.some((a) => a.employeeId === ctx.employee?.id) };
 }
 
 export async function taskActionsFor(ctx: AppContext, task: NonNullable<Awaited<ReturnType<typeof loadTaskForCtx>>>) {
@@ -227,6 +254,8 @@ export async function performTaskAction(ctx: AppContext, taskId: string, action:
     if (action === "reopen") Object.assign(data, { completedAt: null });
     const res = await tx.task.updateMany({ where: { id: task.id, status: task.status }, data });
     if (res.count !== 1) throw new BusinessRuleError("The task was updated by someone else. Refresh and try again.");
+    if (action === "submit" || action === "approve") await markPlanLines(tx, task.id, todayDateOnly(ctx.organization.timezone), true);
+    if (action === "request_changes" || action === "reopen") await markPlanLines(tx, task.id, todayDateOnly(ctx.organization.timezone), false);
     const change = await tx.taskActivity.create({
       data: { taskId: task.id, actorUserId: ctx.user.id, type: "STATUS_CHANGED", fromValue: task.status, toValue: to, note: comment },
     });
@@ -295,6 +324,11 @@ export async function performTaskAction(ctx: AppContext, taskId: string, action:
   }, { timeout: 20_000 });
 }
 
+/** May this person approve / send back the task now? (The buttons on the review list.) */
+export function mayReview(ctx: AppContext, task: { status: string; makerEmployeeId: string | null; checkerEmployeeId: string | null; reviewerEmployeeId: string | null }) {
+  return task.status === "PENDING_REVIEW" && canPerform(actorFor(ctx, { assignments: [], onClientTeam: false }), task, "approve");
+}
+
 /**
  * Work step reached on a task with department steps (compliance workflow): the maker / assignee, checker,
  * final reviewer or a lead moves it, with the evidence saved in a note. Shown in the trackers.
@@ -307,7 +341,7 @@ export async function setTaskStage(ctx: AppContext, taskId: string, stageNo: num
   if (!Number.isInteger(stageNo) || stageNo < 0 || stageNo > wf.stages.length) throw new BusinessRuleError("Choose one of the steps.");
   if (!OPEN_STATUSES.includes(task.status as TaskStatus)) throw new BusinessRuleError("The task is closed: reopen it to change the step.");
   const me = ctx.employee?.id;
-  const onTask = !!me && (task.assignments.some((a) => a.employeeId === me) || [task.makerEmployeeId, task.checkerEmployeeId, task.reviewerEmployeeId].includes(me));
+  const onTask = !!me && (task.assignments.some((a) => a.employeeId === me) || [task.makerEmployeeId, task.checkerEmployeeId, task.reviewerEmployeeId].includes(me) || task.onClientTeam);
   if (!onTask && !can(ctx, "tasks.review")) throw new BusinessRuleError("Only the people on this task can change its step.");
   if (stageNo === task.stageNo && !note) return;
   const stage = stageNo > 0 ? wf.stages[stageNo - 1] : null;
@@ -315,7 +349,7 @@ export async function setTaskStage(ctx: AppContext, taskId: string, stageNo: num
   const finished = trackerStatus({ workflowCode: task.workflowCode, stageNo, stageUpdatedAt: new Date(), createdAt: task.createdAt, status: task.status, dueAt: null }, new Date()) === "done";
   await prisma.$transaction(async (tx) => {
     await tx.task.update({ where: { id: task.id }, data: { stageNo, stageUpdatedAt: new Date() } });
-    if (finished) await tx.dailyPlanItem.updateMany({ where: { taskId: task.id, status: null, plan: { eodSubmittedAt: null } }, data: { status: "DONE", reason: null } });
+    if (finished) await markPlanLines(tx, task.id, todayDateOnly(ctx.organization.timezone), true);
     await tx.taskActivity.create({
       data: {
         taskId: task.id, actorUserId: ctx.user.id, type: "UPDATED",

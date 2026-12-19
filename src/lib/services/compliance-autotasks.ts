@@ -252,3 +252,59 @@ export async function generateForAllFirms() {
   for (const f of firms) out[f.id] = await generateComplianceTasks(f.id, { batchMs: CRON_BATCH_MS });
   return out;
 }
+
+/** Trackers (client video, 18 Dec 2026): a period's task the rules did not create (past due before the rule ran, or
+ *  its task date is still to come) can be created from the tracker. One pick = client + compliance + period key. */
+export type MissingPick = { clientId: string; itemId: string; key: string };
+
+export async function createTasksFor(organizationId: string, picks: MissingPick[]): Promise<{ created: number; skipped: number }> {
+  if (!picks.length) return { created: 0, skipped: 0 };
+  const org = await prisma.organization.findUnique({ where: { id: organizationId }, select: { timezone: true, attendancePolicy: { select: { officeStart: true, officeEnd: true } } } });
+  if (!org) return { created: 0, skipped: picks.length };
+  const tz = org.timezone;
+  const today = todayDateOnly(tz);
+  const clientIds = [...new Set(picks.map((p) => p.clientId))];
+  const links = (await prisma.clientCompliance.findMany({
+    where: { clientId: { in: clientIds }, complianceItemId: { in: [...new Set(picks.map((p) => p.itemId))] }, client: { organizationId, status: "ACTIVE" }, item: { schedule: { not: Prisma.DbNull }, isActive: true } },
+    select: {
+      id: true, clientId: true, complianceItemId: true, startDate: true, scheduledOn: true, makerEmployeeId: true, checkerEmployeeId: true, reviewerEmployeeId: true,
+      client: { select: { tradeName: true, gstRegistrations: { orderBy: { createdAt: "asc" }, select: { gstin: true } } } },
+    },
+  })) satisfies LinkRow[];
+  const [rules, holidays, extensions] = await Promise.all([loadRules(organizationId), holidaySet(organizationId), extensionMap(organizationId)]);
+  const existing = await prisma.complianceEntry.findMany({
+    where: { organizationId, clientId: { in: clientIds }, complianceItemId: { in: [...new Set(picks.map((p) => p.itemId))] } },
+    select: { clientId: true, complianceItemId: true, periodKey: true, dueDate: true },
+  });
+  const have = new Set(existing.flatMap((e) => [`${e.clientId}|${e.complianceItemId}|${e.periodKey ?? ""}`, `${e.clientId}|${e.complianceItemId}|due:${toIsoDate(e.dueDate)}`]));
+  const todo: Candidate[] = [];
+  for (const p of picks) {
+    const link = links.find((l) => l.clientId === p.clientId && l.complianceItemId === p.itemId);
+    const rule = rules.get(p.itemId);
+    if (!link || !rule?.schedule || rule.isFirmOnly || have.has(`${p.clientId}|${p.itemId}|${p.key}`)) continue;
+    const input = { schedule: rule.schedule, startDate: link.startDate, leadDays: rule.leadDays, internalDays: rule.internalDays, holidays, stateCode: stateCodeOf(link.client), extensions: extensions.get(rule.itemId), automatic: automaticWithoutDate(rule.schedule, rule.isOptional) };
+    const occ = planOccurrences(input, addDays(today, -800), addDays(today, 800)).find((o) => o.key === p.key && o.scheduled);
+    if (!occ || have.has(`${p.clientId}|${p.itemId}|due:${toIsoDate(occ.due)}`) || have.has(`${p.clientId}|${p.itemId}|due:${toIsoDate(occ.originalDue)}`)) continue;
+    have.add(`${p.clientId}|${p.itemId}|${p.key}`);
+    todo.push({ link, rule, occ: { ...occ, internalDue: occ.taskDate < today ? lateInternalDue(occ, today, holidays) : occ.internalDue } });
+  }
+  const teams = await teamsOf(organizationId, [...new Set(todo.map((c) => c.link.clientId))], today);
+  const officeStart = hhmmToMinutes(org.attendancePolicy?.officeStart ?? "09:30");
+  const officeEnd = hhmmToMinutes(org.attendancePolicy?.officeEnd ?? "18:30");
+  const made: Made[] = [];
+  try {
+    for (let i = 0; i < todo.length; i += PARALLEL) {
+      const results = await Promise.allSettled(todo.slice(i, i + PARALLEL).map(async (c): Promise<Made> => {
+        const team = resolveComplianceTeam(teams.get(c.link.clientId) ?? [], c.rule.department, { makerId: c.link.makerEmployeeId, checkerId: c.link.checkerEmployeeId, reviewerId: c.link.reviewerEmployeeId }, c.rule.fallbackId);
+        return { ...c, team, ...(await createOne(organizationId, c, team, { tz, today, officeStart, officeEnd })) };
+      }));
+      for (const r of results) {
+        if (r.status === "fulfilled") made.push(r.value);
+        else if (!(r.reason instanceof Prisma.PrismaClientKnownRequestError && r.reason.code === "P2002")) throw r.reason;
+      }
+    }
+  } finally {
+    await tellPeople(organizationId, made);
+  }
+  return { created: made.length, skipped: picks.length - made.length };
+}

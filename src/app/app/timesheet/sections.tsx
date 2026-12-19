@@ -2,15 +2,17 @@ import Link from "next/link";
 import { trackerWho } from "@/lib/services/worklog";
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
-import { dateOnly, formatDate, isoDateInTz, minutesToHhmm } from "@/lib/dates";
+import { dateOnly, formatDate, isoDateInTz } from "@/lib/dates";
 import {
-  daysAllowed, daysOpen, dueStateOf, onClientReport, STATUS_OF_WORK_LABEL, timelineFlagOf, trackerDashboard, workStatusOf,
+  daysAllowed, daysOpen, dueStateOf, STATUS_OF_WORK_LABEL, timelineFlagOf, trackerDashboard, workStatusOf,
   TIMELINE_FLAGS, WORK_STATUSES, type DueState, type TimelineFlag, type WorkStatusLabel,
 } from "@/lib/domain/tracker";
 import type { AppContext } from "@/lib/session";
 import { lineEmployeeOptions, visibleClientOptions } from "@/lib/services/lookups";
 import { employeeScope } from "@/lib/hierarchy";
 import { pendingPointsFor, type PendingPoint } from "@/lib/services/tracker";
+import { CLIENT_PENDING_SOURCES, clientPendingItems, type ClientPendingRow } from "@/lib/services/client-pending";
+import { withoutTimesheet } from "@/lib/services/office-rules";
 import { ActionButton } from "@/components/action-button";
 import { Badge, Card, DownloadButton, EmptyState, Notice, Stat, Table, Td, Th } from "@/components/ui";
 import { PrintButton } from "../payroll/print-button";
@@ -244,34 +246,73 @@ export async function TrackerDashboardTab({ ctx }: { ctx: AppContext }) {
   );
 }
 
-/** The letter to the client: what we still need from them. Internal columns and issues never show. */
+/**
+ * Client Pending Report: everything we wait for from clients, client by client, and the letter for one client.
+ * It reads every place where that can be recorded (S.No. 197); the letter never shows internal notes.
+ */
 export async function ClientPendingReportTab({ ctx, sp }: { ctx: AppContext; sp: SP }) {
-  const organizationId = ctx.organization.id;
   const asOnIso = ISO.test(str(sp.ason)) ? str(sp.ason) : isoDateInTz(new Date(), ctx.organization.timezone);
   const asOn = dateOnly(asOnIso);
-  const lines = await prisma.trackerLine.findMany({
-    where: { organizationId, AND: [trackerWho(ctx)], clientPendingItem: { not: null }, OR: [{ clientPendingStatus: null }, { clientPendingStatus: { not: "Cleared" } }] },
-    orderBy: [{ clientName: "asc" }, { refNo: "asc" }],
-    take: 3000,
-  });
-  const open = lines.filter((l) => onClientReport(l));
-  const names = [...new Set(open.map((l) => l.clientName))];
-  const client = names.includes(str(sp.client)) ? str(sp.client) : names[0] ?? "";
-  const rows = open.filter((l) => l.clientName === client);
+  const open = await clientPendingItems(ctx);
+  const byClient = new Map<string, ClientPendingRow[]>();
+  for (const r of open) byClient.set(r.client, [...(byClient.get(r.client) ?? []), r]);
+  const names = [...byClient.keys()];
+  const client = names.includes(str(sp.client)) ? str(sp.client) : "";
+  const rows = byClient.get(client) ?? [];
+  const letterHref = (n: string) => `/app/timesheet?${new URLSearchParams({ tab: "report", client: n, ason: asOnIso })}`;
+  const late = (r: ClientPendingRow) => !!r.dueBy && r.dueBy < asOn;
+  const overdue = open.filter(late).length;
   return (
     <div className="space-y-4">
       <form className="flex flex-wrap items-end gap-2 print:hidden">
         <input type="hidden" name="tab" value="report" />
-        <label className="text-sm"><span className="mb-1 block font-medium">Select client</span>
+        <label className="text-sm"><span className="mb-1 block font-medium">Client</span>
           <select name="client" defaultValue={client} className="h-10 max-w-64 rounded-md border border-line bg-surface px-2 text-sm">
-            {names.map((n) => <option key={n} value={n}>{n}</option>)}
+            <option value="">All clients</option>
+            {names.map((n) => <option key={n} value={n}>{n} ({byClient.get(n)!.length})</option>)}
           </select>
         </label>
         <label className="text-sm"><span className="mb-1 block font-medium">As on</span><input type="date" name="ason" defaultValue={asOnIso} className="h-10 rounded-md border border-line bg-surface px-2 text-sm" /></label>
         <button className="h-10 rounded-md border border-line bg-surface px-4 text-sm hover:bg-subtle">Show</button>
         {client && <span className="ml-auto"><PrintButton /></span>}
       </form>
-      {!client ? <EmptyState kind="done" title="Nothing pending from any client">Every pending item in the tracker is cleared.</EmptyState> : (
+      <details open={open.length === 0} className="rounded-lg border border-line bg-surface px-4 py-3 text-sm print:hidden">
+        <summary className="cursor-pointer font-medium">Where this report gets its data</summary>
+        <ul className="mt-2 list-disc space-y-1 pl-5 text-muted">
+          <li><strong className="text-ink">EOD report</strong>: a line not done and marked &ldquo;Pending with: Client&rdquo;. It leaves the report when a later EOD marks it done.</li>
+          <li><strong className="text-ink">Tasks</strong>: a task put on &ldquo;Waiting for client&rdquo;. It leaves when the task goes on.</li>
+          <li><strong className="text-ink"><Link href="/app/pending?with=CLIENT" className="underline">Pending tracker</Link></strong>: an open item pending with the client. Use it to add a request straight away.</li>
+          <li><strong className="text-ink">Daily log and workflow tracker</strong>: &ldquo;Pending with client&rdquo; filled in an entry or a line, until its status is Cleared.</li>
+        </ul>
+      </details>
+      {open.length === 0 ? <EmptyState kind="done" title="Nothing pending from any client">Nobody has recorded anything waiting for a client yet. The list above says how it fills.</EmptyState> : !client ? (
+        <>
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
+            <Stat label="Clients we wait for" value={names.length} icon={<Users />} tone="warn" />
+            <Stat label="Items pending" value={open.length} icon={<Inbox />} tone="warn" />
+            <Stat label="Past the date asked" value={overdue} icon={<AlarmClock />} tone={overdue ? "danger" : "neutral"} />
+          </div>
+          {names.map((n) => (
+            <Card key={n} title={`${n} (${byClient.get(n)!.length})`} padded={false} actions={<Link href={letterHref(n)} className="text-xs font-medium text-brand-700 hover:underline">Letter to the client</Link>}>
+              <Table minWidth={820}>
+                <thead><tr><Th>Information / document needed</Th><Th>Asked on</Th><Th>Days</Th><Th>Needed by</Th><Th>Recorded by</Th><Th>From</Th></tr></thead>
+                <tbody>
+                  {byClient.get(n)!.map((r) => (
+                    <tr key={r.key}>
+                      <Td className="max-w-md whitespace-pre-line">{r.item}</Td>
+                      <Td className="whitespace-nowrap text-xs">{fmt(r.askedOn) || "—"}</Td>
+                      <Td className="tabular-nums">{r.askedOn ? Math.max(0, Math.round((asOn.getTime() - r.askedOn.getTime()) / 86_400_000)) : "—"}</Td>
+                      <Td className="whitespace-nowrap text-xs">{r.dueBy ? <span className={late(r) ? "font-semibold text-danger" : ""}>{fmt(r.dueBy)}</span> : "—"}</Td>
+                      <Td className="text-xs">{r.by ?? "—"}</Td>
+                      <Td className="text-xs"><Link href={r.href} className="font-medium text-brand-700 hover:underline">{CLIENT_PENDING_SOURCES[r.source]}</Link></Td>
+                    </tr>
+                  ))}
+                </tbody>
+              </Table>
+            </Card>
+          ))}
+        </>
+      ) : (
         <article className="mx-auto max-w-4xl rounded-xl border border-line bg-surface p-6 print:max-w-none print:border-0 print:p-0">
           <header className="border-b border-line pb-4 text-center">
             <p className="text-sm font-semibold">{ctx.organization.tradeName}</p>
@@ -287,19 +328,16 @@ export async function ClientPendingReportTab({ ctx, sp }: { ctx: AppContext; sp:
             <table className="w-full min-w-[720px] border-collapse text-sm [&_td]:border [&_td]:border-line [&_td]:px-2 [&_td]:py-1.5 [&_td]:align-top [&_th]:border [&_th]:border-line [&_th]:bg-paper [&_th]:px-2 [&_th]:py-1.5 [&_th]:text-left [&_th]:text-xs">
               <thead><tr><th>Sr</th><th>Ref No.</th><th>Branch</th><th>Period From</th><th>Period To</th><th>Information / Document Needed</th><th>Requested On</th><th>Please Send By</th><th>Status</th><th>Client Remarks</th></tr></thead>
               <tbody>
-                {rows.map((l, i) => {
-                  const late = l.clientDueBy && l.clientDueBy < asOn;
-                  return (
-                    <tr key={l.id}>
+                {rows.map((l, i) => (
+                    <tr key={l.key}>
                       <td>{i + 1}</td><td className="font-mono text-xs">{l.refNo}</td><td>{l.branch ?? ""}</td>
-                      <td className="whitespace-nowrap">{fmt(l.periodFrom)}</td><td className="whitespace-nowrap">{l.periodTo ? fmt(l.periodTo) : "Onwards"}</td>
-                      <td className="whitespace-pre-line">{l.clientPendingItem}</td>
-                      <td className="whitespace-nowrap">{fmt(l.clientRaisedOn)}</td>
-                      <td className={late ? "whitespace-nowrap font-semibold text-danger" : "whitespace-nowrap"}>{fmt(l.clientDueBy)}</td>
-                      <td>{l.clientPendingStatus ?? "Open"}</td><td className="w-40" />
+                      <td className="whitespace-nowrap">{fmt(l.periodFrom)}</td><td className="whitespace-nowrap">{l.periodTo ? fmt(l.periodTo) : l.periodFrom ? "Onwards" : ""}</td>
+                      <td className="whitespace-pre-line">{l.item}</td>
+                      <td className="whitespace-nowrap">{fmt(l.askedOn)}</td>
+                      <td className={late(l) ? "whitespace-nowrap font-semibold text-danger" : "whitespace-nowrap"}>{fmt(l.dueBy)}</td>
+                      <td>{l.status}</td><td className="w-40" />
                     </tr>
-                  );
-                })}
+                ))}
               </tbody>
             </table>
           </div>
@@ -311,34 +349,6 @@ export async function ClientPendingReportTab({ ctx, sp }: { ctx: AppContext; sp:
 
 // ============================================================ Team member views
 
-function PendingList({ title, items, today }: { title: string; items: PendingPoint[]; today: Date }) {
-  const byClient = new Map<string, PendingPoint[]>();
-  for (const p of items) byClient.set(p.clientName, [...(byClient.get(p.clientName) ?? []), p]);
-  return (
-    <Card title={`${title} (${items.length})`}>
-      {items.length === 0 ? <p className="text-sm text-muted">Nothing open.</p> : (
-        <ul className="divide-y divide-line text-sm">
-          {[...byClient.entries()].map(([client, list]) => (
-            <li key={client} className="py-2">
-              <p className="font-medium">{client}</p>
-              {list.map((p) => {
-                const due = dueStateOf(p.dueBy, p.status, today);
-                const open = daysOpen(p.raisedOn, p.status, today);
-                return (
-                  <p key={p.key} className="mt-0.5 text-xs">
-                    {p.item} <span className="text-muted">– asked {fmt(p.raisedOn) || "—"} | due {fmt(p.dueBy) || "—"} | {typeof open === "number" ? `${open} days` : open ?? "—"}</span>
-                    {due === "OVERDUE" && <> <Badge tone="danger">OVERDUE</Badge></>}
-                  </p>
-                );
-              })}
-            </li>
-          ))}
-        </ul>
-      )}
-    </Card>
-  );
-}
-
 async function memberFor(ctx: AppContext, sp: SP, viewAll: boolean) {
   const requested = UUID.test(str(sp.employee)) ? str(sp.employee) : "";
   if (viewAll && requested) {
@@ -349,7 +359,7 @@ async function memberFor(ctx: AppContext, sp: SP, viewAll: boolean) {
 }
 
 async function MemberPicker({ ctx, tab, current, extra }: { ctx: AppContext; tab: string; current: string; extra?: React.ReactNode }) {
-  const people = await lineEmployeeOptions(ctx);
+  const people = await withoutTimesheet(ctx.organization.id, await lineEmployeeOptions(ctx));
   return (
     <label className="text-sm"><span className="mb-1 block font-medium">Team member</span>
       <select name="employee" defaultValue={current} className="h-10 max-w-56 rounded-md border border-line bg-surface px-2 text-sm">
@@ -358,63 +368,6 @@ async function MemberPicker({ ctx, tab, current, extra }: { ctx: AppContext; tab
       <input type="hidden" name="tab" value={tab} />
       {extra}
     </label>
-  );
-}
-
-/** The Day Report sheet: fills itself from the day's log; print or save as PDF. */
-export async function DayReportTab({ ctx, sp, viewAll }: { ctx: AppContext; sp: SP; viewAll: boolean }) {
-  const member = await memberFor(ctx, sp, viewAll);
-  if (!member) return <EmptyState kind="people" title="No staff record">Your login is not linked to an employee.</EmptyState>;
-  const iso = ISO.test(str(sp.date)) ? str(sp.date) : isoDateInTz(new Date(), ctx.organization.timezone);
-  const day = dateOnly(iso);
-  const today = todayOf(ctx);
-  const [entries, points] = await Promise.all([
-    prisma.timesheetEntry.findMany({ where: { employeeId: member.id, workDate: day }, orderBy: { serialNumber: "asc" } }),
-    pendingPointsFor(ctx.organization.id, member.id),
-  ]);
-  const minutes = entries.reduce((s, e) => s + (e.approxMinutes ?? 0), 0);
-  const clients = new Set(entries.map((e) => e.clientNameText ?? "")).size;
-  return (
-    <div className="space-y-4">
-      <form className="flex flex-wrap items-end gap-2 print:hidden">
-        <label className="text-sm"><span className="mb-1 block font-medium">Report date</span><input type="date" name="date" defaultValue={iso} className="h-10 rounded-md border border-line bg-surface px-2 text-sm" /></label>
-        {viewAll ? <MemberPicker ctx={ctx} tab="day" current={member.id} /> : <input type="hidden" name="tab" value="day" />}
-        <button className="h-10 rounded-md border border-line bg-surface px-4 text-sm hover:bg-subtle">Show</button>
-        <span className="ml-auto flex gap-2"><PrintButton /><Link href="/app/day-reports" className="inline-flex h-10 items-center rounded-md border border-line px-3 text-sm hover:bg-subtle">Send to manager</Link></span>
-      </form>
-      <header className="text-center">
-        <h2 className="text-lg font-bold tracking-wide">DAILY WORK REPORT</h2>
-        <p className="text-sm text-muted">{ctx.organization.tradeName} · {nameOf(member)} · {formatDate(day)}</p>
-      </header>
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-        <Stat label="Total time (hrs)" value={minutesToHhmm(minutes)} />
-        <Stat label="Work entries" value={entries.length} />
-        <Stat label="Clients visited" value={clients} />
-        <Stat label="Pending with client" value={points.client.length} tone={points.client.length ? "warn" : "neutral"} />
-        <Stat label="Pending with team member" value={points.team.length} tone={points.team.length ? "info" : "neutral"} />
-      </div>
-      <div className="grid gap-4 lg:grid-cols-2">
-        <PendingList title="Pending with client (we asked – client has not given)" items={points.client} today={today} />
-        <PendingList title="Pending with team member (our side – still to do)" items={points.team} today={today} />
-      </div>
-      <Card title="Work done on the day" padded={false}>
-        {entries.length === 0 ? <p className="p-4 text-sm text-muted">No work logged on this day.</p> : (
-          <Table minWidth={980}>
-            <thead><tr><Th>Sr.</Th><Th>Client Name</Th><Th>Place of Work</Th><Th>Work Done</Th><Th>Bank Name</Th><Th>Period</Th><Th>Txns / Entries</Th><Th>Time (Hrs)</Th><Th>Elaboration / Details</Th><Th>Status</Th></tr></thead>
-            <tbody>
-              {entries.map((e, i) => (
-                <tr key={e.id}>
-                  <Td>{i + 1}</Td><Td className="font-medium">{e.clientNameText ?? ""}</Td><Td className="text-xs">{e.placeOfWork ?? ""}</Td><Td>{e.typeOfWork ?? ""}</Td>
-                  <Td className="text-xs">{e.bankName ?? ""}</Td><Td className="whitespace-nowrap text-xs">{e.periodFrom ? `${fmt(e.periodFrom)} – ${fmt(e.periodTo)}` : ""}</Td>
-                  <Td>{e.transactionCount ?? ""}</Td><Td>{e.approxMinutes ? minutesToHhmm(e.approxMinutes) : ""}</Td>
-                  <Td className="max-w-xs text-xs">{e.workDetails ?? ""}</Td><Td className="text-xs">{e.workStatus ? STATUS_OF_WORK_LABEL[e.workStatus] : ""}</Td>
-                </tr>
-              ))}
-            </tbody>
-          </Table>
-        )}
-      </Card>
-    </div>
   );
 }
 

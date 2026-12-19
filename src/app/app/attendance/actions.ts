@@ -3,6 +3,8 @@
 import { overrideSchema, removeReportingOverride, setReportingOverride } from "@/lib/services/reporting-overrides";
 import { decideMarkRequest, escalateMarkRequest, markRequestSchema, raiseMarkRequest } from "@/lib/services/mark-requests";
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
+import { fillMissingAddresses } from "@/lib/services/geocode";
 import { BusinessRuleError, parseForm, safeAction, type ActionState } from "@/lib/actions";
 import { actionContext } from "@/lib/session";
 import { decideLeave, ensureAdminEmployee, leaveSchema, markAttendance, markLunch, markSchema, requestLeave } from "@/lib/services/attendance";
@@ -15,6 +17,10 @@ import { endVisit, startVisit, visitEndSchema, visitSchema } from "@/lib/service
 import { askPass, askPassSchema, decidePass, decidePassSchema, grantPass, grantPassSchema } from "@/lib/services/geofence";
 import { saveWorker, saveWorkerDay, setWorkerActive, setWorkerPaid, workerDaySchema, workerSchema } from "@/lib/services/daily-workers";
 
+
+/** The street address of the mark's map point is looked up after the answer is sent (tracker S.No. 194). */
+const fillAddresses = (organizationId: string) => after(() => fillMissingAddresses(organizationId, 6).then(() => undefined, () => undefined));
+
 export async function markAction(kind: "in" | "out", _p: ActionState, fd: FormData): Promise<ActionState> {
   const parsed = parseForm(markSchema, fd);
   if (!parsed.success) return parsed.state;
@@ -24,6 +30,7 @@ export async function markAction(kind: "in" | "out", _p: ActionState, fd: FormDa
     const me = await ensureAdminEmployee(ctx);
     const r = await markAttendance(me, kind, parsed.data, fd);
     revalidatePath("/app/attendance");
+    fillAddresses(ctx.organization.id);
     if (kind === "in") {
       if (r.band === "VERY_LATE") return { ok: true, message: `Marked in, ${r.lateMinutes} minutes late. Late by more than an hour counts as a half day, unless it is your one informed late arrival this month.` };
       if (r.late) return { ok: true, message: `Marked in, ${r.lateMinutes} minutes late. Three late arrivals (15 minutes to 1 hour) in a month make a half day.` };
@@ -71,6 +78,7 @@ export async function lunchAction(kind: "out" | "in", _p: ActionState, fd: FormD
     const n = (k: string, lim: number) => { const x = Number(fd.get(k)); return fd.get(k) && Number.isFinite(x) && Math.abs(x) <= lim ? x : undefined; };
     await markLunch(ctx, kind, { latitude: n("latitude", 90), longitude: n("longitude", 180) });
     revalidatePath("/app/attendance");
+    fillAddresses(ctx.organization.id);
     return { ok: true, message: kind === "out" ? "Lunch started. Enjoy your meal." : "Welcome back. Lunch time is recorded." };
   });
 }
@@ -104,6 +112,7 @@ export async function startVisitAction(_p: ActionState, fd: FormData): Promise<A
     const ctx = await actionContext("attendance.mark_own");
     const message = await startVisit(ctx, parsed.data);
     revalidatePath("/app/attendance");
+    fillAddresses(ctx.organization.id);
     return { ok: true, message };
   });
 }
@@ -115,6 +124,7 @@ export async function endVisitAction(_p: ActionState, fd: FormData): Promise<Act
     const ctx = await actionContext("attendance.mark_own");
     const message = await endVisit(ctx, parsed.data);
     revalidatePath("/app/attendance");
+    fillAddresses(ctx.organization.id);
     return { ok: true, message };
   });
 }

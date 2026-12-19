@@ -5,7 +5,7 @@ import { dateOnly, toIsoDate } from "@/lib/dates";
 import { availableFor, utilisation, type Utilisation } from "@/lib/domain/hours-utilisation";
 import type { AppContext } from "@/lib/session";
 import { timesheetWho } from "./worklog";
-import { getPolicy } from "./office-rules";
+import { getPolicy, noTimesheetIds } from "./office-rules";
 
 export type UtilisationRow = Utilisation & { employeeId: string; name: string; date: string; attendance: string | null; entries: number };
 
@@ -19,8 +19,9 @@ export async function hoursUtilisation(ctx: AppContext, from: string, to: string
   const who = timesheetWho(ctx);
   const employeeWhere: Prisma.EmployeeWhereInput = { organizationId: ctx.organization.id, ...(who.employee ? (who.employee as Prisma.EmployeeWhereInput) : {}), ...(who.employeeId ? { id: who.employeeId as string } : {}), ...(employeeId ? { AND: [{ id: employeeId }] } : {}) };
   const range = { gte: dateOnly(from), lte: dateOnly(to) };
-  const [policy, logged, records] = await Promise.all([
+  const [policy, none, logged, records] = await Promise.all([
     getPolicy(ctx.organization.id),
+    noTimesheetIds(ctx.organization.id),
     prisma.timesheetEntry.groupBy({
       by: ["employeeId", "workDate"],
       where: { organizationId: ctx.organization.id, ...who, workDate: range, ...(employeeId ? { employeeId } : {}) },
@@ -36,7 +37,8 @@ export async function hoursUtilisation(ctx: AppContext, from: string, to: string
   const key = (e: string, d: Date) => `${e}|${toIsoDate(d)}`;
   const att = new Map(records.map((r) => [key(r.employeeId, r.attendanceDate), r.status as string]));
   const log = new Map(logged.map((g) => [key(g.employeeId, g.workDate), { minutes: g._sum.approxMinutes ?? 0, count: g._count._all }]));
-  const keys = [...new Set([...att.keys(), ...log.keys()])];
+  // Not for people without the timesheet (office boy, driver), unless they logged work all the same.
+  const keys = [...new Set([...att.keys(), ...log.keys()])].filter((k) => log.has(k) || !none.has(k.split("|")[0]));
   const ids = [...new Set(keys.map((k) => k.split("|")[0]))];
   const names = new Map((await prisma.employee.findMany({ where: { id: { in: ids } }, select: { id: true, firstName: true, lastName: true } })).map((e) => [e.id, `${e.firstName} ${e.lastName ?? ""}`.trim()]));
   const rows = keys.map((k) => {

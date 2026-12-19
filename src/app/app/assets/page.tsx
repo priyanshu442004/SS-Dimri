@@ -118,10 +118,10 @@ export default async function AssetsPage({ searchParams }: { searchParams: Promi
     return (
       <div className="space-y-6">
         <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-          <Stat label="Assets" value={rows.length} hint={inr(rows.reduce((t, r) => t + Number(r.cost ?? 0), 0)) + " cost"} />
-          <Stat label="Issued" value={count("ISSUED")} tone="info" />
-          <Stat label="In stock" value={count("IN_STOCK")} tone="ok" />
-          <Stat label="Under repair / disposed" value={`${count("UNDER_REPAIR")} / ${count("DISPOSED")}`} />
+          <Stat label="Assets" value={rows.length} href="/app/assets" hint={inr(rows.reduce((t, r) => t + Number(r.cost ?? 0), 0)) + " cost"} />
+          <Stat label="Allocated" value={count("ISSUED")} tone="info" href="/app/assets?status=ISSUED" />
+          <Stat label="In stock" value={count("IN_STOCK")} tone="ok" href="/app/assets?status=IN_STOCK" />
+          <Stat label="Under repair / disposed" value={`${count("UNDER_REPAIR")} / ${count("DISPOSED")}`} href="/app/assets?status=UNDER_REPAIR" />
         </div>
         <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
           <div className="space-y-3">
@@ -133,7 +133,7 @@ export default async function AssetsPage({ searchParams }: { searchParams: Promi
             </form>
             {rows.length === 0 ? <EmptyState kind="documents" title="No assets yet">Add the firm&apos;s laptops, desktops, printers, mobiles and furniture on the right.</EmptyState> : (
               <Table minWidth={980}>
-                <thead><tr><Th>Code</Th><Th>Asset</Th><Th>Purchase</Th><Th>Location / condition</Th><Th>Status</Th><Th>Assigned to</Th><Th /></tr></thead>
+                <thead><tr><Th>Code</Th><Th>Asset</Th><Th>Purchase</Th><Th>Location / condition</Th><Th>Status</Th><Th>Allocated to</Th><Th /></tr></thead>
                 <tbody>
                   {rows.map((a) => {
                     const holder = a.issues.find((i) => !i.returnedOn);
@@ -144,8 +144,8 @@ export default async function AssetsPage({ searchParams }: { searchParams: Promi
                         <Td className="whitespace-nowrap text-xs">{a.purchaseDate ? formatDate(a.purchaseDate) : "—"}<div>{inr(a.cost)}{a.vendor ? ` · ${a.vendor}` : ""}</div></Td>
                         <Td className="text-xs">{a.location ?? "—"}<div className="text-muted">{a.condition ? ASSET_CONDITIONS[a.condition as keyof typeof ASSET_CONDITIONS] : ""}</div></Td>
                         <Td className="text-xs"><Badge tone={STATUS_TONE[a.status as keyof typeof STATUS_TONE] ?? "neutral"}>{ASSET_STATUSES[a.status as keyof typeof ASSET_STATUSES] ?? a.status}</Badge>{a.spareParts.length > 0 && <div className="mt-1 text-muted">{a.spareParts.length} spare part{a.spareParts.length === 1 ? "" : "s"}</div>}</Td>
-                        <Td className="text-xs">{holder ? <><Link href={`/app/employees/${holder.employee.id}`} className="font-medium text-ink hover:underline">{person(holder.employee)}</Link><div className="text-muted">since {formatDate(holder.issuedOn)}</div></> : <span className="text-muted">—</span>}</Td>
-                        <Td><Link href={`/app/assets?asset=${a.id}#asset`} className="whitespace-nowrap text-sm font-medium text-brand-700 hover:underline">{a.status === "IN_STOCK" ? "Issue to someone" : a.status === "ISSUED" ? "Take back" : "Open"}</Link></Td>
+                        <Td className="text-xs">{holder ? <><Link href={`/app/employees/${holder.employee.id}`} className="font-medium text-ink hover:underline">{person(holder.employee)}</Link><div className="text-muted">allocated on {formatDate(holder.issuedOn)}</div></> : <span className="text-muted">Not allocated</span>}</Td>
+                        <Td><Link href={`/app/assets?asset=${a.id}#asset`} className="whitespace-nowrap text-sm font-medium text-brand-700 hover:underline">{a.status === "IN_STOCK" ? "Allocate" : a.status === "ISSUED" ? "Take back" : "Open"}</Link></Td>
                       </tr>
                     );
                   })}
@@ -158,12 +158,12 @@ export default async function AssetsPage({ searchParams }: { searchParams: Promi
               <section id="asset" className="scroll-mt-24 space-y-4">
                 <Card title={`${open.code} · ${open.description}`} actions={<Link href="/app/assets" className="text-xs text-muted hover:text-ink">Close</Link>}>
                   {open.status === "ISSUED" ? (
-                    <><p className="mb-2 text-sm">With <strong>{person(open.issues.find((i) => !i.returnedOn)!.employee)}</strong> since {formatDate(open.issues.find((i) => !i.returnedOn)!.issuedOn)}.</p><ReturnForm action={returnAssetAction.bind(null, open.id)} conditions={CONDITIONS} today={today} /></>
+                    <><p className="mb-2 text-sm">Allocated to <strong>{person(open.issues.find((i) => !i.returnedOn)!.employee)}</strong> on {formatDate(open.issues.find((i) => !i.returnedOn)!.issuedOn)}.</p><ReturnForm action={returnAssetAction.bind(null, open.id)} conditions={CONDITIONS} today={today} /></>
                   ) : open.status !== "DISPOSED" ? (
                     <IssueForm action={issueAssetAction.bind(null, open.id)} employees={employees} conditions={CONDITIONS} today={today} />
-                  ) : <p className="text-sm text-muted">Disposed: it cannot be issued.</p>}
+                  ) : <p className="text-sm text-muted">Disposed: it cannot be allocated.</p>}
                   <h3 className="mb-1 mt-4 text-sm font-semibold">History</h3>
-                  {open.issues.length === 0 ? <p className="text-sm text-muted">Never issued.</p> : (
+                  {open.issues.length === 0 ? <p className="text-sm text-muted">Never allocated.</p> : (
                     <ul className="divide-y divide-line text-sm">{open.issues.map((i) => <li key={i.id} className="py-1.5">{person(i.employee)} · out {formatDate(i.issuedOn)}{i.issueCondition ? ` (${ASSET_CONDITIONS[i.issueCondition as keyof typeof ASSET_CONDITIONS] ?? i.issueCondition})` : ""} · {i.returnedOn ? `in ${formatDate(i.returnedOn)}${i.returnCondition ? ` (${ASSET_CONDITIONS[i.returnCondition as keyof typeof ASSET_CONDITIONS] ?? i.returnCondition})` : ""}` : "still with them"}{i.notes && <span className="block text-xs text-muted">{i.notes}</span>}</li>)}</ul>
                   )}
                 </Card>
@@ -174,7 +174,7 @@ export default async function AssetsPage({ searchParams }: { searchParams: Promi
                 </Card>
               </section>
             ) : (
-              <Card title="Add an asset"><AssetForm action={saveAssetAction.bind(null, null)} categories={ASSET_CATEGORIES} conditions={CONDITIONS} /></Card>
+              <Card title="Add an asset"><AssetForm action={saveAssetAction.bind(null, null)} categories={ASSET_CATEGORIES} conditions={CONDITIONS} employees={employees} today={today} /></Card>
             )}
           </div>
         </div>

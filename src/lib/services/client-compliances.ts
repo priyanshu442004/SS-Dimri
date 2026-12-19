@@ -140,3 +140,37 @@ export async function saveClientCompliances(tx: Prisma.TransactionClient, client
   }
   return { departments: depts.length, compliances: items.length, scheduled };
 }
+
+/**
+ * Trackers → "Applicable to which clients" (client video, 18 Dec 2026): tick a return / compliance Yes or No for
+ * many clients at once. Yes adds it to the client's compliances (and its department), with the date for rules
+ * that need one (order date of an appeal, AGM date …); No removes it from the client — tasks already created stay.
+ */
+export async function setApplicable(
+  organizationId: string, clientIds: string[], itemId: string, yes: boolean, date?: string | null,
+): Promise<{ changed: number }> {
+  const item = await prisma.complianceItem.findFirst({ where: { AND: [itemsOf(organizationId), { id: itemId, isFirmOnly: false }] }, select: { id: true, department: true, name: true, schedule: true } });
+  if (!item) throw new BusinessRuleError("Compliance not found.");
+  const clients = await prisma.client.findMany({ where: { id: { in: clientIds }, organizationId }, select: { id: true, departments: true } });
+  const start = date ? dateOnly(date) : null;
+  if (start && !parseSchedule(item.schedule)) throw new BusinessRuleError(`${item.name} has no due date rule, so no date is needed.`);
+  const today = todayDateOnly();
+  if (start && (start < addDays(today, -400) || start > addDays(today, 800))) throw new BusinessRuleError("The date must be within about a year back and two years ahead.");
+  let changed = 0;
+  await prisma.$transaction(async (tx) => {
+    const current = await tx.clientCompliance.findMany({ where: { clientId: { in: clients.map((c) => c.id) }, complianceItemId: item.id }, select: { id: true, clientId: true } });
+    const has = new Map(current.map((c) => [c.clientId, c.id]));
+    for (const c of clients) {
+      if (yes) {
+        if (!c.departments.includes(item.department)) await tx.client.update({ where: { id: c.id }, data: { departments: [...c.departments, item.department] } });
+        const id = has.get(c.id);
+        if (id) { if (start) { await tx.clientCompliance.update({ where: { id }, data: { startDate: start, scheduledOn: today } }); changed++; } }
+        else { await tx.clientCompliance.create({ data: { clientId: c.id, complianceItemId: item.id, startDate: start, scheduledOn: start ? today : null } }); changed++; }
+      } else if (has.has(c.id)) {
+        await tx.clientCompliance.delete({ where: { id: has.get(c.id)! } });
+        changed++;
+      }
+    }
+  }, { timeout: 60_000 });
+  return { changed };
+}

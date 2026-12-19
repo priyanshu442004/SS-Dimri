@@ -407,54 +407,7 @@ export async function updatePendingItem(ctx: AppContext, itemId: string, v: z.in
   });
 }
 
-// ============================================================ Day reports (11)
-
-export const dayReportSchema = z.object({
-  reportDate: zIsoDate,
-  workPlan: zOptionalText(4000),
-  completedWork: zOptionalText(4000),
-  newAssignments: zOptionalText(4000),
-  pendingWork: zOptionalText(4000),
-  blockers: zOptionalText(4000),
-  summary: zOptionalText(4000),
-  "recipientIds[]": z.array(z.uuid()).default([]),
-  submit: z.enum(["draft", "send"]),
-});
-
-export async function saveDayReport(ctx: AppContext, v: z.infer<typeof dayReportSchema>) {
-  const employeeId = requireEmployee(ctx);
-  const recipients = v["recipientIds[]"].filter((r) => r !== employeeId);
-  if (v.submit === "send" && recipients.length === 0) throw new BusinessRuleError("Choose the manager(s) to send the report to.");
-  const valid = await prisma.employee.count({ where: { id: { in: recipients }, organizationId: ctx.organization.id } });
-  if (valid !== recipients.length) throw new BusinessRuleError("Invalid recipient.");
-  const day = dateOnly(v.reportDate);
-  return prisma.$transaction(async (tx) => {
-    const existing = await tx.dayReport.findFirst({ where: { reportingEmployeeId: employeeId, reportDate: day } });
-    if (existing && existing.status !== "DRAFT") throw new BusinessRuleError("The report for this date has already been sent.");
-    const data = {
-      workPlan: v.workPlan, completedWork: v.completedWork, newAssignments: v.newAssignments, pendingWork: v.pendingWork,
-      blockers: v.blockers, summary: v.summary,
-      status: v.submit === "send" ? ("SUBMITTED" as const) : ("DRAFT" as const),
-      submittedAt: v.submit === "send" ? new Date() : null,
-    };
-    const report = existing
-      ? await tx.dayReport.update({ where: { id: existing.id }, data })
-      : await tx.dayReport.create({ data: { ...data, organizationId: ctx.organization.id, reportingEmployeeId: employeeId, reportDate: day } });
-    await tx.dayReportRecipient.deleteMany({ where: { dayReportId: report.id } });
-    await tx.dayReportRecipient.createMany({
-      data: recipients.map((r) => ({ dayReportId: report.id, recipientEmployeeId: r, sentAt: v.submit === "send" ? new Date() : null })),
-    });
-    await audit(tx, ctx, v.submit === "send" ? "day_report.submitted" : "day_report.draft_saved", "day_report", report.id, { recipients: recipients.length });
-    if (v.submit === "send") {
-      await notifyEmployees(tx, ctx.organization.id, recipients, {
-        type: "dayreport.received",
-        title: `Day report from ${ctx.employee!.firstName} (${v.reportDate})`,
-        link: `/app/day-reports/${report.id}`,
-      });
-    }
-    return report;
-  });
-}
+// ============================================================ Day reports (11): read only since 18 Dec 2026 (S.No. 193)
 
 /** A recipient manager reviews (acknowledges) a day report, optionally with a remark. */
 export async function acknowledgeDayReport(ctx: AppContext, reportId: string, remark?: string) {
@@ -475,36 +428,6 @@ export async function acknowledgeDayReport(ctx: AppContext, reportId: string, re
       link: `/app/day-reports/${reportId}`,
     });
   });
-}
-
-/** Suggested day-report text built from the day's timesheet, tasks and pending items (no retyping). */
-export async function dayReportSuggestion(ctx: AppContext, iso: string) {
-  const employeeId = requireEmployee(ctx);
-  const day = dateOnly(iso);
-  const start = new Date(`${iso}T00:00:00+05:30`);
-  const end = new Date(start.getTime() + 86_400_000);
-  const [entries, completed, assigned, pending] = await Promise.all([
-    prisma.timesheetEntry.findMany({ where: { employeeId, workDate: day }, orderBy: { serialNumber: "asc" } }),
-    prisma.taskActivity.findMany({
-      where: { type: "STATUS_CHANGED", toValue: { in: ["COMPLETED", "PENDING_REVIEW"] }, createdAt: { gte: start, lt: end }, actorUserId: ctx.user.id },
-      select: { task: { select: { title: true } }, toValue: true },
-    }),
-    prisma.taskAssignment.findMany({ where: { employeeId, assignedAt: { gte: start, lt: end } }, select: { task: { select: { title: true } } } }),
-    prisma.pendingItem.findMany({
-      where: { status: { not: "CLOSED" }, OR: [{ raisedByEmployeeId: employeeId }, { pendingWithEmployeeId: employeeId }] },
-      select: { requestDescription: true, pendingWith: true, client: { select: { tradeName: true } } },
-      take: 20,
-    }),
-  ]);
-  const lines = (xs: string[]) => xs.map((x) => `• ${x}`).join("\n");
-  return {
-    completedWork: lines([
-      ...entries.map((e) => `${e.clientNameText ?? "Internal"} — ${e.typeOfWork ?? "work"}${e.workDetails ? `: ${e.workDetails}` : ""}${e.approxMinutes ? ` (${Math.round(e.approxMinutes / 6) / 10}h)` : ""}`),
-      ...completed.map((c) => `${c.task.title} — ${c.toValue === "COMPLETED" ? "completed" : "submitted for review"}`),
-    ]),
-    newAssignments: lines(assigned.map((a) => a.task.title)),
-    pendingWork: lines(pending.map((p) => `${p.client?.tradeName ? `${p.client.tradeName}: ` : ""}${p.requestDescription} (${p.pendingWith === "CLIENT" ? "with client" : "with team"})`)),
-  };
 }
 
 export async function auditWorklog(ctx: AppContext, action: string, id: string) {

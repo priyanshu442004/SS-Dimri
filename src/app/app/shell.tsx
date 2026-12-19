@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useCallback, useState, useSyncExternalStore, ViewTransition, type ReactNode } from "react";
+import { Suspense, useCallback, useState, useSyncExternalStore, ViewTransition, type ReactNode } from "react";
 import { clsx } from "clsx";
 import {
   Bell, BookOpen, Briefcase, FileUser, Building2, CalendarDays, ChartColumn, ChevronRight, ChevronsLeft, ChevronsRight, Clock, FileText, Flag, Home, IdCard, LayoutGrid, ListChecks,
@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { CommandPalette, usePaletteShortcut } from "@/components/command-palette";
 import { MotionDirector } from "@/components/motion-director";
+import { BackButton } from "@/components/back-button";
 import { LanguageSwitch } from "@/components/language-switch";
 import { AI_PRODUCTS } from "@/lib/ai-products";
 import type { NavItem } from "./nav";
@@ -26,7 +27,7 @@ const iconFor = (n: NavItem) => ICONS[n.icon as keyof typeof ICONS] ?? Home;
 const SEGMENT_LABELS: Record<string, string> = {
   app: "Home", admin: "Dashboard", manager: "Dashboard", senior: "Dashboard", workspace: "Dashboard",
   clients: "Clients", approvals: "Approvals", new: "New", employees: "Employees", allocations: "Team allocation", tasks: "Tasks",
-  attendance: "Attendance", timesheet: "Timesheet", "day-reports": "Day reports", pending: "Pending tracker", reports: "Reports",
+  attendance: "Attendance", timesheet: "Timesheet", "day-reports": "Earlier day reports", penalties: "Penalties", resignation: "Resignation", exceptions: "Exception reports", trackers: "Trackers", "utility-bills": "Utility bills", rules: "Office rules", pending: "Pending tracker", reports: "Reports",
   services: "Services & departments", compliances: "Compliance", payroll: "Payroll", import: "Import from Excel", settings: "Settings", notifications: "Notifications",
   onboarding: "My employee record", profile: "My profile", observations: "Client observations", dues: "Fees & dues", search: "Search", "no-access": "No access", assistant: "AI assistant", reporting: "AI reporting",
   "ai-products": "Workflow automation", report: "Allocation reports", reminders: "Reminders", assets: "Assets", careers: "Careers", access: "Client & team access", bulk: "Bulk allocate / transfer", groups: "Client groups",
@@ -48,6 +49,14 @@ const collapseStore = {
   get() { try { return localStorage.getItem(COLLAPSE_KEY) === "1"; } catch { return false; } },
   set(v: boolean) { try { localStorage.setItem(COLLAPSE_KEY, v ? "1" : "0"); } catch { /* storage unavailable */ } window.dispatchEvent(new Event("ssda-sidebar")); },
 };
+
+const HOMES = ["/app", "/app/admin", "/app/manager", "/app/senior", "/app/workspace"];
+/** The page above in the address; "/app/reports" and two careers folders have no page of their own. */
+function parentOf(pathname: string): string {
+  if (HOMES.includes(pathname)) return pathname;
+  const up = pathname.slice(0, pathname.lastIndexOf("/")) || "/app";
+  return ["/app/reports", "/app/careers/positions", "/app/careers/candidates", "/app/timesheet/tracker", "/app/ai-products"].includes(up) ? parentOf(up) : up;
+}
 
 function Breadcrumbs({ pathname }: { pathname: string }) {
   const parts = pathname.split("/").filter(Boolean);
@@ -231,7 +240,7 @@ export function AppShell({
   );
 
   return (
-    <div className="flex min-h-full flex-1 bg-canvas">
+    <div data-shell className="flex min-h-full flex-1 bg-canvas">
       <MotionDirector />
       <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded focus:bg-surface focus:px-3 focus:py-2">
         Skip to content
@@ -267,6 +276,7 @@ export function AppShell({
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Top bar */}
         <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b border-line bg-surface/85 px-4 backdrop-blur-md print:hidden sm:px-6">
+          <Suspense><BackButton parent={parentOf(pathname)} /></Suspense>
           <span className="truncate font-editorial text-lg lg:hidden">{orgName}</span>
           <div className="hidden min-w-0 lg:block"><Breadcrumbs pathname={pathname} /></div>
           <div className="ml-auto flex items-center gap-1.5">

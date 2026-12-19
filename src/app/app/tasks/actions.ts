@@ -61,8 +61,10 @@ export async function taskTransitionAction(taskId: string, _p: ActionState, fd: 
   return safeAction(async () => {
     const ctx = await actionContext("tasks.update_assigned");
     const logged = await performTaskAction(ctx, taskId, parsed.data.action, parsed.data.comment);
-    revalidatePath(`/app/tasks/${taskId}`);
+    revalidatePath("/app/tasks", "layout");
     revalidatePath("/app/timesheet");
+    if (parsed.data.action === "approve") return { ok: true, message: "Approved." };
+    if (parsed.data.action === "request_changes") return { ok: true, message: "Sent back with your remark." };
     return { ok: true, message: logged ? `Sent for review. ${Math.floor(logged / 60)}h ${String(logged % 60).padStart(2, "0")}m added to your timesheet.` : parsed.data.action === "submit" ? "Sent for review." : "Task updated." };
   });
 }

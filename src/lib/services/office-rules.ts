@@ -147,6 +147,15 @@ export async function leadsOf(employeeIds: string[]): Promise<Map<string, string
   return out;
 }
 
+/** "Sanjay Kumar, Amit Sharma": each person's Team Lead / Manager names (reporting lines), for list columns (S.No. 192). */
+export async function leadNamesOf(employeeIds: string[]): Promise<Map<string, string>> {
+  const leads = await leadsOf(employeeIds);
+  const ids = [...new Set([...leads.values()].flat())];
+  if (!ids.length) return new Map();
+  const people = new Map((await prisma.employee.findMany({ where: { id: { in: ids } }, select: { id: true, firstName: true, lastName: true } })).map((e) => [e.id, `${e.firstName} ${e.lastName ?? ""}`.trim()]));
+  return new Map([...leads].map(([id, ms]) => [id, ms.map((m) => people.get(m)).filter(Boolean).join(", ")]));
+}
+
 /** People who report directly to this member. */
 export async function reporteeIds(ctx: AppContext): Promise<string[]> {
   if (!ctx.employee) return [];
@@ -188,6 +197,24 @@ export async function ruleSubjects(organizationId: string): Promise<Map<string, 
     role: m.role as Role,
     plans: canUseModule({ role: m.role as Role, moduleRestricted: m.moduleRestricted, allowedModules: m.allowedModules }, "timesheet" as ModuleKey),
   }]));
+}
+
+/**
+ * People whose module access leaves the timesheet out (office boy, driver: Attendance and Payroll only). They are not
+ * listed in the Team daily log, timesheet, morning plan and EOD reports (client, 18 Dec 2026, S.No. 198).
+ */
+export async function noTimesheetIds(organizationId: string): Promise<Set<string>> {
+  const rows = await prisma.organizationMembership.findMany({
+    where: { organizationId, status: "ACTIVE", employeeId: { not: null }, moduleRestricted: true },
+    select: { employeeId: true, role: true, allowedModules: true },
+  });
+  return new Set(rows.filter((m) => !canUseModule({ role: m.role as Role, moduleRestricted: true, allowedModules: m.allowedModules }, "timesheet" as ModuleKey)).map((m) => m.employeeId!));
+}
+
+/** A staff picker's options without those people; `keep` = ids that stay because they did log work. */
+export async function withoutTimesheet<T extends { value: string }>(organizationId: string, options: T[], keep: readonly string[] = []): Promise<T[]> {
+  const none = await noTimesheetIds(organizationId);
+  return options.filter((o) => !none.has(o.value) || keep.includes(o.value));
 }
 
 /** Does the morning plan / EOD apply to the signed-in member? */

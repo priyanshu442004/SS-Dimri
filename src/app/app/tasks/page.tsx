@@ -9,7 +9,9 @@ import { formatDateTime, isoDateInTz } from "@/lib/dates";
 import { stageProgress } from "@/lib/domain/compliance-workflows";
 import { isTaskOverdue } from "@/lib/domain/derived";
 import { OPEN_STATUSES } from "@/lib/domain/task-workflow";
-import { assignedByMe, mayEditTask, taskScope } from "@/lib/services/tasks";
+import { taskTransitionAction } from "./actions";
+import { ReviewRow } from "./review-row";
+import { assignedByMe, mayEditTask, mayReview, taskScope } from "@/lib/services/tasks";
 import { MonthCalendar } from "@/components/month-calendar";
 import { Badge, EmptyState, LinkButton, PageHeader, Pagination, StatusBadge, TabNav, Table, Td, Th } from "@/components/ui";
 import { ListChecks, Mic } from "lucide-react";
@@ -83,7 +85,7 @@ export default async function TasksPage({ searchParams }: PageProps<"/app/tasks"
       skip: view === "list" ? (page - 1) * PAGE_SIZE : 0, // board and calendar show up to 500
       take: view === "list" ? PAGE_SIZE : 500,
       select: {
-        id: true, title: true, status: true, priority: true, isAsap: true, dueAt: true, makerStatus: true, checkerStatus: true, createdById: true, workflowCode: true, stageNo: true,
+        id: true, title: true, status: true, priority: true, isAsap: true, dueAt: true, makerStatus: true, checkerStatus: true, createdById: true, workflowCode: true, stageNo: true, makerEmployeeId: true, checkerEmployeeId: true, reviewerEmployeeId: true,
         _count: { select: { attachments: { where: { kind: "AUDIO" } } } },
         client: { select: { tradeName: true } },
         assignments: { where: { removedAt: null }, select: { assignedById: true, employee: { select: { firstName: true } } } },
@@ -206,12 +208,13 @@ export default async function TasksPage({ searchParams }: PageProps<"/app/tasks"
                   <StepLine code={t.workflowCode} n={t.stageNo} />
                   <span className="mt-1.5 flex flex-wrap items-center gap-1 text-xs text-muted">{t.isAsap && <Badge tone="danger">Urgent</Badge>}<StatusBadge status={t.priority} />{isTaskOverdue(t) && <StatusBadge status="OVERDUE" />}{t.dueAt && <span>Due {formatDateTime(t.dueAt)}</span>}</span>
                 </Link>
+                {scope === "review" && mayReview(ctx, t) && <div className="px-4 pb-3"><ReviewRow action={taskTransitionAction.bind(null, t.id)} title={t.title} /></div>}
               </li>
             ))}
           </ul>
           <div className="hidden md:block">
           <Table minWidth={860} paginate={false}>
-            <thead><tr><Th>Task</Th><Th>Client</Th><Th>Assigned to</Th><Th>Priority</Th><Th>Due</Th><Th>Status</Th><Th>Maker / checker</Th></tr></thead>
+            <thead><tr><Th>Task</Th><Th>Client</Th><Th>Assigned to</Th><Th>Priority</Th><Th>Due</Th><Th>Status</Th><Th>Maker / checker</Th>{scope === "review" && <Th>Your review</Th>}</tr></thead>
             <tbody>
               {tasks.map((t) => (
                 <tr key={t.id} className="hover:bg-subtle/50">
@@ -229,6 +232,7 @@ export default async function TasksPage({ searchParams }: PageProps<"/app/tasks"
                     {t.makerStatus.replaceAll("_", " ").toLowerCase()} / {t.checkerStatus.replaceAll("_", " ").toLowerCase()}
                     {mayEditTask(ctx, t) && <Link href={`/app/tasks/${t.id}?edit=1#edit`} className="ml-2 font-medium text-brand-700 hover:underline">Edit</Link>}
                   </Td>
+                  {scope === "review" && <Td>{mayReview(ctx, t) ? <ReviewRow action={taskTransitionAction.bind(null, t.id)} title={t.title} /> : <span className="text-xs text-muted">Open the task</span>}</Td>}
                 </tr>
               ))}
             </tbody>

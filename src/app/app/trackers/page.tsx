@@ -4,9 +4,12 @@ import Link from "next/link";
 import { ListChecks } from "lucide-react";
 import clsx from "clsx";
 import { requireCapability } from "@/lib/session";
+import { can } from "@/lib/permissions";
+import { AutoSubmitSelect } from "@/components/auto-submit";
+import { ApplicabilityList, CreateMissing, NotApplicable, StepCell } from "./cells";
 import { formatDate, isoDateInTz } from "@/lib/dates";
 import { CELL_LABELS, TRACKER_STATUS_LABELS, TRACKER_STATUS_ORDER, TRACKER_TABS, type CellState, type TrackerStatus } from "@/lib/domain/trackers";
-import { parseTrackerFilters, trackerOwners, trackerView } from "@/lib/services/trackers";
+import { applicabilityView, parseTrackerFilters, trackerOwners, trackerView } from "@/lib/services/trackers";
 import { billCounts, hasBillAccess } from "@/lib/services/utility-bills";
 import { Badge, Card, DownloadButton, EmptyState, PageHeader, Stat, TabNav, Table, Td, Th } from "@/components/ui";
 
@@ -28,7 +31,7 @@ export default async function TrackersPage({ searchParams }: { searchParams: Pro
   const tabs = TRACKER_TABS.filter((t) => t.key !== "utility" || bills);
   const qs = (patch: Record<string, string | undefined>) => {
     const p = new URLSearchParams();
-    const all = { tab: f.tab, workflow: f.workflow, month: f.month, owner: f.owner, q: f.q, status: f.status, step: f.step ? String(f.step) : undefined, ...patch };
+    const all = { tab: f.tab, view: f.view, show: f.show, workflow: f.workflow, item: f.item, month: f.month, owner: f.owner, q: f.q, status: f.status, step: f.step ? String(f.step) : undefined, ...patch };
     for (const [k, v] of Object.entries(all)) if (v) p.set(k, v);
     return `/app/trackers?${p.toString()}`;
   };
@@ -36,7 +39,7 @@ export default async function TrackersPage({ searchParams }: { searchParams: Pro
   return (
     <>
       <PageHeader icon={<ListChecks />} title="Trackers"
-        description="Every client's returns and compliances with the step each one has reached. The status updates by itself as the team moves the steps on the task — there is nothing to fill in here."
+        description="Every client's returns and compliances with the step each one has reached. Pick a return (GSTR-1, GSTR-3B …) to see which clients have filed it and which are pending; tick a step right in the grid as the work is done."
         actions={f.tab !== "utility" && <DownloadButton href={qs({}).replace("/app/trackers?", "/app/trackers/export?")}>Export to Excel</DownloadButton>} />
       <TabNav current={f.tab} tabs={tabs.map((t) => ({ key: t.key, label: t.label, href: t.key === "utility" ? "/app/trackers?tab=utility" : `/app/trackers?tab=${t.key}${f.month ? `&month=${f.month}` : ""}` }))} />
       {f.tab === "utility" ? <Utility /> : <Steps />}
@@ -62,6 +65,64 @@ export default async function TrackersPage({ searchParams }: { searchParams: Pro
   async function Steps() {
     const [v, owners] = await Promise.all([trackerView(ctx, f), trackerOwners(ctx)]);
     const thisMonth = isoDateInTz(new Date(), ctx.organization.timezone).slice(0, 7);
+    const manage = can(ctx, "compliance.manage");
+    const filterForm = (
+      <form className="flex flex-wrap items-end gap-2" role="search">
+        <input type="hidden" name="tab" value={f.tab} />
+        {f.view && <input type="hidden" name="view" value={f.view} />}
+        {f.show && <input type="hidden" name="show" value={f.show} />}
+        {f.status && <input type="hidden" name="status" value={f.status} />}
+        {f.step && <input type="hidden" name="step" value={f.step} />}
+        {v.items.length > 0 && (
+          <label className="text-xs text-muted">Return / compliance
+            <AutoSubmitSelect name="item" defaultValue={v.item?.itemId ?? ""} className={`${selectCls} block max-w-72`} aria-label="Return / compliance">
+              <option value="">All in {v.tab.label}</option>
+              {v.workflows.map((w) => {
+                const mine = v.items.filter((i) => i.workflowCode === w.code);
+                return mine.length ? <optgroup key={w.code} label={w.label}>{mine.map((i) => <option key={i.id} value={i.id}>{i.name} ({i.clients} client{i.clients === 1 ? "" : "s"})</option>)}</optgroup> : null;
+              })}
+            </AutoSubmitSelect>
+          </label>
+        )}
+        <label className="text-xs text-muted">Period (due in)
+          <input type="month" name="month" defaultValue={f.month ?? ""} className={`${selectCls} block`} />
+        </label>
+        <label className="text-xs text-muted">Maker
+          <AutoSubmitSelect name="owner" defaultValue={f.owner ?? ""} className={`${selectCls} block`} aria-label="Owner">
+            <option value="">Everyone I can see</option>
+            {owners.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </AutoSubmitSelect>
+        </label>
+        <SearchBox key={f.q ?? ""} defaultValue={f.q ?? ""} placeholder="Client, GSTIN or PAN" ariaLabel="Search client, GSTIN or PAN" kinds={["clients"]} className="w-56" />
+        <button className="h-10 rounded-md border border-line bg-surface px-4 text-sm hover:bg-subtle">Apply</button>
+        {!f.month && <Link href={qs({ month: thisMonth })} className="text-xs text-muted hover:text-ink">This month only</Link>}
+        {f.step && v.workflow && <Badge tone="info">Waiting at step {f.step}: {v.workflow.stages[f.step - 1]?.name} · <Link href={qs({ step: undefined })} className="underline">show all steps</Link></Badge>}
+        {(f.month || f.owner || f.q || f.status || f.workflow || f.item || f.step) && <Link href={`/app/trackers?tab=${f.tab}`} className="text-xs text-muted hover:text-ink">Clear filters</Link>}
+      </form>
+    );
+    const switcher = v.item && (
+      <div className="flex flex-wrap items-center gap-2 text-sm" role="tablist" aria-label="View">
+        <Link href={qs({ view: undefined, show: undefined })} role="tab" aria-selected={f.view !== "apply"} className={clsx("rounded-md border px-3 py-1.5", f.view !== "apply" ? "border-brand-700 bg-brand-50 font-medium text-brand-700" : "border-line hover:bg-subtle")}>Status of {v.item.name}</Link>
+        <Link href={qs({ view: "apply", status: undefined, step: undefined })} role="tab" aria-selected={f.view === "apply"} className={clsx("rounded-md border px-3 py-1.5", f.view === "apply" ? "border-brand-700 bg-brand-50 font-medium text-brand-700" : "border-line hover:bg-subtle")}>Applicable to which clients? (Yes / No)</Link>
+      </div>
+    );
+    if (v.item && f.view === "apply") {
+      const a = await applicabilityView(ctx, v.item.itemId, { q: f.q, show: f.show });
+      if (!a) return <EmptyState kind="documents" title="Return not found">Choose another return.</EmptyState>;
+      return (
+        <div className="space-y-4">
+          {filterForm}
+          {switcher}
+          <div className="grid grid-cols-3 gap-3 md:max-w-xl">
+            <Stat label="All clients" value={a.total} href={qs({ show: undefined })} active={!f.show} />
+            <Stat label="Applicable (Yes)" value={a.yes} tone="ok" href={qs({ show: "yes" })} active={f.show === "yes"} />
+            <Stat label="Not applicable (No)" value={a.no} href={qs({ show: "no" })} active={f.show === "no"} />
+          </div>
+          <p className="text-sm text-muted">Yes adds <b>{a.rule.name}</b> to the client&apos;s compliances ({a.rule.department}) so its tasks are created and it shows in the tracker; No takes it off (tasks already created stay).{a.rule.needsDate && ` This one runs from a date: enter the ${a.rule.dateLabel.toLowerCase()} with Yes.`}{a.capped && " The first 1,000 clients are shown: search to narrow."}</p>
+          <ApplicabilityList itemId={a.rule.itemId} rows={a.rows.map((r) => ({ ...r, date: r.date ? formatDate(r.date) : null }))} needsDate={a.rule.needsDate} dateLabel={a.rule.dateLabel} canEdit={manage} />
+        </div>
+      );
+    }
     return (
       <div className="space-y-5">
         <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
@@ -69,60 +130,53 @@ export default async function TrackersPage({ searchParams }: { searchParams: Pro
             <Stat key={s} label={TRACKER_STATUS_LABELS[s]} value={v.counts[s]} tone={v.counts[s] ? STATUS_TONE[s] : "neutral"} href={qs({ status: f.status === s ? undefined : s })} active={f.status === s} />
           ))}
         </div>
-        <form className="flex flex-wrap items-end gap-2" role="search">
-          <input type="hidden" name="tab" value={f.tab} />
-          {f.status && <input type="hidden" name="status" value={f.status} />}
-          {f.step && <input type="hidden" name="step" value={f.step} />}
-          {v.workflows.length > 1 && (
-            <select name="workflow" defaultValue={f.workflow ?? ""} className={selectCls} aria-label="Return / work">
-              <option value="">All in {v.tab.label}</option>
-              {v.workflows.map((w) => <option key={w.code} value={w.code}>{w.label}</option>)}
-            </select>
-          )}
-          <label className="text-xs text-muted">Period (due in)
-            <input type="month" name="month" defaultValue={f.month ?? ""} className={`${selectCls} block`} />
-          </label>
-          <select name="owner" defaultValue={f.owner ?? ""} className={selectCls} aria-label="Owner">
-            <option value="">Everyone I can see</option>
-            {owners.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-          </select>
-          <SearchBox key={f.q ?? ""} defaultValue={f.q ?? ""} placeholder="Client, GSTIN or PAN" ariaLabel="Search client, GSTIN or PAN" kinds={["clients"]} className="w-56" />
-          <button className="h-10 rounded-md border border-line bg-surface px-4 text-sm hover:bg-subtle">Apply</button>
-          {!f.month && <Link href={qs({ month: thisMonth })} className="text-xs text-muted hover:text-ink">This month only</Link>}
-          {f.step && v.workflow && <Badge tone="info">Waiting at step {f.step}: {v.workflow.stages[f.step - 1]?.name} · <Link href={qs({ step: undefined })} className="underline">show all steps</Link></Badge>}
-          {(f.month || f.owner || f.q || f.status || f.workflow || f.step) && <Link href={`/app/trackers?tab=${f.tab}`} className="text-xs text-muted hover:text-ink">Clear filters</Link>}
-        </form>
+        {filterForm}
+        {switcher}
         <div className="flex flex-wrap gap-3 text-xs text-muted" aria-label="Key">
           {(["done", "working", "overdue", "todo", "na"] as CellState[]).map((c) => <span key={c} className="inline-flex items-center gap-1"><span className={clsx("grid size-4 place-items-center rounded text-[10px]", CELL_CLS[c])}>{CELL_MARK[c]}</span>{CELL_LABELS[c]}</span>)}
+          <span>· Click a step on an open task to tick it done.</span>
         </div>
-        {v.total === 0 ? (
-          <EmptyState kind="documents" title="Nothing to track here yet">Tasks with these work steps appear here as soon as they are created — automatically from the compliances ticked for each client, or when a task is given the steps.</EmptyState>
+        {v.missing > 0 && (
+          <div className="flex flex-wrap items-center gap-3 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-sm">
+            <span><b>{v.missing}</b> {v.missing === 1 ? "return has" : "returns have"} no task yet{f.month ? ` (due in ${f.month})` : " (due last month or this month)"}: shown as <b>No task yet</b>. Overdue ones are past their due date.</span>
+            {manage && <CreateMissing picks={v.rows.flatMap((r) => (r.pick ? [r.pick] : [])).slice(0, 500)} label={`Create ${Math.min(v.missing, 500)} task${v.missing === 1 ? "" : "s"}`} confirm={`Create ${Math.min(v.missing, 500)} task(s) for the client teams now?`} />}
+          </div>
+        )}
+        {v.total === 0 && f.tab === "notices" ? (
+          <EmptyState kind="documents" title="No notice recorded yet">Record each GST / Income-tax notice under <Link href="/app/reminders?tab=notices" className="font-medium text-brand-700 underline">Reminders → Notices</Link>: it gets a task with the reply steps and shows here with its client.</EmptyState>
+        ) : v.total === 0 && !v.item && (f.tab === "appeals" || f.tab === "refunds") ? (
+          <EmptyState kind="documents" title="No client marked yet">Choose the return above (GST appeal, refund …), then <b>Applicable to which clients?</b> — mark the clients with Yes and enter the order date: their tasks are created and they show here.</EmptyState>
+        ) : v.total === 0 ? (
+          <EmptyState kind="documents" title={v.item ? `No ${v.item.name} for any client${f.month ? ` due in ${f.month}` : ""}` : "Nothing to track here yet"}>{v.item ? <>No client has this return, or none falls due in this period. Use <Link href={qs({ view: "apply" })} className="font-medium text-brand-700 underline">Applicable to which clients?</Link> to mark the clients with Yes, or choose another month.</> : "Returns appear here from the compliances ticked for each client — with their task once it is created, and as No task yet before that."}</EmptyState>
         ) : v.groups.every((g) => g.rows.length === 0) ? (
           <EmptyState kind="documents" title="Nothing matches">Try another filter.</EmptyState>
         ) : v.groups.filter((g) => g.rows.length).map((g) => (
-          <Card key={g.workflow.code} title={`${g.workflow.label} (${g.rows.length})`} padded={false}>
-            <Table minWidth={760 + g.workflow.stages.length * 34}>
+          <Card key={g.workflow.code} title={`${v.item ? v.item.name : `${g.workflow.label} — ${g.workflow.usedFor}`} (${g.rows.length})`} padded={false}>
+            <Table minWidth={900 + g.workflow.stages.length * 34}>
               <thead>
                 <tr>
-                  <Th>Client</Th><Th>Period</Th>
+                  <Th>Client</Th><Th>Return</Th><Th>Period</Th>
                   {g.workflow.stages.map((s, i) => <Th key={i} className="px-0.5 text-center"><span title={`${i + 1}. ${s.name} (${s.doneBy})`} className="cursor-help">{i + 1}</span></Th>)}
                   <Th>Status</Th><Th>Filed on / ARN</Th><Th>Maker</Th>
                 </tr>
               </thead>
               <tbody>
                 {g.rows.map((r) => (
-                  <tr key={r.taskId}>
+                  <tr key={r.key}>
                     <Td>
-                      <Link href={`/app/tasks/${r.taskId}`} className="font-medium text-ink hover:underline">{r.client}</Link>
+                      {r.taskId ? <Link href={`/app/tasks/${r.taskId}`} className="font-medium text-ink hover:underline">{r.client}</Link>
+                        : r.clientId ? <Link href={`/app/clients/${r.clientId}`} className="font-medium text-ink hover:underline">{r.client}</Link> : <span className="font-medium">{r.client}</span>}
                       <div className="max-w-56 truncate text-xs text-muted" title={r.title}>{r.gstin ?? r.title}</div>
                     </Td>
+                    <Td className="max-w-44 text-xs">{r.returnName ?? r.title}</Td>
                     <Td className="whitespace-nowrap text-xs">{r.period ?? "—"}{r.due && <div className="text-muted">due {formatDate(r.due)}</div>}</Td>
                     {r.cells.map((c, i) => (
                       <Td key={i} className="px-0.5 text-center">
-                        <span title={`${i + 1}. ${g.workflow.stages[i].name}: ${CELL_LABELS[c]}`} className={clsx("mx-auto grid size-6 place-items-center rounded text-xs font-semibold", CELL_CLS[c])}>{CELL_MARK[c]}</span>
+                        <StepCell taskId={r.taskId} n={i + 1} name={g.workflow.stages[i].name} state={c} label={CELL_LABELS[c]} cls={CELL_CLS[c]} mark={CELL_MARK[c]} last={i + 1 === r.stageNo} tickable={r.open} />
                       </Td>
                     ))}
-                    <Td className="text-xs"><Badge tone={STATUS_TONE[r.status]}>{TRACKER_STATUS_LABELS[r.status]}</Badge><div className="mt-1 max-w-52 truncate text-muted" title={r.stepLabel}>{r.stepLabel}</div></Td>
+                    <Td className="text-xs"><Badge tone={STATUS_TONE[r.status]}>{r.pick && r.status === "not_started" ? "No task yet" : TRACKER_STATUS_LABELS[r.status]}</Badge><div className="mt-1 max-w-52 truncate text-muted" title={r.stepLabel}>{r.pick && r.taskDate && r.status === "not_started" ? `Task on ${formatDate(r.taskDate)}` : r.stepLabel}</div>
+                      {r.pick && manage && <div className="mt-1 flex flex-wrap gap-1"><CreateMissing picks={[r.pick]} label="Create task" /><NotApplicable itemId={r.pick.itemId} clientId={r.pick.clientId} /></div>}</Td>
                     <Td className="whitespace-nowrap text-xs">{r.filedOn ? formatDate(r.filedOn) : "—"}{r.evidence && <div className="max-w-40 truncate text-muted" title={r.evidence}>{r.evidence}</div>}</Td>
                     <Td className="text-xs">{r.maker ?? "—"}</Td>
                   </tr>

@@ -10,8 +10,8 @@ import { employeeOptions } from "@/lib/services/lookups";
 import { billCounts, billPayments, canManageBills, hasBillAccess, listBills, type BillRow } from "@/lib/services/utility-bills";
 import { Badge, Card, EmptyState, Notice, PageHeader, Stat, TabNav, Table, Td, Th } from "@/components/ui";
 import { SheetImport } from "@/components/sheet-import";
-import { previewBillImportAction, runBillImportAction, saveBillAction } from "./actions";
-import { BillForm } from "./forms";
+import { previewBillImportAction, runBillImportAction, saveBillAction, verifyPaymentAction } from "./actions";
+import { BillForm, VerifyForm } from "./forms";
 
 export const metadata: Metadata = { title: "Utility bills" };
 const inr = (n: unknown) => (n === null || n === undefined ? "—" : `₹${Number(n).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`);
@@ -27,6 +27,9 @@ export default async function UtilityBillsPage({ searchParams }: { searchParams:
   const manage = canManageBills(ctx);
   const tab = sp.tab === "payments" ? "payments" : sp.tab === "add" && manage ? "add" : "bills";
   const counts = await billCounts(ctx);
+  // Verify on the row itself (S.No. 202): the bill's Checker, and whoever manages the bills.
+  const verifyOn = (paymentId: string, bill: { id: string; checkerId: string | null }) =>
+    (manage || (!!ctx.employee && bill.checkerId === ctx.employee.id)) && <VerifyForm verify={verifyPaymentAction.bind(null, paymentId, bill.id, true)} query={verifyPaymentAction.bind(null, paymentId, bill.id, false)} />;
 
   return (
     <>
@@ -69,7 +72,7 @@ export default async function UtilityBillsPage({ searchParams }: { searchParams:
         </form>
         {rows.length === 0 ? (
           <EmptyState kind="documents" title={all.length ? "Nothing here" : "No bills yet"}>{all.length ? "Try another filter." : manage ? <>Add bills one by one or import them from Excel in <Link className="underline" href="/app/utility-bills?tab=add">Add / import bills</Link>.</> : "No bill is given to you."}</EmptyState>
-        ) : <BillTable rows={rows} />}
+        ) : <BillTable rows={rows} verifyOn={verifyOn} />}
       </div>
     );
   }
@@ -92,7 +95,7 @@ export default async function UtilityBillsPage({ searchParams }: { searchParams:
                   <Td className="whitespace-nowrap">{inr(p.amount)}</Td>
                   <Td className="text-xs">{p.reference}{p.note && <div className="text-muted">{p.note}</div>}</Td>
                   <Td className="text-xs">{p.paidBy?.name ?? "—"}</Td>
-                  <Td className="text-xs">{p.verifiedAt ? <Badge tone="ok">Verified{p.verifiedBy ? ` · ${p.verifiedBy.name}` : ""}</Badge> : <><Badge tone="warn">To verify</Badge>{p.checkerRemark && <div className="mt-1 text-danger">Query: {p.checkerRemark}</div>}</>}</Td>
+                  <Td className="text-xs">{p.verifiedAt ? <Badge tone="ok">Verified{p.verifiedBy ? ` · ${p.verifiedBy.name}` : ""}</Badge> : <><Badge tone="warn">To verify</Badge>{p.checkerRemark && <div className="mt-1 text-danger">Query: {p.checkerRemark}</div>}<div className="mt-1.5">{verifyOn(p.id, p.bill)}</div></>}</Td>
                 </tr>
               ))}
             </tbody>
@@ -118,7 +121,7 @@ export default async function UtilityBillsPage({ searchParams }: { searchParams:
   }
 }
 
-function BillTable({ rows }: { rows: BillRow[] }) {
+function BillTable({ rows, verifyOn }: { rows: BillRow[]; verifyOn: (paymentId: string, bill: { id: string; checkerId: string | null }) => React.ReactNode }) {
   return (
     <Table minWidth={1040}>
       <thead><tr><Th>Bill</Th><Th>Frequency</Th><Th>Internal due</Th><Th>Last due date</Th><Th>Usual amount</Th><Th>Maker / Checker / Owner</Th><Th>Status</Th><Th>Last paid</Th></tr></thead>
@@ -137,7 +140,7 @@ function BillTable({ rows }: { rows: BillRow[] }) {
             <Td className="text-xs">
               <Badge tone={b.isActive ? STATE_TONE[b.state] : "neutral"}>{b.stateLabel}{b.overdueDays ? ` · ${b.overdueDays} day${b.overdueDays === 1 ? "" : "s"}` : ""}</Badge>
             </Td>
-            <Td className="whitespace-nowrap text-xs">{b.lastPayment ? <>{formatDate(b.lastPayment.paidOn)} · {inr(b.lastPayment.amount)}<div>{b.lastPayment.verifiedAt ? <span className="text-ok">verified</span> : <span className="text-warn">to verify</span>}</div></> : "—"}</Td>
+            <Td className="whitespace-nowrap text-xs">{b.lastPayment ? <>{formatDate(b.lastPayment.paidOn)} · {inr(b.lastPayment.amount)}<div>{b.lastPayment.verifiedAt ? <span className="text-ok">verified</span> : <><span className="text-warn">paid, to verify</span><div className="mt-1.5">{verifyOn(b.lastPayment.id, b)}</div></>}</div></> : "—"}</Td>
           </tr>
         ))}
       </tbody>

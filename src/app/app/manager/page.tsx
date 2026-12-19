@@ -8,7 +8,7 @@ import { prisma } from "@/lib/db";
 import { can } from "@/lib/permissions";
 import { requireCapability } from "@/lib/session";
 import { leadOverview } from "@/lib/services/dashboard";
-import { DayReportsReceived, Deadlines, Greeting, LeadStats, MyDay, ReviewQueue, StatutoryDue, TeamToday, Workload } from "../dashboard-sections";
+import { Deadlines, Greeting, LeadStats, MyDay, ReviewQueue, StatutoryDue, TeamToday, Workload } from "../dashboard-sections";
 import { teamToday } from "@/lib/services/team-today";
 import { myOverview } from "@/lib/services/dashboard";
 import { DueCalendarSection } from "../due-calendar-section";
@@ -45,7 +45,6 @@ export default async function ManagerDashboard({ searchParams }: PageProps<"/app
         <Deadlines data={data} />
         <StatutoryDue />
         <div className="lg:col-span-2"><Workload data={data} title={firm ? "Team workload" : `My team (${data.teamSize})`} /></div>
-        <DayReportsReceived data={data} />
       </div>
       {ctx.employee && <><h2 className="mb-3 mt-8 font-editorial text-2xl">My day</h2><MyDay ctx={ctx} data={mine} /></>}
       <OfficeFooter ctx={ctx} />

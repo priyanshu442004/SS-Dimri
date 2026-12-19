@@ -27,11 +27,11 @@ const ITEMS: (NavItem & { cap?: Capability })[] = [
   { href: "/app/timesheet", label: "Timesheet", icon: "clock", section: "Work", cap: "timesheet.fill_own" },
   // Exception reports (8 Dec 2026): Team Leads and administrators only (extra.lead).
   { href: "/app/exceptions", label: "Exception reports", icon: "alert", section: "Work", cap: "timesheet.fill_own" },
-  { href: "/app/day-reports", label: "Day reports", icon: "file", section: "Work", cap: "dayreport.submit" },
   { href: "/app/pending", label: "Pending tracker", icon: "flag", section: "Work", cap: "pending.manage_own" },
   { href: "/app/attendance", label: "Attendance", icon: "calendar", section: "People", cap: "attendance.mark_own" },
   { href: "/app/payroll", label: "Payroll", icon: "wallet", section: "People", cap: "payroll.view_own" },
   { href: "/app/rules", label: "Office rules", icon: "book", section: "People", cap: "attendance.mark_own" },
+  { href: "/app/resignation", label: "Resignation", icon: "file", section: "People", cap: "attendance.mark_own" },
   { href: "/app/assets", label: "Assets", icon: "package", section: "People", cap: "app.use" },
   { href: "/app/employees", label: "Employees", icon: "id", section: "People", cap: "employees.view" },
   { href: "/app/access", label: "Client & team access", icon: "shield", section: "People", cap: "access.manage" },
