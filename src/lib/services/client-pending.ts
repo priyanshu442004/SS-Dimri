@@ -93,5 +93,9 @@ export async function clientPendingItems(ctx: AppContext): Promise<ClientPending
     if (i.status === "DONE" || i.pendingWith !== "CLIENT" || (i.taskId && (waitingTasks.has(i.taskId) || ["COMPLETED", "CANCELLED", "PENDING_REVIEW"].includes(i.linkedTask?.status ?? "")))) continue;
     out.push({ key: `e${i.id}`, client: i.clientName!, refNo: null, branch: null, periodFrom: null, periodTo: null, item: i.reason ? `${i.task}: ${i.reason}` : i.task, askedOn: i.plan.planDate, dueBy: i.expectedBy, status: "Open", source: "EOD", by: nameOf(i.plan.employee), href: i.taskId ? `/app/tasks/${i.taskId}` : `/app/timesheet?tab=team-plans&date=${i.plan.planDate.toISOString().slice(0, 10)}` });
   }
+  // One client under one name: a typed name that differs only in capitals or spaces joins the registered client.
+  const names = new Map<string, string>();
+  for (const r of out) if (!names.has(norm(r.client)) || r.source === "TASK" || r.source === "PENDING") names.set(norm(r.client), r.client);
+  for (const r of out) r.client = names.get(norm(r.client))!;
   return out.sort((a, b) => a.client.localeCompare(b.client) || (a.askedOn?.getTime() ?? 0) - (b.askedOn?.getTime() ?? 0));
 }

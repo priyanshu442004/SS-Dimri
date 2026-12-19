@@ -316,7 +316,7 @@ test("196 · a client's compliance joins the morning plan of everyone on its tea
   await expect(pages.ravi.getByRole("heading", { name: t.title }).first()).toBeVisible();
   // Finished from the task page by the maker: the line is Done for all three.
   await pages.sita.goto(`/app/tasks/${t.id}`);
-  const start = pages.sita.getByRole("button", { name: /^(Start|Start work)$/ });
+  const start = pages.sita.getByRole("button", { name: /^Start/ });
   if (await start.first().isVisible().catch(() => false)) { await start.first().click(); await pages.sita.waitForTimeout(4000); }
   await shot(pages.sita, "12-task");
   await pages.sita.getByRole("button", { name: /(Submit|Send) for review/ }).first().click();
@@ -352,7 +352,7 @@ test("197 · EOD 'Pending with: Client' and a task waiting for the client fill t
     await expect.poll(async () => (await pool.query(`SELECT pending_with w FROM daily_plan_items WHERE plan_id = $1 AND task = $2`, [plan, item])).rows[0].w, { timeout: 20_000 }).toBe("CLIENT");
   }
   const page = await admin("/app/timesheet?tab=report");
-  await expect(page.getByText(new RegExp(`${CLIENT} \\(\\d+\\)`)).last()).toBeVisible();
+  await expect(page.getByText(new RegExp(`${CLIENT} \\(\\d+\\)`, "i")).last()).toBeVisible();
   await expect(page.getByText(/Bank statement awaited/).first()).toBeVisible();
   await shot(page, "15-client-pending");
   await page.getByRole("link", { name: "Letter to the client" }).first().click();
@@ -405,6 +405,7 @@ test("every main page opens for the owner, lead and staff without an error", asy
   await Promise.all(["owner", "lead", "sita"].map(async (who) => {
     const page = pages[who];
     await page.goto("/app");
+    await page.waitForLoadState("networkidle");
     const links = await page.locator('nav a[href^="/app"]').evaluateAll((a) => [...new Set(a.map((x) => x.getAttribute("href")!))]);
     expect(links.length, who).toBeGreaterThan(5);
     for (const l of links) {
