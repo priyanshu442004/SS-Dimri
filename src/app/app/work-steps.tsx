@@ -127,7 +127,7 @@ async function quickActions(ctx: AppContext) {
     { label: "Conveyance", href: "/app/payroll?tab=conveyance", icon: <Route />, show: can(ctx, "payroll.view_own") && !!ctx.employee },
     { label: "Leave", href: "/app/attendance?tab=leave", icon: <CalendarPlus />, show: can(ctx, "attendance.mark_own") && !!ctx.employee },
     { label: "Advance", href: "/app/payroll#advances", icon: <Wallet />, show: can(ctx, "payroll.view_own") && !!ctx.employee },
-    { label: "Add notice", href: "/app/reminders?tab=notices", icon: <Siren />, show: can(ctx, "compliance.use") },
+    { label: "Add notice", href: "/app/reminders?tab=notices", icon: <Siren />, show: !ctx.viewOnly && can(ctx, "compliance.use") },
     { label: "Pay bill", href: "/app/utility-bills?show=action", icon: <Receipt />, show: bills },
     { label: "Download ack / RC", href: "/app/clients", icon: <Building2 />, show: can(ctx, "clients.use") },
     { label: "Raise invoice", href: "/app/dues", icon: <IndianRupee />, show: can(ctx, "dues.manage") },

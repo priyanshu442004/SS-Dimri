@@ -93,7 +93,8 @@ test("every administrator page opens, with nothing to save, delete or add", asyn
       .filter((b) => b.offsetParent !== null && !b.matches(":disabled"))
       .map((b) => (b.innerText || b.getAttribute("aria-label") || "").trim())
       .filter((s) => /^(save|delete|remove|add|approve|reject|new|create|edit|update|import|register|invite|allocate|mark|send|issue|change)\b/i.test(s)));
-    const left = own ? seen.filter((s) => s !== "Change password") : seen;
+    // "Change / history" opens the salary history (its form is greyed out).
+    const left = own ? seen.filter((s) => s !== "Change password") : seen.filter((s) => s !== "Change / history");
     if (left.length) bad.push(`${url}: ${[...new Set(left)].join(" | ")}`);
     if (["/app/admin", "/app/settings", "/app/clients"].includes(url)) await page.screenshot({ path: `${SHOTS}/${url.replaceAll("/", "_")}.png`, fullPage: true });
   }
