@@ -48,7 +48,7 @@ async function signedIn(browser: Browser, who: string, email: string) {
   pages[who] = p;
   return p;
 }
-const shot = (p: Page, name: string) => p.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true });
+const shot = async (p: Page, name: string) => (await p.waitForLoadState("networkidle").catch(() => undefined), await p.waitForTimeout(400)) ?? p.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true });
 const toast = (p: Page, text: RegExp | string) => expect(p.getByText(text).first()).toBeVisible({ timeout: 20_000 });
 const card = (p: Page, title: string) => p.locator("section").filter({ has: p.getByRole("heading", { name: title }) }).last();
 const choose = async (p: Page, scope: ReturnType<Page["locator"]>, label: string | RegExp, name: string) => {
@@ -319,6 +319,8 @@ test("9 – every page still opens for owner, lead and staff, also on a phone", 
     await p.setViewportSize({ width: 390, height: 844 });
     for (const url of urls) {
       const r = await p.goto(url, { waitUntil: "load" });
+      await p.waitForLoadState("networkidle").catch(() => undefined);
+      await expect(p.locator("h1").filter({ visible: true }).first()).toBeVisible();
       if (r && r.status() >= 400) bad.push(`${who} ${url} ${r.status()}`);
       if (await p.getByText(/Something went wrong|Application error/i).count()) bad.push(`${who} ${url} error page`);
       const wide = await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
