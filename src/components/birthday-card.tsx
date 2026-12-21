@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 import { clsx } from "clsx";
 import { Cake, Check, Send } from "lucide-react";
+import { useViewOnly } from "@/components/view-only";
 import type { ActionState } from "@/lib/actions";
 import { birthdayWhen } from "@/lib/domain/birthdays";
 
@@ -26,6 +27,7 @@ function PersonRow({ person: p, wish }: { person: Person; wish: (employeeId: str
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, start] = useTransition();
   const today = p.inDays === 0;
+  const viewOnly = useViewOnly();
   const wished = p.wished || !!result?.ok;
   const send = () => start(async () => { const r = await wish(p.id); setResult({ ok: !!r.ok, text: r.message ?? (r.ok ? "Sent" : "Could not send") }); });
   return (
@@ -41,7 +43,7 @@ function PersonRow({ person: p, wish }: { person: Person; wish: (employeeId: str
       </span>
       {today && (wished
         ? <span title={result?.text} className="inline-flex shrink-0 items-center gap-1 rounded-md bg-ok-bg px-2 py-1 text-xs font-medium text-ok"><Check className="size-3.5" aria-hidden /> Wished</span>
-        : <button type="button" onClick={send} disabled={busy} aria-label={`Send wishes to ${p.name}`} className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-ink px-2.5 py-1.5 text-xs font-medium text-paper transition-transform active:scale-95 disabled:opacity-60"><Send className="size-3.5" aria-hidden /> {busy ? "Sending…" : "Send wishes"}</button>)}
+        : viewOnly ? null : <button type="button" onClick={send} disabled={busy} aria-label={`Send wishes to ${p.name}`} className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-ink px-2.5 py-1.5 text-xs font-medium text-paper transition-transform active:scale-95 disabled:opacity-60"><Send className="size-3.5" aria-hidden /> {busy ? "Sending…" : "Send wishes"}</button>)}
     </li>
   );
 }

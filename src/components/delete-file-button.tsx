@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Trash2 } from "lucide-react";
 import clsx from "clsx";
 import { toast } from "@/components/toaster";
+import { useViewOnly } from "@/components/view-only";
 import { deleteFileAction } from "@/app/app/file-actions";
 
 /**
@@ -14,6 +15,7 @@ import { deleteFileAction } from "@/app/app/file-actions";
 export function DeleteFileButton({ fileId, what = "document", compact, className }: { fileId: string; what?: string; compact?: boolean; className?: string }) {
   const [pending, start] = useTransition();
   const router = useRouter();
+  if (useViewOnly()) return null;
   return (
     <button
       type="button"

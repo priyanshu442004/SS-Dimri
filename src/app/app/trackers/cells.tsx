@@ -4,6 +4,7 @@ import { useState, useTransition } from "react";
 import { buttonClass } from "@/components/ui";
 import clsx from "clsx";
 import { toast } from "@/components/toaster";
+import { useViewOnly } from "@/components/view-only";
 import { ActionButton } from "@/components/action-button";
 import type { MissingPick } from "@/lib/services/compliance-autotasks";
 import { createMissingTasksAction, setApplicableAction, tickStepAction } from "./actions";
@@ -15,7 +16,8 @@ import { createMissingTasksAction, setApplicableAction, tickStepAction } from ".
 export function StepCell({ taskId, n, name, state, label, cls, mark, last, tickable }: { taskId: string | null; n: number; name: string; state: string; label: string; cls: string; mark: string; last: boolean; tickable: boolean }) {
   const [pending, start] = useTransition();
   const done = state === "done" || state === "na";
-  if (!taskId || !tickable) return <span title={`${n}. ${name}: ${label}`} className={clsx("mx-auto grid size-6 place-items-center rounded text-xs font-semibold", cls)}>{mark}</span>;
+  const viewOnly = useViewOnly();
+  if (!taskId || !tickable || viewOnly) return <span title={`${n}. ${name}: ${label}`} className={clsx("mx-auto grid size-6 place-items-center rounded text-xs font-semibold", cls)}>{mark}</span>;
   const target = done ? (last ? n - 1 : null) : n;
   return (
     <button
@@ -54,7 +56,8 @@ type ApplyRow = { id: string; name: string; pan: string | null; gstin: string | 
  * Applicable to which clients (client video, 18 Dec 2026): every client with Yes / No for the chosen return;
  * tick clients and press Yes or No, or use the row's own button.
  */
-export function ApplicabilityList({ itemId, rows, needsDate, dateLabel, canEdit }: { itemId: string; rows: ApplyRow[]; needsDate: boolean; dateLabel: string; canEdit: boolean }) {
+export function ApplicabilityList({ itemId, rows, needsDate, dateLabel, canEdit: mayEdit }: { itemId: string; rows: ApplyRow[]; needsDate: boolean; dateLabel: string; canEdit: boolean }) {
+  const canEdit = !useViewOnly() && mayEdit;
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [date, setDate] = useState("");
   const [pending, start] = useTransition();

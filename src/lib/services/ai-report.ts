@@ -13,7 +13,7 @@ import { business360, inrShort, parseBizFilters, shiftRange, weekLabel, weekOf, 
 // 2026). The figures come from the ERP (ops-summary.ts, business360.ts); the language model writes the
 // executive summary and the priorities from those figures only. A report is stored with the figures as
 // they were, so the page opens instantly and shows the same report everyone was mailed.
-//   Daily:  every evening at 18:00 IST for that day (mailed as a PDF to AI_REPORT_MAIL_TO).
+//   Daily:  every evening at 18:00 IST for that day (on the page only; the 6 PM mail is lib/perf/report2).
 //   Weekly: every Monday at 09:00 IST for the week just ended, Monday to Sunday (mailed the same way).
 // Refresh makes a new one from the figures as they are now (weekly: this week so far).
 
@@ -362,7 +362,7 @@ let running = false;
  * from making it twice), make it and mail it. A failed run is tried again on the next call; a mail that
  * failed is tried again until `retryUntil`; a run stuck for 20 minutes is marked failed.
  */
-async function scheduled(organizationId: string, kind: ReportKind, slot: Date, make: (rowId: string) => Promise<StoredReport>, retryMail: boolean) {
+async function scheduled(organizationId: string, kind: ReportKind, slot: Date, make: (rowId: string) => Promise<StoredReport>, mailing: "none" | "once" | "retry") {
   const existing = await prisma.aiReport.findUnique({ where: { organizationId_kind_scheduledFor: { organizationId, kind, scheduledFor: slot } } });
   const now = new Date();
   if (!existing || existing.status === "FAILED") {
@@ -371,10 +371,11 @@ async function scheduled(organizationId: string, kind: ReportKind, slot: Date, m
       : await prisma.aiReport.create({ data: { organizationId, kind, scheduledFor: slot, trigger: "SCHEDULED" } }).catch(() => null);
     if (!row) return null;
     const report = await make(row.id);
+    if (mailing === "none") return { firm: organizationId, kind, report: report.id };
     const mail = await mailReport(report.id);
     return { firm: organizationId, kind, report: report.id, mail: mail.status };
   }
-  if (existing.status === "DONE" && existing.mailStatus !== "SENT" && existing.mailStatus !== "DISABLED" && retryMail) {
+  if (existing.status === "DONE" && existing.mailStatus !== "SENT" && existing.mailStatus !== "DISABLED" && mailing === "retry") {
     const mail = await mailReport(existing.id);
     return { firm: organizationId, kind, report: existing.id, mail: mail.status };
   }
@@ -387,7 +388,8 @@ async function scheduled(organizationId: string, kind: ReportKind, slot: Date, m
 /**
  * Called by the scheduled jobs (crontab at 18:00 IST, and the 15-minute sweep as a safety net). For each
  * firm with Reporting:
- *   daily  — after 18:00, once a day, for that day (a failed mail is retried until 22:00);
+ *   daily  — after 18:00, once a day, for that day; shown on the AI reporting page, not mailed: since
+ *            21 Dec 2026 the 6 PM mail is the AI Powered Daily Report (runPerf2Reports in lib/perf/report2);
  *   weekly — from Monday 09:00, once a week, for the week just ended, Monday to Sunday (a run missed on
  *            Monday is made on Tuesday; a failed mail is retried until Tuesday).
  */
@@ -403,7 +405,7 @@ export async function runEveningReports(force = false) {
       const today = isoDateInTz(now, org.timezone);
       try {
         if (force || minute >= EVENING_MINUTE) {
-          const r = await scheduled(organizationId, "DAILY", dateOnly(today), async (rowId) => generateReport(await systemContext(organizationId), { trigger: "SCHEDULED", rowId }), minute < 22 * 60);
+          const r = await scheduled(organizationId, "DAILY", dateOnly(today), async (rowId) => generateReport(await systemContext(organizationId), { trigger: "SCHEDULED", rowId }), "none");
           if (r) out.push(r);
         }
       } catch (e) {
@@ -417,7 +419,7 @@ export async function runEveningReports(force = false) {
         const tuesday = shiftRangeDay(thisWeek.from, 1);
         // Monday from 09:00; a run missed on Monday is caught up on Tuesday (never later: no stale weekly mail).
         if (force || (isMonday && minute >= WEEKLY_MINUTE) || today === tuesday) {
-          const r = await scheduled(organizationId, "WEEKLY", dateOnly(lastWeek.from), async (rowId) => generateReport(await systemContext(organizationId), { trigger: "SCHEDULED", rowId, kind: "WEEKLY", week: lastWeek }), today <= tuesday);
+          const r = await scheduled(organizationId, "WEEKLY", dateOnly(lastWeek.from), async (rowId) => generateReport(await systemContext(organizationId), { trigger: "SCHEDULED", rowId, kind: "WEEKLY", week: lastWeek }), today <= tuesday ? "retry" : "once");
           if (r) out.push(r);
         }
       } catch (e) {

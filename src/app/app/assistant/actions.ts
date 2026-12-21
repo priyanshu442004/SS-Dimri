@@ -11,7 +11,7 @@ import { toView, type ChatMessageView, type ConversationSummary } from "./view";
 type Result<T> = { ok: true; data: T } | { ok: false; message: string };
 
 async function owner() {
-  const ctx = await actionContext("assistant.chat");
+  const ctx = await actionContext("assistant.chat", { read: true });
   return { userId: ctx.user.id, organizationId: ctx.organization.id };
 }
 

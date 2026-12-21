@@ -11,6 +11,7 @@ import { syncCareersMailbox } from "@/lib/careers/mailbox";
 import { generateIfDue } from "@/lib/services/compliance-autotasks";
 import { hasBillAccess, myBillsToday } from "@/lib/services/utility-bills";
 import { AccessWatcher } from "@/components/access-watcher";
+import { ViewOnlyProvider } from "@/components/view-only";
 import { BirthdayPopup } from "@/components/birthday-popup";
 import { birthdaysToday } from "@/lib/services/birthdays";
 import { isoDateInTz } from "@/lib/dates";
@@ -41,7 +42,7 @@ export default async function AppLayout({ children }: LayoutProps<"/app">) {
   const lead = !awaiting && ctx.role !== "CLIENT" && !!(await exceptionScope(ctx).catch(() => null));
 
   // Administrators get a birthday pop-up once a day when someone's birthday is today (client, 4 Dec 2026).
-  const birthdays = !awaiting && can(ctx, "org.manage") ? await birthdaysToday(ctx).catch(() => []) : [];
+  const birthdays = !awaiting && !ctx.viewOnly && can(ctx, "org.manage") ? await birthdaysToday(ctx).catch(() => []) : [];
 
   return (
     <AppShell
@@ -49,7 +50,7 @@ export default async function AppLayout({ children }: LayoutProps<"/app">) {
       badges={badges}
       orgName={ctx.organization.tradeName}
       userName={ctx.employee ? `${ctx.employee.firstName} ${ctx.employee.lastName ?? ""}`.trim() : ctx.user.name}
-      roleLabel={ROLE_LABELS[ctx.role]}
+      roleLabel={ctx.viewOnly ? `${ROLE_LABELS[ctx.role]} (view only)` : ROLE_LABELS[ctx.role]}
       unread={unread}
       signOut={signOutAction}
     >
@@ -61,7 +62,7 @@ export default async function AppLayout({ children }: LayoutProps<"/app">) {
           {ctx.employee && <> <Link href="/app/onboarding" className="font-medium underline">Complete or check your onboarding details</Link>.</>}
         </p>
       )}
-      {children}
+      <ViewOnlyProvider value={!!ctx.viewOnly}>{ctx.viewOnly ? <div data-view-only>{children}</div> : children}</ViewOnlyProvider>
     </AppShell>
   );
 }

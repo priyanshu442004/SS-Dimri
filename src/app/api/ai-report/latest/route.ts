@@ -6,7 +6,7 @@ import { isReportKind, latestReportStamp } from "@/lib/services/ai-report";
 export async function GET(request: Request) {
   let ctx;
   try {
-    ctx = await actionContext("assistant.use");
+    ctx = await actionContext("assistant.use", { read: true });
   } catch {
     return NextResponse.json({ error: "Not allowed." }, { status: 403 });
   }

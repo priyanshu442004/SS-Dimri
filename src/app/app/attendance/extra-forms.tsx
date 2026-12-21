@@ -1,5 +1,6 @@
 "use client";
 
+import { useViewOnly } from "@/components/view-only";
 import { createContext, useActionState, useContext, useEffect, useMemo, useRef, useState, useTransition, type ReactNode } from "react";
 import { unstable_rethrow } from "next/navigation";
 import { Camera, LogIn, LogOut, MapPin, Navigation, UtensilsCrossed } from "lucide-react";
@@ -28,6 +29,7 @@ function GeoForm({ action, children, resetOnSuccess, className, onSuccess }: {
   resetOnSuccess?: boolean;
   className?: string;
 }) {
+  const viewOnly = useViewOnly();
   // The result is announced here, not in an effect: a button such as "Check out from client"
   // disappears as soon as the page updates, and its message must still be shown.
   const [state, formAction, pending] = useActionState(async (prev: FormState, fd: FormData): Promise<FormState> => {
@@ -51,6 +53,7 @@ function GeoForm({ action, children, resetOnSuccess, className, onSuccess }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- run once per result only
   }, [state, resetOnSuccess]);
 
+  if (viewOnly) return null;
   function submit(extra: Record<string, string> = {}) {
     const form = ref.current;
     if (!form) return;

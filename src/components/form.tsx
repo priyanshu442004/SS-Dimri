@@ -6,6 +6,7 @@ import { clsx } from "clsx";
 import { Copy, Eye, EyeOff } from "lucide-react";
 import { buttonClass } from "@/components/ui";
 import { toast } from "@/components/toaster";
+import { useViewOnly, ViewOnlyProvider } from "@/components/view-only";
 import { VoiceTypingField } from "@/components/voice-typing";
 import { joinMobile } from "@/lib/validation/identifiers";
 import { t } from "@/lib/i18n";
@@ -41,13 +42,17 @@ export function ActionForm({
   className,
   resetOnSuccess = false,
   successMessage,
+  own = false,
 }: {
   action: Action;
   children: ReactNode;
   className?: string;
   resetOnSuccess?: boolean;
   successMessage?: string;
+  /** About the person's own login (password): also for a view-only login. */
+  own?: boolean;
 }) {
+  const viewOnly = useViewOnly() && !own;
   // A failed call (server error, or an action from an older deployment) becomes an
   // error message on the form instead of the full-page error screen; typed values stay.
   const [state, formAction, pending] = useActionState(async (prev: FormState, fd: FormData): Promise<FormState> => {
@@ -78,13 +83,17 @@ export function ActionForm({
     if (state.ok && resetOnSuccess) ref.current?.reset();
     announce(state, successMessage);
   }, [state, resetOnSuccess, successMessage]);
+  // View-only login: the details can be read, not changed (SubmitButton shows nothing).
+  if (viewOnly) return <fieldset disabled data-view-only-form className={clsx("min-w-0 space-y-4", className)}>{children}</fieldset>;
   return (
+    <ViewOnlyProvider value={false}>
     <form ref={ref} onSubmit={onSubmit} className={clsx("space-y-4", className)} noValidate>
       <PendingContext.Provider value={pending}>
         <ErrorsContext.Provider value={state.fieldErrors}>{children}</ErrorsContext.Provider>
       </PendingContext.Provider>
       {link && <LinkPanel message={link} />}
     </form>
+    </ViewOnlyProvider>
   );
 }
 
@@ -130,6 +139,7 @@ export function SubmitButton({
   size?: "sm" | "md";
 }) {
   const pending = useContext(PendingContext);
+  if (useViewOnly()) return null;
   return (
     <button
       type="submit"

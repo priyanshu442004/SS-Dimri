@@ -19,6 +19,8 @@ export type AppContext = {
   allowedModules: string[];
   /** Rights of the role an administrator switched off for this person (e.g. careers.upload). */
   revokedCapabilities?: string[];
+  /** View-only login: every change is refused (actionContext). */
+  viewOnly?: boolean;
   /** Staff members and clients an administrator hid from this person (access restrictions, 7 Dec 2026). */
   hiddenEmployeeIds?: string[];
   hiddenClientIds?: string[];
@@ -63,6 +65,7 @@ export const getContext = cache(async (): Promise<AppContext | null> => {
       grantedCapabilities: true,
       grantExpiries: true,
       revokedCapabilities: true,
+      viewOnly: true,
       moduleRestricted: true,
       allowedModules: true,
       mustChangePassword: true,
@@ -109,6 +112,7 @@ export const getContext = cache(async (): Promise<AppContext | null> => {
     moduleRestricted: membership.moduleRestricted,
     allowedModules: membership.allowedModules,
     revokedCapabilities: membership.revokedCapabilities,
+    viewOnly: membership.viewOnly,
     hiddenEmployeeIds: hidden.employeeIds,
     hiddenClientIds: hidden.clientIds,
     grantedEmployeeIds: granted.employeeIds,
@@ -178,12 +182,18 @@ export class AuthorizationError extends Error {
   }
 }
 
-/** For server actions: throws instead of redirecting. */
-export async function actionContext(capability?: Capability): Promise<AppContext> {
+export const VIEW_ONLY_MESSAGE = "This login is view only. It cannot add, change or delete anything.";
+
+/**
+ * For server actions: throws instead of redirecting. A view-only login is refused here, so a new action is
+ * closed to it by default; `{ read: true }` marks the few calls that change none of the firm's records.
+ */
+export async function actionContext(capability?: Capability, opts: { read?: boolean } = {}): Promise<AppContext> {
   const ctx = await getContext();
   if (!ctx) throw new AuthorizationError("Your session has expired. Please sign in again.");
   if (ctx.mustChangePassword && ctx.role !== "CLIENT") throw new AuthorizationError("Set your own password first.");
   if (capability && isAwaitingApproval(ctx)) throw new AuthorizationError("Your access period has ended. You can continue once an administrator approves your account.");
+  if (ctx.viewOnly && !opts.read) throw new AuthorizationError(VIEW_ONLY_MESSAGE);
   if (capability && !can(ctx, capability)) throw new AuthorizationError();
   if (!capability && ctx.role === "CLIENT") throw new AuthorizationError(); // internal actions without a capability are staff-only
   return ctx;

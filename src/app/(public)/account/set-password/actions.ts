@@ -36,5 +36,5 @@ export async function setFirstPasswordAction(_p: ActionState, fd: FormData): Pro
   // Sign in again with the new password (sets a fresh session cookie).
   await auth.api.signInEmail({ body: { email: ctx.user.email, password: parsed.data.newPassword }, headers: await headers() });
   await setFlash("Password set. You are signed in.");
-  redirect(ctx.role === "CLIENT" ? "/client" : "/app/onboarding");
+  redirect(ctx.role === "CLIENT" ? "/client" : ctx.viewOnly ? "/app" : "/app/onboarding");
 }

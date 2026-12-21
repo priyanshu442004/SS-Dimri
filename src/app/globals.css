@@ -111,3 +111,7 @@ body {
 
 /* Table paging (components/table.tsx, 4 Dec 2026): rows outside the current page. */
 tr[data-pg-off] { display: none; }
+
+/* View-only login (21 Dec 2026): links that only lead to adding or changing something are not shown.
+   The server refuses the change itself (actionContext). */
+[data-view-only] :is(a[href$="/new"], a[href*="/new/"], a[href*="/new?"], a[href$="/edit"], a[href*="?edit="], a[href*="&edit="], a[href*="/import"]) { display: none; }

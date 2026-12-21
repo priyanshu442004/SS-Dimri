@@ -4,6 +4,7 @@ import { useTransition, type ReactNode } from "react";
 import { buttonClass } from "@/components/ui";
 import { toast } from "@/components/toaster";
 import { t } from "@/lib/i18n";
+import { useViewOnly } from "@/components/view-only";
 
 type Result = { ok?: boolean; message?: string } | void;
 
@@ -14,14 +15,18 @@ export function ActionButton({
   confirm,
   variant = "secondary",
   size = "sm",
+  own = false,
 }: {
   action: () => Promise<Result>;
   children: ReactNode;
   confirm?: string;
   variant?: "primary" | "secondary" | "danger" | "ghost";
   size?: "sm" | "md";
+  /** About the person's own login only: also for a view-only login. */
+  own?: boolean;
 }) {
   const [pending, start] = useTransition();
+  if (useViewOnly() && !own) return null;
   return (
     <button
       type="button"

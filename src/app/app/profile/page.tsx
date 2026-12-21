@@ -31,7 +31,7 @@ export default async function MyProfilePage() {
             items={[
               ["Email", ctx.user.email],
               ["Username", ctx.user.username],
-              ["Role", ROLE_LABELS[ctx.role]],
+              ["Role", ctx.viewOnly ? `${ROLE_LABELS[ctx.role]} (view only)` : ROLE_LABELS[ctx.role]],
               ["Status", <StatusBadge key="s" status={membership.status} />],
               ["Organization", ctx.organization.tradeName],
               ["Member since", formatDateTime(membership.createdAt)],

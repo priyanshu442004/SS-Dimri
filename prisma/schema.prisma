@@ -835,6 +835,8 @@ model OrganizationMembership {
   /// Rights an administrator switched off for this person although the role has them
   /// (feedback 7 Dec 2026: careers.upload / careers.export per staff member).
   revokedCapabilities   String[]         @default([]) @map("revoked_capabilities")
+  /// View-only login (21 Dec 2026): sees what the role sees; every change is refused on the server.
+  viewOnly              Boolean          @default(false) @map("view_only")
   createdAt             DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt             DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
 

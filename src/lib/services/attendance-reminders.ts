@@ -218,11 +218,9 @@ export async function sweepAllFirms() {
     await import("./plan-timer").then((m) => m.syncTodosOfFirm(o.id, o.timezone)).catch((e) => console.error("to-do sync failed", e instanceof Error ? e.message : e));
     visitReminders += (await sweepAllocations(o.id, o.timezone).catch(() => ({ reminders: 0 }))).reminders;
   }
-  // Safety net for the 18:00 IST AI report: if the evening call was missed, the next sweep makes and mails it.
-  void import("./ai-report").then((m) => m.runEveningReports()).catch((e) => console.error("evening AI report check failed", e instanceof Error ? e.message : e));
-  // Daily Performance Report (/new/dashboard): the 18:00 IST AI summary, mailed with the dashboard PDF.
-  void import("@/lib/perf/report").then((m) => m.runPerfReports()).catch((e) => console.error("performance report check failed", e instanceof Error ? e.message : e))
-    // The two-page report (/new/dashboard2) right after it, so only one PDF is printed at a time.
-    .then(() => import("@/lib/perf/report2")).then((m) => m.runPerf2Reports()).catch((e) => console.error("performance report 2 check failed", e instanceof Error ? e.message : e));
+  // Safety net for the 18:00 IST reports: if the evening call was missed, the next sweep makes them and
+  // mails the AI Powered Daily Report.
+  void import("./ai-report").then((m) => m.runEveningReports()).catch((e) => console.error("evening AI report check failed", e instanceof Error ? e.message : e))
+    .then(() => import("@/lib/perf/report2")).then((m) => m.runPerf2Reports()).catch((e) => console.error("AI Powered Daily Report check failed", e instanceof Error ? e.message : e));
   return { firms: orgs.length, mails, visitReminders, absent, flags };
 }

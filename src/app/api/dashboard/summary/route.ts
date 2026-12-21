@@ -7,7 +7,7 @@ import { dashboardBundle, parseBizFilters } from "@/lib/services/business360";
 export async function GET(request: Request) {
   let ctx;
   try {
-    ctx = await actionContext("org.manage");
+    ctx = await actionContext("org.manage", { read: true });
   } catch {
     return NextResponse.json({ error: "Not allowed." }, { status: 403 });
   }

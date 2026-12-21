@@ -10,15 +10,15 @@ import { CHARTS2, KPI2_ORDER, KPIS2, PAGE1_CHARTS, PAGE2_CHARTS } from "./comput
 import type { Filters } from "./filters";
 import { longDay, resolvePeriod, shiftIso, type PeriodKey } from "./period";
 import { chartFact, kpiFact, perfMailTo } from "./report";
-import type { ChartWidget, Kpi, Status } from "./types";
+import type { ChartWidget, Kpi } from "./types";
 
 // The AI "Daily Management Report" of the second Daily Performance Report (/new/dashboard2), in the
 // client's format (sample PDF of 16 Dec 2026, simple paragraphs): management overview, key management
 // highlights for 4 fixed areas (resource utilisation, employee productivity, client engagements,
 // operational efficiency), 4–5 priority actions with owner / when, what to check on the next working
 // day and a closing note. Written at 18:00 IST from all
-// 28 KPIs and 27 charts, stored in ai_reports (kind PERF2) and mailed with both pages of the dashboard
-// as a PDF (amit@analytx4t.com; PERF_REPORT_MAIL_TO overrides). A report only: no chat, no questions (16 Dec).
+// 28 KPIs and 27 charts, stored in ai_reports (kind PERF2) and mailed as a PDF of page 3 — the only evening
+// mail since 21 Dec 2026 (see eveningMailTo). A report only: no chat, no questions (16 Dec).
 
 export const PERF2_KIND = "PERF2";
 const EVENING_MINUTE = 18 * 60;
@@ -282,77 +282,59 @@ export async function perf2Pdf(organizationId: string, query: string): Promise<B
 
 // ---------------------------------------------------------------- mail
 
-const esc = (v: unknown) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
-const CHIP: Record<Status, string> = { GOOD: "#1e7b4f;background:#dff3e7", WATCH: "#a45f00;background:#fdf0d4", BAD: "#b42318;background:#fde4e1", TREND: "#4b5563;background:#eceef1" };
-const chip = (s: Status) => `<span style="display:inline-block;padding:1px 7px;border-radius:4px;font-size:11px;font-weight:700;color:${CHIP[s]}">${s}</span>`;
-
-export function perf2MailHtml(firm: string, day: string, snap: Snapshot2, n: Perf2Narrative | null, link: string) {
-  const sect = (t: string) => `<div style="margin:18px 0 6px;font-size:13px;font-weight:700;letter-spacing:.04em;color:#1c2452;border-bottom:1px solid #e3e6ec;padding-bottom:4px">${t}</div>`;
-  const rich = (t: string) => esc(t).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
-  const ai = n ? [
-    `<div style="margin-top:10px;background:#eef3fb;border:1px solid #d6e0f0;border-radius:6px;padding:10px 12px"><div style="font-weight:700;color:#1c2452;margin-bottom:2px">MANAGEMENT OVERVIEW</div>${rich(n.overview)}</div>`,
-    n.highlights.length ? sect("1. KEY MANAGEMENT HIGHLIGHTS") + n.highlights.map((h) => `<div style="padding:8px 0;border-bottom:1px solid #eef0f3;font-size:13px"><div style="font-weight:700;color:#1c2452;font-size:12px;letter-spacing:.03em">${esc((PERF2_AREAS.find((a) => a.key === h.area)?.label ?? h.area).toUpperCase())}</div>${rich(h.text)}</div>`).join("") : "",
-    n.actions.length ? sect("2. PRIORITY ACTIONS") + n.actions.map((a, i) => `<div style="padding:8px 10px;margin-bottom:6px;background:#f4f6fa;border-radius:6px;font-size:13px"><b>${i + 1}. ${esc(a.title)}</b>${a.detail ? `<br>${rich(a.detail)}` : ""} <b>Owner:</b> ${esc(a.owner)}. <b>When:</b> ${esc(a.timing)}.${a.check ? ` <b>Done when:</b> ${esc(a.check)}` : ""}</div>`).join("") : "",
-    n.next ? sect("3. NEXT WORKING DAY – WHAT TO CHECK") + `<div style="background:#eef3fb;border-radius:6px;padding:10px 12px">${rich(n.next)}</div>` : "",
-    n.note ? `<p style="margin:8px 0 0;font-size:12px;font-style:italic;color:#5d6470">Note: ${esc(n.note)}</p>` : "",
-  ].join("") : `<p style="color:#b42318">The AI report could not be written this evening; the figures below and the attached PDF are complete.</p>`;
-  const rows = snap.kpis.map((k) => `<tr><td style="padding:3px 8px;border-top:1px solid #eef0f3">${esc(k.label)}</td><td style="padding:3px 8px;border-top:1px solid #eef0f3;font-weight:700">${esc(k.value)} <span style="font-weight:400;color:#5d6470;font-size:12px">${esc(k.sub)}</span></td><td style="padding:3px 8px;border-top:1px solid #eef0f3">${chip(k.status)}</td><td style="padding:3px 8px;border-top:1px solid #eef0f3;font-size:12px;color:${k.delta?.good === true ? "#1e7b4f" : k.delta?.good === false ? "#b42318" : "#5d6470"}">${k.delta ? `${k.delta.dir === "up" ? "▲" : k.delta.dir === "down" ? "▼" : "="} ${esc(k.delta.text)} vs ${esc(k.delta.prev)}` : ""}</td></tr>`).join("");
-  return `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#1f2937;max-width:760px">
-<div style="background:#1c2452;color:#fff;padding:14px 18px;border-radius:8px 8px 0 0"><div style="font-size:18px;font-weight:700">Daily Performance Report</div><div style="font-size:12px;opacity:.8">${esc(firm)} · ${esc(longDay(day))} · Generated 6:00 PM IST · 2 pages</div></div>
-<div style="border:1px solid #e3e6ec;border-top:0;padding:4px 18px 18px;border-radius:0 0 8px 8px">
-<div style="margin-top:14px;font-size:15px;font-weight:700;color:#3b5bf6">AI Powered Daily Report</div>${ai}
-${sect("KEY PERFORMANCE INDICATORS (TODAY vs PREVIOUS WORKING DAY)")}<table style="border-collapse:collapse;width:100%;font-size:13px">${rows}</table>
-<p style="margin-top:18px;font-size:12px;color:#5d6470">This report picks out only the few things that matter today, in plain words. Both dashboard pages (28 KPIs and 27 charts) are attached as a PDF; this report is page 3 of the live dashboard. Live dashboard: <a href="${esc(link)}">${esc(link)}</a></p>
-</div></div>`;
+/**
+ * Who gets the 6 PM mail (client, 21 Dec 2026: this one report replaces every earlier evening mail): everyone
+ * who got one of those — AI_REPORT_MAIL_TO (the partner) and PERF_REPORT_MAIL_TO (default amit@analytx4t.com).
+ */
+export function eveningMailTo(): string[] {
+  const seen = new Set<string>();
+  return [...reportMailConfig().to, ...perfMailTo()].filter((a) => !seen.has(a.toLowerCase()) && !!seen.add(a.toLowerCase()));
 }
 
-/** The AI report as plain text (the mail's text part). */
-export function perf2MailText(n: Perf2Narrative): string[] {
-  const p = (t: string) => t.replace(/\*\*/g, "");
-  return [
-    `Management overview: ${p(n.overview)}`,
-    ...(n.highlights.length ? ["", "1. Key management highlights", ...n.highlights.map((h) => `- ${PERF2_AREAS.find((a) => a.key === h.area)?.label ?? h.area}: ${p(h.text)}`)] : []),
-    ...(n.actions.length ? ["", "2. Priority actions", ...n.actions.map((a, i) => `${i + 1}. ${a.title}${a.detail ? ` – ${p(a.detail)}` : ""} (Owner: ${a.owner}; When: ${a.timing}${a.check ? `; Done when: ${a.check}` : ""})`)] : []),
-    ...(n.next ? ["", `3. Next working day – what to check: ${p(n.next)}`] : []),
-    ...(n.note ? ["", `Note: ${n.note}`] : []),
-  ];
+/** Subject, text and attachment name of the evening mail. The PDF has the same name as "Export report PDF" gives it. */
+export function perf2MailParts(firm: string, day: string) {
+  const dmy = `${day.slice(8, 10)}-${day.slice(5, 7)}-${day.slice(0, 4)}`;
+  return {
+    subject: `AI Powered Daily Report – ${firm} – ${dmy}`,
+    body: `Dear Sir/Mam,\n\nPlease find attached the AI Powered Daily Report for ${longDay(day)}.\n\nRegards,\n${firm}`,
+    filename: `Daily_Management_Report_${dmy}.pdf`,
+  };
 }
 
 let transport: Transporter | null = null;
-/** Mails the evening summary with both pages of the dashboard as a PDF, and records the result. Never throws. */
+/**
+ * Mails the AI Powered Daily Report as a PDF — page 3 of /new/dashboard2, exactly what "Export report PDF" gives —
+ * and records the result. A report the AI could not write is not mailed. Never throws.
+ */
 export async function mailPerf2Report(reportId: string, toOverride?: string[]): Promise<{ status: "SENT" | "FAILED" | "DISABLED"; to: string[]; error?: string }> {
   const cfg = reportMailConfig();
-  const to = toOverride?.length ? toOverride : perfMailTo();
+  const to = toOverride?.length ? toOverride : eveningMailTo();
   if (!cfg.host || !cfg.user || !cfg.pass || !to.length) return { status: "DISABLED", to, error: "Report mail is not configured (AI_REPORT_SMTP_*)." };
-  const row = await prisma.aiReport.findUniqueOrThrow({ where: { id: reportId }, select: { organizationId: true, scheduledFor: true, narrative: true, organization: { select: { tradeName: true } } } });
+  const row = await prisma.aiReport.findUniqueOrThrow({ where: { id: reportId }, select: { organizationId: true, scheduledFor: true, narrative: true, organization: { select: { tradeName: true, timezone: true } } } });
   let result: { status: "SENT" | "FAILED"; to: string[]; error?: string };
   try {
-    const today = await scopeFor(row.organizationId);
-    const day = row.scheduledFor?.toISOString().slice(0, 10) ?? today.period.cur.to;
-    const which = day === today.period.today ? {} : day === shiftIso(today.period.today, -1) ? { period: "yesterday" as const } : { period: "custom" as const, from: day, to: day };
-    const s = day === today.period.today ? today : await scopeFor(row.organizationId, which);
-    const snap = await snapshot2(s);
-    const pdf = await perf2Pdf(row.organizationId, print2Query(which));
-    const dmy = `${day.slice(8, 10)}-${day.slice(5, 7)}-${day.slice(0, 4)}`;
+    if (!readPerf2Narrative(row.narrative)) throw new Error("The AI report was not written, so there is nothing to mail.");
+    const today = isoDateInTz(new Date(), row.organization.timezone);
+    const day = row.scheduledFor?.toISOString().slice(0, 10) ?? today;
+    const pdf = await perf2Pdf(row.organizationId, print2Query({ ...(day === today ? {} : { period: "custom", from: day, to: day }), only: "report" }));
     transport ??= nodemailer.createTransport({ host: cfg.host, port: cfg.port, secure: cfg.port === 465, auth: { user: cfg.user, pass: cfg.pass }, connectionTimeout: 20_000, greetingTimeout: 20_000, socketTimeout: 60_000 });
-    const n = readPerf2Narrative(row.narrative);
-    const link = `${baseUrl()}/new/dashboard2`;
+    const parts = perf2MailParts(row.organization.tradeName, day);
+    const esc = (v: string) => v.replace(/&/g, "&amp;").replace(/</g, "&lt;");
     await transport.sendMail({
-      from: cfg.from, to, subject: `Daily Performance Report (2 pages) – ${row.organization.tradeName} – ${dmy}`,
-      text: [`Daily Performance Report (2 pages) – ${longDay(day)}`, "", ...(n ? perf2MailText(n) : ["The AI report could not be written this evening."]), "", "Both pages of the dashboard are attached as a PDF.", link].join("\n"),
-      html: perf2MailHtml(row.organization.tradeName, day, snap, n, link),
-      attachments: [{ filename: `Daily_Performance_Report_2_pages_${dmy}.pdf`, content: pdf, contentType: "application/pdf" }],
+      from: cfg.from, to, subject: parts.subject, text: parts.body,
+      html: `<div style="font-family:Arial,sans-serif;font-size:14px;line-height:1.6;color:#1f2937">${parts.body.split("\n\n").map((p) => `<p style="margin:0 0 14px">${esc(p).replace(/\n/g, "<br>")}</p>`).join("")}</div>`,
+      attachments: [{ filename: parts.filename, content: pdf, contentType: "application/pdf" }],
     });
     result = { status: "SENT", to };
   } catch (e) {
     result = { status: "FAILED", to, error: (e instanceof Error ? e.message : "Send failed").slice(0, 400) };
-    console.error("Performance report 2 mail failed", result.error);
+    console.error("AI Powered Daily Report mail failed", result.error);
   }
   if (!toOverride?.length) await prisma.aiReport.update({ where: { id: reportId }, data: { mailStatus: result.status, mailTo: to.join(", "), mailError: result.error ?? null, mailedAt: new Date() } }).catch(() => undefined);
   return result;
 }
 
-// ---------------------------------------------------------------- 18:00 IST (after the first report, so only one browser prints at a time)
+// ---------------------------------------------------------------- 18:00 IST
 
 let running = false;
 export async function runPerf2Reports(force = false) {
@@ -368,7 +350,9 @@ export async function runPerf2Reports(force = false) {
         if (!force && minute < EVENING_MINUTE) continue;
         const slot = dateOnly(isoDateInTz(now, org.timezone));
         const existing = await prisma.aiReport.findUnique({ where: { organizationId_kind_scheduledFor: { organizationId, kind: PERF2_KIND, scheduledFor: slot } } });
-        if (!existing || existing.status === "FAILED" || (existing.status === "DONE" && existing.trigger !== "SCHEDULED")) {
+        // The AI did not answer: written again on the next call, until 22:00, so the mail still goes out.
+        const unwritten = existing?.status === "DONE" && !existing.narrative && minute < 22 * 60;
+        if (!existing || unwritten || existing.status === "FAILED" || (existing.status === "DONE" && existing.trigger !== "SCHEDULED")) {
           const row = existing
             ? await prisma.aiReport.update({ where: { id: existing.id }, data: { status: "RUNNING", error: null, createdAt: now, trigger: "SCHEDULED" } })
             : await prisma.aiReport.create({ data: { organizationId, kind: PERF2_KIND, scheduledFor: slot, trigger: "SCHEDULED" } }).catch(() => null);

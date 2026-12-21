@@ -261,6 +261,8 @@ export type Member = {
   allowedModules?: readonly string[];
   /** Rights of the role an administrator switched off for this person (only REVOCABLE_RIGHTS count). */
   revokedCapabilities?: readonly string[];
+  /** View-only login: sees what the role sees, changes nothing (actionContext refuses every change). */
+  viewOnly?: boolean;
   /** The signed-in login; used for features released to named accounts only. */
   user?: { email: string };
 };
@@ -276,6 +278,18 @@ const isUnrestrictable = (role: Role) => role === "OWNER" || role === "ADMIN";
 /** Rights every staff member has by role that an administrator may switch off for one person. */
 export const REVOCABLE_RIGHTS: readonly Capability[] = ["careers.upload"];
 
+/**
+ * Rights a view-only login never has, whatever its role (client, 21 Dec 2026): they only add, change or
+ * delete, so their buttons and pages are not offered. Rights that also open a page stay, and the server
+ * refuses the saving itself. Client portal passwords stay closed too: with them one could change
+ * things on the government portals.
+ */
+export const VIEW_ONLY_DENIED: readonly Capability[] = [
+  "clients.register", "clients.quick_register", "clients.import", "clients.delete", "clients.passwords",
+  "employees.invite", "employees.delete", "allocations.manage", "tasks.create", "tasks.cancel", "tasks.update_assigned", "tasks.delete",
+  "attendance.mark_others", "records.delete", "documents.delete", "careers.upload",
+];
+
 /** Is this module open to the member? Owners and administrators can never be locked out. */
 export function canUseModule(member: Member, module: ModuleKey): boolean {
   if (!member.moduleRestricted || isUnrestrictable(member.role)) return true;
@@ -284,6 +298,7 @@ export function canUseModule(member: Member, module: ModuleKey): boolean {
 
 export function can(who: Role | Member, capability: Capability): boolean {
   const member: Member = typeof who === "string" ? { role: who } : who;
+  if (member.viewOnly && VIEW_ONLY_DENIED.includes(capability)) return false;
   if (capability === "assistant.chat") return member.role === "OWNER" || member.role === "ADMIN" || (member.role !== "CLIENT" && AI_REPORTING_EMAILS.includes(member.user?.email?.toLowerCase() ?? ""));
   if (capability === "assistant.use" && !AI_REPORTING_EMAILS.includes(member.user?.email?.toLowerCase() ?? "")) return false;
   if (capability === "ai_products.use" && !AI_PRODUCTS_EMAILS.includes(member.user?.email?.toLowerCase() ?? "")) return false;

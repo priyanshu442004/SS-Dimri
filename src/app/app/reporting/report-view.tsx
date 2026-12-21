@@ -14,7 +14,7 @@ import { refreshReportAction } from "./actions";
 const when = (iso: string) => new Date(iso).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
 const time = (iso: string) => new Date(iso).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
 const SCHEDULE: Record<ReportKind, string> = {
-  DAILY: "a new daily report is made every day at 6:00 PM and mailed",
+  DAILY: "a new daily report is made every day at 6:00 PM",
   WEEKLY: "the weekly report (Monday to Sunday) is made every Monday at 9:00 AM and mailed",
 };
 
@@ -77,7 +77,7 @@ export function ReportView({ daily, weekly, initialKind }: { daily: StoredReport
           <FileText className="mx-auto mb-3 size-6 text-stamp" aria-hidden />
           <h1 className="font-editorial text-2xl">{kind === "DAILY" ? "Daily Summary Report" : "Weekly Business Report"}</h1>
           <p className="mt-2 text-sm text-muted">
-            {kind === "DAILY" ? "The daily report is made every evening at 6:00 PM IST and mailed. Make the first one now: it takes about half a minute." : "The weekly report covers Monday to Sunday and is made every Monday at 9:00 AM IST for the week just ended, then mailed. You can make this week's report so far now: it takes about a minute."}
+            {kind === "DAILY" ? "The daily report is made every evening at 6:00 PM IST. Make the first one now: it takes about half a minute." : "The weekly report covers Monday to Sunday and is made every Monday at 9:00 AM IST for the week just ended, then mailed. You can make this week's report so far now: it takes about a minute."}
           </p>
           <button type="button" onClick={refresh} disabled={pending} className={clsx(buttonClass("primary", "md"), "mt-5")}>
             <RefreshCw className={clsx("size-4", pending && "animate-spin")} aria-hidden /> {pending ? "Making the report…" : kind === "DAILY" ? "Make the report now" : "Make this week's report so far"}

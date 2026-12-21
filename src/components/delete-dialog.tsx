@@ -6,6 +6,7 @@ import { TriangleAlert, Trash2 } from "lucide-react";
 import { buttonClass } from "@/components/ui";
 import { inputCls } from "@/components/form";
 import { toast } from "@/components/toaster";
+import { useViewOnly } from "@/components/view-only";
 import type { DeletionEntity, DeletionPreview } from "@/lib/deletion-types";
 import { deleteRecordAction, previewDeletionAction } from "@/app/app/delete-actions";
 
@@ -70,6 +71,7 @@ export function DeleteButton({
     });
   }
 
+  if (useViewOnly()) return null;
   const needsTyping = !!preview?.confirmText;
   const ready = !!preview && !preview.blocked && (!needsTyping || typed.trim().toLowerCase() === preview.confirmText!.trim().toLowerCase());
 

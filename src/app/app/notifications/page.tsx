@@ -15,7 +15,7 @@ const LIMIT = 300;
 
 async function markRead(tab: NotificationTab | "all") {
   "use server";
-  const ctx = await actionContext();
+  const ctx = await actionContext(undefined, { read: true }); // one's own notices
   const unread = await prisma.notification.findMany({ where: { userId: ctx.user.id, organizationId: ctx.organization.id, readAt: null }, select: { id: true, type: true, title: true } });
   const ids = unread.filter((n) => tab === "all" || notificationTab(n) === tab).map((n) => n.id);
   if (ids.length) await prisma.notification.updateMany({ where: { id: { in: ids } }, data: { readAt: new Date() } });
@@ -43,7 +43,7 @@ export default async function NotificationsPage({ searchParams }: PageProps<"/ap
   const unread = items.some((n) => !n.readAt);
   return (
     <>
-      <PageHeader icon={<Bell />} title="Notifications" actions={unread && tab !== "requests" && <ActionButton action={markRead.bind(null, tab)}>Mark these as read</ActionButton>} />
+      <PageHeader icon={<Bell />} title="Notifications" actions={unread && tab !== "requests" && <ActionButton own action={markRead.bind(null, tab)}>Mark these as read</ActionButton>} />
       <TabNav
         current={tab}
         tabs={[

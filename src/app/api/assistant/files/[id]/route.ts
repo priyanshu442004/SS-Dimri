@@ -10,7 +10,7 @@ const TYPES = { pdf: "application/pdf", xlsx: "application/vnd.openxmlformats-of
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   let ctx;
   try {
-    ctx = await actionContext("assistant.chat");
+    ctx = await actionContext("assistant.chat", { read: true });
   } catch {
     return NextResponse.json({ error: "Not allowed." }, { status: 403 });
   }

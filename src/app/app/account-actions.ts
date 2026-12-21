@@ -7,7 +7,7 @@ import { z } from "zod";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { parseForm, safeAction, type ActionState } from "@/lib/actions";
-import { getContext } from "@/lib/session";
+import { getContext, VIEW_ONLY_MESSAGE } from "@/lib/session";
 import { audit } from "@/lib/services/audit";
 import { setFlash } from "@/lib/flash";
 
@@ -55,6 +55,7 @@ export async function updateDisplayNameAction(_prev: ActionState, fd: FormData):
   return safeAction(async () => {
     const ctx = await getContext();
     if (!ctx) return { ok: false, message: "Your session has expired. Please sign in again." };
+    if (ctx.viewOnly) return { ok: false, message: VIEW_ONLY_MESSAGE };
     await prisma.$transaction(async (tx) => {
       await tx.user.update({ where: { id: ctx.user.id }, data: { name: parsed.data.name } });
       await audit(tx, ctx, "account.name_changed", "user", ctx.user.id);

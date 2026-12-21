@@ -1,7 +1,7 @@
 // Makes the AI summary of the two-page Daily Performance Report (/new/dashboard2) by hand, and optionally mails it.
 //   npx tsx scripts/ai/perf2-report.ts <organizationId> [yesterday] [--mail] [--mail-to=a@b.c]
 // Without "yesterday" it is made for today (the 6 PM run replaces a summary made by hand earlier that day).
-// --mail sends it to the report's recipient (PERF_REPORT_MAIL_TO, default amit@analytx4t.com);
+// --mail sends the page 3 PDF to the evening recipients (AI_REPORT_MAIL_TO + PERF_REPORT_MAIL_TO);
 // --mail-to sends a copy only to that address (the report's mail status is not changed).
 import Module from "node:module";
 const load = (Module as unknown as { _load: (r: string, ...a: unknown[]) => unknown })._load;

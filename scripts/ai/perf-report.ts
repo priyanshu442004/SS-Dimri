@@ -1,8 +1,7 @@
-// Makes the Daily Performance Report's AI summary (/new/dashboard) by hand, and optionally mails it.
-//   npx tsx scripts/ai/perf-report.ts <organizationId> [yesterday] [--mail] [--mail-to=a@b.c] [--figures]
+// Makes the Daily Performance Report's AI summary (/new/dashboard) by hand.
+//   npx tsx scripts/ai/perf-report.ts <organizationId> [yesterday] [--figures]
 // Without "yesterday" it is made for today (the 6 PM run replaces a summary made by hand earlier that day).
-// --mail sends it to the report's recipient (PERF_REPORT_MAIL_TO, default amit@analytx4t.com);
-// --mail-to sends a copy only to that address (the report's mail status is not changed).
+// Not mailed since 21 Dec 2026: the evening mail is scripts/ai/perf2-report.ts.
 import Module from "node:module";
 const load = (Module as unknown as { _load: (r: string, ...a: unknown[]) => unknown })._load;
 (Module as unknown as { _load: unknown })._load = (r: string, ...a: unknown[]) => (r === "server-only" ? {} : load(r, ...a));
@@ -18,8 +17,6 @@ async function main() {
   const r = await perf.generatePerfReport(orgId, { yesterday: args.includes("yesterday") });
   console.log(`Report ${r.id} for ${r.day} in ${Math.round((Date.now() - t) / 1000)} s${r.error ? ` — ${r.error}` : ""}`);
   console.log(JSON.stringify(r.narrative, null, 2));
-  const to = args.find((a) => a.startsWith("--mail-to="))?.split("=")[1];
-  if (to || args.includes("--mail")) console.log("Mail:", await perf.mailPerfReport(r.id, to ? [to] : undefined));
   const { prisma } = await import("../../src/lib/db");
   await prisma.$disconnect();
 }
