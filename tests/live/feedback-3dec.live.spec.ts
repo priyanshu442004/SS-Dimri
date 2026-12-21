@@ -154,6 +154,9 @@ test("4 · Maker: the bill is in Sita's Morning Plan and dashboard; she marks it
   const page = (pages.sita = await signedIn(browser, "sita", mail("sita"), owner.password));
   // Dashboard tiles for everyone (client, 3 Dec 2026), and the bill to pay.
   for (const t of ["My attendance", "My timesheet today", "My tasks"]) await expect(page.getByText(t, { exact: true }).first()).toBeVisible();
+  // A re-run with LIVE_RUN after the bill was paid only checks how the paid bill is shown.
+  const paid = (await pool.query(`SELECT count(*)::int AS n FROM utility_bill_payments p JOIN utility_bills b ON b.id = p.bill_id WHERE b.organization_id = $1 AND b.name = $2`, [org, billName])).rows[0].n > 0;
+  if (!paid) {
   await expect(page.getByText(/Utility bills to pay \/ check today/).first()).toBeVisible();
   await page.goto("/app/timesheet?tab=plan");
   const plan = page.locator("section, div").filter({ hasText: /Utility bills to pay \/ check today/ }).last();
@@ -166,10 +169,16 @@ test("4 · Maker: the bill is in Sita's Morning Plan and dashboard; she marks it
   await page.getByLabel("Payment ref / UTR").fill(`UTR${run}`);
   await page.getByRole("button", { name: "Mark paid" }).click();
   await toast(page, /Marked paid — reminders stopped/);
+  }
   const next = (await pool.query(`SELECT next_due_date::text AS d, last_reminder_on FROM utility_bills WHERE organization_id = $1 AND name = $2`, [org, billName])).rows[0];
   expect(next.d > ist(20)).toBe(true);
   await page.goto("/app/timesheet?tab=plan");
-  await expect(page.getByRole("link", { name: billName })).toHaveCount(0);
+  // It leaves "bills to pay"; its line in the day's list stays, marked Paid (since 8 Dec 2026).
+  await expect(page.getByRole("link", { name: billName })).toHaveCount(1);
+  await expect(page.locator("li, tr, div").filter({ has: page.getByRole("link", { name: billName }) }).last().getByText("Paid", { exact: true })).toBeVisible();
+  await expect(page.getByText(/Utility bills to pay \/ check today/)).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Mark paid" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Mark paid" })).toHaveCount(0);
 });
 
 test("5 · Checker: Kiran verifies; a Team Lead sees only their own line of people", async ({ browser }) => {

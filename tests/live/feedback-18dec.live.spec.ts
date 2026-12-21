@@ -394,7 +394,7 @@ test("200, 203, 204 · dashboard tiles are clickable; Back returns to the previo
   await page.getByRole("button", { name: "Back", exact: true }).click();
   await page.waitForURL(/\/app\/employees\?q=sita/);
   // Straight to a page (no history): Back goes to the page above, never nowhere.
-  for (const path of ["/app/trackers", "/app/penalties", "/app/utility-bills", "/app/attendance", "/app/payroll", "/app/reports/clients", "/app/exceptions", "/app/settings"]) {
+  for (const path of ["/app/trackers", "/app/penalties", "/app/trackers?tab=utility", "/app/attendance", "/app/payroll", "/app/reports/clients", "/app/exceptions", "/app/settings"]) {
     await page.goto(path);
     await expect(page.getByRole("button", { name: "Back", exact: true }), path).toHaveCount(1);
   }
@@ -411,6 +411,7 @@ test("every main page opens for the owner, lead and staff without an error", asy
     for (const l of links) {
       const r = await page.goto(l);
       expect(r!.status(), `${who} ${l}`).toBeLessThan(400);
+      if (l === "/app") await page.waitForURL(/\/app\/.+/); // forwards each person to their own home page
       await expect(page.getByText(/Something went wrong|Application error/), `${who} ${l}`).toHaveCount(0);
     }
   }));
