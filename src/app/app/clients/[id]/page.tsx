@@ -400,7 +400,7 @@ async function Overview({ c, role, edit, viewAll, seePasswords, basis, groupMate
             </ul>
           )}
         </Card>
-        <Card title="Services" actions={<Link className="text-sm text-brand-700 hover:underline" href={`/app/clients/${c.id}?tab=services${edit ? "#add-services" : ""}`}>{edit ? "Add services" : "All services"}</Link>}>
+        <Card title="Services" actions={<Link className="text-sm text-brand-700 hover:underline" href={`/app/clients/${c.id}?tab=services${edit && !(typeof role === "object" && role.viewOnly) ? "#add-services" : ""}`}>{edit && !(typeof role === "object" && role.viewOnly) ? "Add services" : "All services"}</Link>}>
           {c.services.filter((s) => s.status === "ACTIVE").length === 0 ? <p className="text-sm text-muted">No active services.</p> : (
             <ul className="space-y-1 text-sm">
               {c.services.filter((s) => s.status === "ACTIVE").map((s) => (

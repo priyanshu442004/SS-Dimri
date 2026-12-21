@@ -56,7 +56,7 @@ export default async function AllocationReportPage({ searchParams }: { searchPar
                   <Td><Link href={`/app/clients/${c.id}`} className="font-medium text-brand-700 hover:underline">{c.client}</Link><div className="font-mono text-xs text-muted">{c.code}</div></Td>
                   <Td><StatusBadge status={c.status} label={c.status === "INACTIVE" ? "Discontinued" : undefined} /></Td>
                   <Td>{c.people ? <Badge tone="ok">{`Yes · ${c.people}`}</Badge> : <Badge tone="warn">Not allocated</Badge>}</Td>
-                  <Td className="text-xs">{c.team.join(", ") || <Link href="/app/allocations" className="font-medium text-brand-700 hover:underline">Allocate</Link>}</Td>
+                  <Td className="text-xs">{c.team.join(", ") || (ctx.viewOnly ? "—" : <Link href="/app/allocations" className="font-medium text-brand-700 hover:underline">Allocate</Link>)}</Td>
                   <Td className="text-xs text-muted">{c.services || "—"}</Td>
                 </tr>
               ))}

@@ -85,14 +85,14 @@ test("every administrator page opens, with nothing to save, delete or add", asyn
   for (const url of [...PAGES, `/app/clients/${clientId}`, `/app/clients/${clientId}?tab=details`, `/app/employees/${staffId}`]) {
     const r = await page.goto(url, { waitUntil: "load" });
     const at = new URL(page.url()).pathname;
-    if (!r?.ok() || at === "/app/no-access" || at === "/login") { bad.push(`${url} -> ${r?.status()} ${at}`); continue; }
+    if ((r && !r.ok()) || at === "/app/no-access" || at === "/login") { bad.push(`${url} -> ${r?.status()} ${at}`); continue; }
     if (url.startsWith("/new")) continue;
     await expect(page.locator("[data-view-only]")).toBeAttached();
     const own = url === "/app/profile";
     const seen = await page.locator("[data-view-only]").evaluate((root) => [...root.querySelectorAll<HTMLElement>("button, a")]
       .filter((b) => b.offsetParent !== null && !b.matches(":disabled"))
       .map((b) => (b.innerText || b.getAttribute("aria-label") || "").trim())
-      .filter((s) => /^(save|delete|remove|add |approve|reject|new |create|edit|update|import|register|invite|allocate|mark |send|issue|change)/i.test(s)));
+      .filter((s) => /^(save|delete|remove|add|approve|reject|new|create|edit|update|import|register|invite|allocate|mark|send|issue|change)\b/i.test(s)));
     const left = own ? seen.filter((s) => s !== "Change password") : seen;
     if (left.length) bad.push(`${url}: ${[...new Set(left)].join(" | ")}`);
     if (["/app/admin", "/app/settings", "/app/clients"].includes(url)) await page.screenshot({ path: `${SHOTS}/${url.replaceAll("/", "_")}.png`, fullPage: true });

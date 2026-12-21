@@ -38,8 +38,8 @@ export default async function RulesPage() {
       <PageHeader icon={<BookOpenCheck />} title="Leave, timing and office decorum" description={`Rules and regulations of ${ctx.organization.tradeName}. The ERP applies them exactly as written here.`}
         actions={<div className="flex flex-wrap items-center gap-3">
           <a href="/app/rules/pdf" className={buttonClass("secondary", "sm")} data-testid="rules-pdf"><Download className="size-4" aria-hidden /> Download PDF</a>
-          {can(ctx, "org.manage") && <Link href="/app/rules/edit" className={buttonClass("primary", "sm")} data-testid="rules-edit"><PencilLine className="size-4" aria-hidden /> Edit / add rules</Link>}
-          {can(ctx, "org.manage") && <Link href="/app/settings?tab=policy" className="text-sm font-medium text-brand-700 hover:underline">Change the values</Link>}
+          {can(ctx, "org.manage") && !ctx.viewOnly && <Link href="/app/rules/edit" className={buttonClass("primary", "sm")} data-testid="rules-edit"><PencilLine className="size-4" aria-hidden /> Edit / add rules</Link>}
+          {can(ctx, "org.manage") && !ctx.viewOnly && <Link href="/app/settings?tab=policy" className="text-sm font-medium text-brand-700 hover:underline">Change the values</Link>}
         </div>} />
       <div className="max-w-3xl space-y-4">
         {ctx.employee && ctx.role !== "OWNER" && !accepted && (
@@ -52,7 +52,7 @@ export default async function RulesPage() {
             </ul>
           </Card>
         ))}
-        <Card title={`Office holidays ${c.year}`} actions={can(ctx, "org.manage") && <Link href="/app/settings?tab=policy" className="text-xs font-medium text-brand-700 hover:underline">Update the list</Link>}>
+        <Card title={`Office holidays ${c.year}`} actions={can(ctx, "org.manage") && !ctx.viewOnly && <Link href="/app/settings?tab=policy" className="text-xs font-medium text-brand-700 hover:underline">Update the list</Link>}>
           {c.holidays.length === 0 ? <p className="text-sm text-muted">No office holidays have been set for {c.year} yet. Sundays are always off.</p> : (
             <ul className="divide-y divide-line text-sm">
               {c.holidays.map((h) => (

@@ -40,7 +40,7 @@ export default async function UtilityBillsPage({ searchParams }: { searchParams:
       <TabNav current={tab} tabs={[
         { key: "bills", label: "Bills", href: "/app/utility-bills", count: counts.overdue + counts.dueNow || undefined },
         { key: "payments", label: "Payment log", href: "/app/utility-bills?tab=payments", count: counts.unverified || undefined },
-        ...(manage ? [{ key: "add", label: "Add / import bills", href: "/app/utility-bills?tab=add" }] : []),
+        ...(manage && !ctx.viewOnly ? [{ key: "add", label: "Add / import bills", href: "/app/utility-bills?tab=add" }] : []),
       ]} />
       {tab === "bills" ? <Bills /> : tab === "payments" ? <Payments /> : <Add />}
     </>
@@ -71,7 +71,7 @@ export default async function UtilityBillsPage({ searchParams }: { searchParams:
           {manage && <Link href={href("stopped")} className="ml-auto text-xs text-muted hover:text-ink">Stopped bills</Link>}
         </form>
         {rows.length === 0 ? (
-          <EmptyState kind="documents" title={all.length ? "Nothing here" : "No bills yet"}>{all.length ? "Try another filter." : manage ? <>Add bills one by one or import them from Excel in <Link className="underline" href="/app/utility-bills?tab=add">Add / import bills</Link>.</> : "No bill is given to you."}</EmptyState>
+          <EmptyState kind="documents" title={all.length ? "Nothing here" : "No bills yet"}>{all.length ? "Try another filter." : manage && !ctx.viewOnly ? <>Add bills one by one or import them from Excel in <Link className="underline" href="/app/utility-bills?tab=add">Add / import bills</Link>.</> : "No bill is given to you."}</EmptyState>
         ) : <BillTable rows={rows} verifyOn={verifyOn} />}
       </div>
     );

@@ -1,5 +1,6 @@
 "use client";
 
+import { useViewOnly } from "@/components/view-only";
 import { useActionState, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Clock4, LogOut, MapPin } from "lucide-react";
@@ -56,6 +57,7 @@ export function MarkCard({ action, kind, showLateReason, labels, clients, defaul
   /** The person's team (2 Dec 2026): the backend team keeps office hours at a client too. */
   team?: string;
 }) {
+  const viewOnly = useViewOnly();
   // The "leaving before your day ends?" dialog: opened by the page's own check, or by the server's.
   const [ask, setAsk] = useState<{ at: number; serverText?: string } | null>(null);
   // A question from the server (marking out before the day's end) opens the dialog instead of a toast.
@@ -144,6 +146,7 @@ export function MarkCard({ action, kind, showLateReason, labels, clients, defaul
     );
   }
 
+  if (viewOnly) return null;
   return (
     <form ref={formRef} onSubmit={onSubmit} className="space-y-3">
       <input type="hidden" name="latitude" />
