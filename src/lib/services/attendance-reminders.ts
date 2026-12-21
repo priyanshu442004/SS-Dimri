@@ -214,10 +214,10 @@ export async function sweepAllFirms() {
     await import("./utility-bills").then((m) => m.sweepBillReminders(o.id, o.timezone)).catch((e) => console.error("utility bill reminders failed", e instanceof Error ? e.message : e));
     // Yesterday's Exception reports, summed up once a day for administrators and Team Leads (12 Dec 2026).
     await import("./exception-digest").then((m) => m.sendExceptionDigest(o.id, o.timezone)).catch((e) => console.error("exception digest failed", e instanceof Error ? e.message : e));
-    // Post-lunch review (21 Dec 2026): when lunch ends, once a day, to each Team Lead with people at work.
-    await import("./midday-review").then((m) => m.notifyMiddayReviews(o.id, o.timezone)).catch((e) => console.error("post-lunch review notice failed", e instanceof Error ? e.message : e));
     // To-do lists of everyone at work: new tasks, bills to pay and the last day's unfinished lines (12 Dec 2026).
     await import("./plan-timer").then((m) => m.syncTodosOfFirm(o.id, o.timezone)).catch((e) => console.error("to-do sync failed", e instanceof Error ? e.message : e));
+    // Post-lunch review (21 Dec 2026): when lunch ends, once a day, to each Team Lead with people at work (after the lists are filled).
+    await import("./midday-review").then((m) => m.notifyMiddayReviews(o.id, o.timezone)).catch((e) => console.error("post-lunch review notice failed", e instanceof Error ? e.message : e));
     visitReminders += (await sweepAllocations(o.id, o.timezone).catch(() => ({ reminders: 0 }))).reminders;
   }
   // Safety net for the 18:00 IST reports: if the evening call was missed, the next sweep makes them and

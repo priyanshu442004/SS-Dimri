@@ -39,7 +39,7 @@ export async function MiddayTab({ ctx, sp }: { ctx: AppContext; sp: SP }) {
   const admin = can(ctx, "org.manage");
   const mine = (await reporteeIds(ctx)).length > 0;
   const onlyMine = mine && (!admin || sp.scope !== "all");
-  const [rows, opens] = await Promise.all([middayRows(ctx, iso, onlyMine), middayOpensAt(ctx.organization.id, tz, iso)]);
+  const [rows, opens] = await Promise.all([middayRows(ctx, iso, onlyMine, true), middayOpensAt(ctx.organization.id, tz, iso)]);
   const ranks = await taskRanks(ctx.organization.id, rows.map((r) => r.person.employee.id));
   const open = iso === today && new Date() >= opens;
   const waiting = rows.filter((r) => !r.review && r.person.worked);

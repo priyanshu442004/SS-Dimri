@@ -8,6 +8,7 @@ import type { AppContext } from "@/lib/session";
 import { audit } from "./audit";
 import { teamPlans, type PlanWithItems, type TeamPlanRow } from "./daily-plans";
 import { notifyEmployees, notifyRoles } from "./notifications";
+import { syncTodo } from "./plan-timer";
 import { actsAsLeadFor, getPolicy, holidaySet, isOffDay, leadsOf, ruleSubjects } from "./office-rules";
 
 // Post-lunch review (client, 21 Dec 2026): when lunch ends the ERP tells every Team Lead who is at work in their
@@ -37,8 +38,13 @@ export async function middayOpensAt(organizationId: string, tz: string, iso: str
 }
 
 /** Everyone of the lead's team at work that day, with the first half of their day and its review. */
-export async function middayRows(ctx: AppContext, iso: string, onlyMine: boolean): Promise<MiddayRow[]> {
-  const team = await teamPlans(ctx, iso, onlyMine);
+export async function middayRows(ctx: AppContext, iso: string, onlyMine: boolean, fill = false): Promise<MiddayRow[]> {
+  let team = await teamPlans(ctx, iso, onlyMine);
+  // Someone who has not opened their list yet, or was given work a minute ago: it is filled now (review page only).
+  if (fill && !ctx.viewOnly && iso === isoDateInTz(new Date(), ctx.organization.timezone)) {
+    const added = await Promise.all(team.filter((r) => r.worked && !r.plan?.items.length).map((r) => syncTodo({ organizationId: ctx.organization.id, tz: ctx.organization.timezone, employeeId: r.employee.id })));
+    if (added.some((n) => n > 0)) team = await teamPlans(ctx, iso, onlyMine);
+  }
   const ids = team.map((r) => r.employee.id);
   const [reviews, escalations] = await Promise.all([
     prisma.middayReview.findMany({ where: { employeeId: { in: ids }, reviewDate: dateOnly(iso) }, include: { reviewedBy: { select: { name: true } } } }),

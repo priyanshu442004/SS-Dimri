@@ -13,6 +13,8 @@ const COMPLIANCE_WORKFLOWS = [
 export const TRACKER_TABS = [
   // All compliance tasks in one category (client, 8 Dec 2026): what the rules created, whatever the return.
   { key: "compliance", label: "Compliance", workflows: COMPLIANCE_WORKFLOWS },
+  // Second, so it is in sight on any screen: the page of its own went away (client, 21 Dec 2026).
+  { key: "utility", label: "Utility bills", workflows: [] as string[] },
   { key: "gst", label: "GST returns", workflows: ["WF_GST", "WF_GSTR1", "WF_GSTANNUAL"] },
   { key: "tds", label: "TDS", workflows: ["WF_TDSPAY", "WF_TDSRET"] },
   { key: "itr", label: "Income tax (ITR)", workflows: ["WF_ITR", "WF_ADVTAX"] },
@@ -22,7 +24,6 @@ export const TRACKER_TABS = [
   { key: "appeals", label: "GST appeals", workflows: ["WF_APPEAL"] },
   { key: "refunds", label: "Refunds & amendments", workflows: ["WF_REFUND", "WF_GSTAMD", "WF_GSTREG"] },
   { key: "others", label: "PF / ESI, PAN, TAN, renewals", workflows: ["WF_PAYROLL", "WF_PAN", "WF_TAN", "WF_ADMIN"] },
-  { key: "utility", label: "Utility bills", workflows: [] as string[] },
 ] as const;
 export type TrackerTabKey = (typeof TRACKER_TABS)[number]["key"];
 

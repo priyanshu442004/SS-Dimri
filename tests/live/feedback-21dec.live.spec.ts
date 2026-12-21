@@ -285,6 +285,7 @@ test("8 – post-lunch review: the lead checks each person; remarks reach them; 
   await p.goto("/app/timesheet?tab=midday");
   await expect(p.getByText("Still to review").first()).toBeVisible();
   await expect(p.getByRole("heading", { name: "Omi Other" })).toHaveCount(0);
+  await expect(card(p, "Ravi Staff").getByText(T(3))).toBeVisible(); // given today, own list never opened
   await shot(p, "8a-review");
   const c = card(p, "Sita Staff");
   await c.getByRole("button", { name: "Needs attention…" }).click();
