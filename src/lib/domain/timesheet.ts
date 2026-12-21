@@ -30,14 +30,6 @@ export function isLateSubmission(submittedOnIso: string, workDateIso: string) {
   return submittedOnIso !== workDateIso;
 }
 
-/** Late review: the senior took longer than the window, or still has not reviewed it. */
-export function isLateReview(entry: { submittedAt: Date; reviewedAt?: Date | null; status: string }, now: Date) {
-  if (entry.status === "RETURNED" || entry.status === "REVIEWED") {
-    return !!entry.reviewedAt && entry.reviewedAt.getTime() - entry.submittedAt.getTime() > OVERDUE_HOURS * 3_600_000;
-  }
-  return slaOf(entry, now) === "OVERDUE";
-}
-
 /** Assessment years to offer, e.g. for 5 Nov 2026 (FY 2026-27): AY 2023-24 … AY 2027-28. */
 export function assessmentYears(today: Date) {
   const fyStart = today.getUTCMonth() >= 3 ? today.getUTCFullYear() : today.getUTCFullYear() - 1;

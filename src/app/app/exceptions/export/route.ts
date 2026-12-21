@@ -57,8 +57,8 @@ export async function GET(request: Request) {
       },
       {
         name: "Unutilised hours", title: `${firm} · Unutilised hours (available ${h(hours.dayMinutes)} h a day) · ${period}`,
-        rows: [["Date", "Employee", "Attendance", "Available (Hrs)", "Utilised (Hrs)", "Unutilised (Hrs)", "Utilisation %", "Timesheet entries"],
-          ...unused.map((r) => [dateOnly(r.date), r.name, r.attendance === "HALF_DAY" ? "Half day" : "Present", h(r.available), h(r.utilised), h(r.remaining), r.percent, r.entries])],
+        rows: [["Date", "Employee", "Attendance", "Available (Hrs)", "Utilised (Hrs)", "Unutilised (Hrs)", "Utilisation %", "Timesheet entries", "Travel between clients (Hrs)"],
+          ...unused.map((r) => [dateOnly(r.date), r.name, r.attendance === "HALF_DAY" ? "Half day" : "Present", h(r.available), h(r.utilised), h(r.remaining), r.percent, r.entries, h(r.travel)])],
       },
     ]);
   }

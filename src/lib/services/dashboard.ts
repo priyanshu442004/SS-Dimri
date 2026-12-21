@@ -4,6 +4,8 @@ import { myPlanStatus } from "./daily-plans";
 import { getPolicy, hasAcceptedRules } from "./office-rules";
 import { NO_EMPLOYEE } from "@/lib/ids";
 import { prisma } from "@/lib/db";
+import { byRank } from "@/lib/domain/task-order";
+import { taskRanks } from "./task-order";
 import { addDays, dateOnly, isoDateInTz } from "@/lib/dates";
 import { OPEN_STATUSES } from "@/lib/domain/task-workflow";
 import { describeSchedule, isPlannedOn } from "@/lib/domain/allocation-schedule";
@@ -119,11 +121,11 @@ export async function myOverview(ctx: AppContext) {
   const me = ctx.employee?.id ?? NO_EMPLOYEE;
   const tz = ctx.organization.timezone;
   const today = dateOnly(isoDateInTz(new Date(), tz));
-  const [tasks, attendance, timesheet, dayReport, pending, allocations] = await Promise.all([
+  const [openTasks, attendance, timesheet, dayReport, pending, allocations, ranks] = await Promise.all([
     prisma.task.findMany({
       where: { organizationId: ctx.organization.id, status: { in: OPEN_STATUSES }, assignments: { some: { employeeId: me, removedAt: null } } },
       orderBy: [{ isAsap: "desc" }, { dueAt: { sort: "asc", nulls: "last" } }],
-      take: 12,
+      take: 60,
       select: { id: true, title: true, status: true, dueAt: true, isAsap: true, priority: true, client: { select: { tradeName: true } } },
     }),
     prisma.attendanceRecord.findFirst({ where: { employeeId: me, attendanceDate: today }, orderBy: { createdAt: "desc" } }),
@@ -135,7 +137,10 @@ export async function myOverview(ctx: AppContext) {
       orderBy: { client: { tradeName: "asc" } },
       select: { id: true, client: { select: { id: true, tradeName: true } }, startDate: true, endDate: true, weekDays: true, frequency: true, visitDays: true },
     }),
+    taskRanks(ctx.organization.id, ctx.employee ? [me] : []),
   ]);
+  // In the order set by the lead: P1 first (client, 21 Dec 2026).
+  const tasks = byRank(openTasks, (t) => ranks.get(`${me}|${t.id}`)).slice(0, 12).map((t) => ({ ...t, rank: ranks.get(`${me}|${t.id}`) }));
   const tomorrow = addDays(today, 1);
   const planned = allocations.map((a) => ({
     ...a,

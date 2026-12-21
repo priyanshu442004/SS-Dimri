@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db";
 import { dateOnly, toIsoDate } from "@/lib/dates";
 import { availableFor, utilisation, type Utilisation } from "@/lib/domain/hours-utilisation";
 import type { AppContext } from "@/lib/session";
+import { travelByDay } from "./travel";
 import { timesheetWho } from "./worklog";
 import { getPolicy, noTimesheetIds } from "./office-rules";
 
@@ -19,7 +20,7 @@ export async function hoursUtilisation(ctx: AppContext, from: string, to: string
   const who = timesheetWho(ctx);
   const employeeWhere: Prisma.EmployeeWhereInput = { organizationId: ctx.organization.id, ...(who.employee ? (who.employee as Prisma.EmployeeWhereInput) : {}), ...(who.employeeId ? { id: who.employeeId as string } : {}), ...(employeeId ? { AND: [{ id: employeeId }] } : {}) };
   const range = { gte: dateOnly(from), lte: dateOnly(to) };
-  const [policy, none, logged, records] = await Promise.all([
+  const [policy, none, logged, records, travel] = await Promise.all([
     getPolicy(ctx.organization.id),
     noTimesheetIds(ctx.organization.id),
     prisma.timesheetEntry.groupBy({
@@ -32,6 +33,7 @@ export async function hoursUtilisation(ctx: AppContext, from: string, to: string
       where: { organizationId: ctx.organization.id, attendanceDate: range, status: { in: ["PRESENT", "HALF_DAY"] }, employee: employeeWhere },
       select: { employeeId: true, attendanceDate: true, status: true },
     }),
+    travelByDay(ctx.organization, from, to, employeeId ? [employeeId] : undefined),
   ]);
   const dayMinutes = policy.row.requiredMinutes || 540;
   const key = (e: string, d: Date) => `${e}|${toIsoDate(d)}`;
@@ -45,7 +47,7 @@ export async function hoursUtilisation(ctx: AppContext, from: string, to: string
     const [id, date] = k.split("|");
     const status = att.get(k) ?? null;
     const l = log.get(k);
-    return { employeeId: id, name: names.get(id) ?? "—", date, attendance: status, entries: l?.count ?? 0, ...utilisation(availableFor(status, dayMinutes), l?.minutes ?? 0) };
+    return { employeeId: id, name: names.get(id) ?? "—", date, attendance: status, entries: l?.count ?? 0, ...utilisation(availableFor(status, dayMinutes), l?.minutes ?? 0, travel.get(k)?.minutes ?? 0) };
   });
   rows.sort((a, b) => b.date.localeCompare(a.date) || a.name.localeCompare(b.name));
   return { rows, dayMinutes };
@@ -55,5 +57,5 @@ export async function hoursUtilisation(ctx: AppContext, from: string, to: string
 export function totals(rows: readonly Utilisation[]): Utilisation {
   const available = rows.reduce((s, r) => s + r.available, 0);
   const utilised = rows.reduce((s, r) => s + r.utilised, 0);
-  return utilisation(available, utilised);
+  return utilisation(available, utilised, rows.reduce((s, r) => s + r.travel, 0));
 }

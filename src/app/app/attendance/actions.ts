@@ -13,7 +13,7 @@ import { correctAttendance, correctionSchema } from "@/lib/services/attendance-c
 import { decideLeaveCancel, leaveCancelDecisionSchema, leaveCancelSchema, requestLeaveCancel, seniorCancelLeave, seniorLeaveChangeSchema, withdrawLeave } from "@/lib/services/leave-cancel";
 import { lunchShiftSchema, scheduleSchema, setSchedule, shiftLunch } from "@/lib/services/team-schedules";
 import { proxyMark, proxyMarkSchema, reviewPhoto, reviewSchema } from "@/lib/services/attendance-proxy";
-import { endVisit, startVisit, visitEndSchema, visitSchema } from "@/lib/services/client-visits";
+import { endVisit, moveSchema, moveTo, reached, startVisit, visitEndSchema, visitSchema } from "@/lib/services/client-visits";
 import { askPass, askPassSchema, decidePass, decidePassSchema, grantPass, grantPassSchema } from "@/lib/services/geofence";
 import { saveWorker, saveWorkerDay, setWorkerActive, setWorkerPaid, workerDaySchema, workerSchema } from "@/lib/services/daily-workers";
 
@@ -113,6 +113,31 @@ export async function startVisitAction(_p: ActionState, fd: FormData): Promise<A
     const message = await startVisit(ctx, parsed.data);
     revalidatePath("/app/attendance");
     fillAddresses(ctx.organization.id);
+    return { ok: true, message };
+  });
+}
+
+/** Move to the next client (travel starts); "arrived" = the person is already there and checks in at once. */
+export async function moveToAction(p: ActionState, fd: FormData): Promise<ActionState> {
+  if (fd.get("arrived")) return startVisitAction(p, fd);
+  const parsed = parseForm(moveSchema, fd);
+  if (!parsed.success) return parsed.state;
+  return safeAction(async () => {
+    const ctx = await actionContext("attendance.mark_own");
+    const message = await moveTo(ctx, parsed.data);
+    revalidatePath("/app/attendance");
+    fillAddresses(ctx.organization.id);
+    return { ok: true, message };
+  });
+}
+
+export async function reachedAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  const parsed = parseForm(visitEndSchema, fd);
+  if (!parsed.success) return parsed.state;
+  return safeAction(async () => {
+    const ctx = await actionContext("attendance.mark_own");
+    const message = await reached(ctx, parsed.data);
+    revalidatePath("/app/attendance");
     return { ok: true, message };
   });
 }

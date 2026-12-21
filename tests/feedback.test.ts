@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { buildXlsx, readFirstSheet } from "@/lib/xlsx";
 import { can, canUseModule, isGrantable, landingPath, moduleOf, SUPPORT_STAFF_MODULES, type Member } from "@/lib/permissions";
 import { complianceStatus, daysRemaining, isEscalated, nextDueDate, normalizeFrequency } from "@/lib/domain/compliance";
-import { assessmentYears, isLateReview, isLateSubmission, minutesBetween, slaOf } from "@/lib/domain/timesheet";
+import { assessmentYears, isLateSubmission, minutesBetween, slaOf } from "@/lib/domain/timesheet";
 import { monthlyAmount } from "@/lib/domain/payroll";
 import { constitutionCode, findHeaderRow, guessMapping, normalizeMobile, parseRow } from "@/lib/domain/client-import";
 import { dateOnly } from "@/lib/dates";
@@ -108,14 +108,6 @@ describe("timesheet rules (Team Timesheet workbook)", () => {
   it("charges late submission only when not filled on the day of work", () => {
     expect(isLateSubmission("2026-08-01", "2026-08-01")).toBe(false);
     expect(isLateSubmission("2026-08-02", "2026-08-01")).toBe(true);
-  });
-  it("charges late review past 36 hours, reviewed or not", () => {
-    const submittedAt = at(0);
-    const later = (h: number) => new Date(submittedAt.getTime() + h * 3_600_000);
-    expect(isLateReview({ submittedAt, reviewedAt: later(10), status: "REVIEWED" }, later(50))).toBe(false);
-    expect(isLateReview({ submittedAt, reviewedAt: later(40), status: "REVIEWED" }, later(50))).toBe(true);
-    expect(isLateReview({ submittedAt, status: "SUBMITTED" }, later(40))).toBe(true);
-    expect(isLateReview({ submittedAt, status: "SUBMITTED" }, later(10))).toBe(false);
   });
   it("offers assessment years around the current one", () => {
     expect(assessmentYears(dateOnly("2026-11-05"))).toEqual(["AY 2023-24", "AY 2024-25", "AY 2025-26", "AY 2026-27", "AY 2027-28"]);

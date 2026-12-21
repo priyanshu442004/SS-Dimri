@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { timesheetWho, trackerWho } from "@/lib/services/worklog";
 import { prisma } from "@/lib/db";
 import { dateOnly, isoDateInTz, toIsoDate } from "@/lib/dates";
-import { isLateReview, isLateSubmission, minutesBetween, sessionsText, slaOf } from "@/lib/domain/timesheet";
+import { isLateSubmission, minutesBetween, sessionsText, slaOf } from "@/lib/domain/timesheet";
 import { daysAllowed, daysOpen, STATUS_OF_WORK_LABEL, timelineFlagOf, TIMELINE_FLAGS, workStatusOf, WORK_STATUSES } from "@/lib/domain/tracker";
 import { can } from "@/lib/permissions";
 import { timesheetReviewers } from "@/lib/services/timesheet-report";
@@ -34,15 +34,12 @@ export async function GET(request: Request) {
   const employee = UUID.test(sp.get("employee") ?? "") ? sp.get("employee")! : undefined;
   const client = UUID.test(sp.get("client") ?? "") ? sp.get("client")! : undefined;
 
-  const [entries, org] = await Promise.all([
-    prisma.timesheetEntry.findMany({
+  const entries = await prisma.timesheetEntry.findMany({
       where: { organizationId: ctx.organization.id, ...timesheetWho(ctx), workDate: { gte: dateOnly(from), lte: dateOnly(to) }, ...(employee ? { employeeId: employee } : {}), ...(client ? { clientId: client } : {}) },
       orderBy: [{ workDate: "asc" }, { employee: { firstName: "asc" } }, { serialNumber: "asc" }],
       take: 20_000,
       include: { employee: { select: { firstName: true, lastName: true } }, reviewedBy: { select: { name: true } }, trackerLine: { select: { refNo: true } } },
-    }),
-    prisma.organization.findUniqueOrThrow({ where: { id: ctx.organization.id }, select: { timesheetPenaltyRupees: true } }),
-  ]);
+    });
   const people = await timesheetReviewers(ctx.organization.id, entries);
   const now = new Date();
   const local = (d: Date | null) => (d ? `${isoDateInTz(d, tz)} ${new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: tz }).format(d)}` : "");
@@ -53,7 +50,7 @@ export async function GET(request: Request) {
     "Pending Item – Client", "Raised On – Client", "Due By – Client", "Status – Client", "Days Pending – Client",
     "Pending Item – Team", "Raised On – Team", "Due By – Team", "Status – Team", "Days Pending – Team",
     "Start Time", "End Time", "Resource Type", "Assessment Year (AY)", "Submitted On", "Reviewer (auto)", "Review Status", "Reviewer Remarks", "Reviewed On", "SLA Status", "Escalate To",
-    "Late Submission Penalty (Rs)", "Late Review Penalty (Rs)", "Reviewed By (actual)",
+    "Late Submission", "Reviewed By (actual)",
   ];
   const rows = entries.map((e, i) => {
     const p = people.get(e.id);
@@ -67,8 +64,7 @@ export async function GET(request: Request) {
       e.teamPendingItem ?? "", e.teamRaisedOn, e.teamDueBy, e.teamPendingStatus ?? "", e.teamPendingItem ? daysOpen(e.teamRaisedOn, e.teamPendingStatus, today) ?? "" : "",
       e.startTime ?? "", e.endTime ?? "", e.resourceType ?? "", e.assessmentYear ?? "", local(e.createdAt), p?.reviewer ?? "Not Mapped", REVIEW[e.status] ?? e.status, e.reviewNote ?? "",
       local(e.reviewedAt), SLA[slaOf({ submittedAt: e.createdAt, status: e.status }, now)], p?.escalateTo ?? "Not Mapped",
-      isLateSubmission(isoDateInTz(e.createdAt, tz), toIsoDate(e.workDate)) ? org.timesheetPenaltyRupees : 0,
-      isLateReview({ submittedAt: e.createdAt, reviewedAt: e.reviewedAt, status: e.status }, now) ? org.timesheetPenaltyRupees : 0,
+      isLateSubmission(isoDateInTz(e.createdAt, tz), toIsoDate(e.workDate)) ? "Yes" : "No",
       e.reviewedBy?.name ?? "",
     ];
   });
@@ -81,8 +77,8 @@ export async function GET(request: Request) {
       name: "Hours",
       title: `${ctx.organization.tradeName} · Available vs Utilised Hours · ${from} to ${to}`,
       rows: [
-        ["Date", "Team Member", "Attendance", "Available (Hrs)", "Utilised (Hrs)", "Unutilised (Hrs)", "Over (Hrs)", "Utilisation %", "Entries"],
-        ...hours.rows.map((r) => [dateOnly(r.date), r.name, r.attendance === "PRESENT" ? "Present" : r.attendance === "HALF_DAY" ? "Half day" : "Not marked present", h(r.available), h(r.utilised), h(r.remaining), h(r.over), r.percent, r.entries]),
+        ["Date", "Team Member", "Attendance", "Available (Hrs)", "Utilised (Hrs)", "Unutilised (Hrs)", "Over (Hrs)", "Utilisation %", "Entries", "Travel (Hrs)"],
+        ...hours.rows.map((r) => [dateOnly(r.date), r.name, r.attendance === "PRESENT" ? "Present" : r.attendance === "HALF_DAY" ? "Half day" : "Not marked present", h(r.available), h(r.utilised), h(r.remaining), h(r.over), r.percent, r.entries, h(r.travel)]),
       ],
     },
   ]);

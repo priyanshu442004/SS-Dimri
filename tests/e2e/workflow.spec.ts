@@ -1657,15 +1657,19 @@ test("feedback 12 Nov: photo attendance by a senior, photo check, lunch, client 
   await expect(mgr.getByText("Welcome back. Lunch time is recorded.")).toBeVisible();
   await expect(mgr.getByText(/^Lunch \d/)).toBeVisible();
   await pick(mgr, "Client", clientName, clientName.slice(0, 10));
+  await mgr.getByRole("button", { name: "Move to", exact: true }).click();
+  await mgr.getByRole("button", { name: `Reached ${clientName}` }).click();
   await mgr.getByLabel("Purpose (optional)").fill("Stock audit");
-  await mgr.getByRole("button", { name: "Check in at client" }).click();
+  await mgr.getByRole("button", { name: `Check in at ${clientName}` }).click();
   await expect(mgr.getByText(new RegExp(`Checked in at ${clientName}`))).toBeVisible();
   await expect(mgr.getByText("You are here")).toBeVisible();
   await mgr.getByLabel("Or another place").fill("HDFC Bank, Naraina");
-  await mgr.getByRole("button", { name: "Move to next client" }).click();
+  await mgr.getByRole("button", { name: "Check out & move to" }).click();
+  await mgr.getByRole("button", { name: "Reached HDFC Bank, Naraina" }).click();
+  await mgr.getByRole("button", { name: "Check in at HDFC Bank, Naraina" }).click();
   await expect(mgr.getByText(/Checked in at HDFC Bank, Naraina/)).toBeVisible();
-  await expect(mgr.locator("section", { hasText: "Client visits today" }).locator("ol > li")).toHaveCount(2);
-  await mgr.getByRole("button", { name: "Check out from client" }).click();
+  await expect(mgr.locator("section", { hasText: "Client visits & travel today" }).locator("ol > li", { hasText: "HDFC Bank, Naraina" }).first()).toBeVisible();
+  await mgr.getByRole("button", { name: "Check out only" }).click();
   await expect(mgr.getByText(/Checked out at/)).toBeVisible();
 
   // The office sees where everyone went, and lunch, in the team view.

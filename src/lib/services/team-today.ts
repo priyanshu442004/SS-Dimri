@@ -6,6 +6,8 @@ import type { AppContext } from "@/lib/session";
 import { timesOfDay } from "@/lib/domain/attendance-policy";
 import { pendingRequestCount } from "./attendance-requests";
 import { toEscalate } from "./daily-plans";
+import { middayWaiting } from "./midday-review";
+import { escalationsWaitingCount } from "./task-escalations";
 import { getPolicy, holidaySet, isOffDay, leadScopeIds, ruleSubjects, scheduleOf } from "./office-rules";
 
 /**
@@ -23,7 +25,7 @@ export async function teamToday(ctx: AppContext) {
   const nowMin = minutesOfDayInTz(now, tz);
   const [policy, subjects, holidays] = await Promise.all([getPolicy(ctx.organization.id), ruleSubjects(ctx.organization.id), holidaySet(ctx.organization.id, day, day)]);
   const ids = [...subjects.keys()].filter((id) => (scope === "ALL" || scope.includes(id)) && id !== ctx.employee?.id);
-  const [employees, records, leaves, plans, otApproved, requests, leaveWaiting, escalate, weeklyOffs] = await Promise.all([
+  const [employees, records, leaves, plans, otApproved, requests, leaveWaiting, escalate, weeklyOffs, middayToReview, taskEscalations] = await Promise.all([
     prisma.employee.findMany({ where: { id: { in: ids }, OR: [{ dateOfJoining: null }, { dateOfJoining: { lte: day } }] }, select: { id: true, attendanceProfile: true, siteReportingTime: true, siteDayMinutes: true } }),
     prisma.attendanceRecord.findMany({ where: { employeeId: { in: ids }, attendanceDate: day }, select: { employeeId: true, status: true, timeIn: true, timeOut: true, scheduledStart: true, scheduledEnd: true } }),
     prisma.leaveRequest.findMany({ where: { employeeId: { in: ids }, status: "APPROVED", fromDate: { lte: day }, toDate: { gte: day } }, select: { employeeId: true } }),
@@ -33,6 +35,8 @@ export async function teamToday(ctx: AppContext) {
     prisma.leaveRequest.count({ where: { employeeId: { in: ids }, status: "PENDING" } }),
     toEscalate(ctx),
     prisma.attendanceRequest.findMany({ where: { employeeId: { in: ids }, requestDate: day, kind: "WEEKLY_OFF", status: "APPROVED" }, select: { employeeId: true } }),
+    middayWaiting(ctx, scope !== "ALL"),
+    escalationsWaitingCount(ctx),
   ]);
   const weeklyOff = new Set(weeklyOffs.map((w) => w.employeeId));
   const revised = await overridesOn(ctx.organization.id, day, ids);
@@ -60,6 +64,7 @@ export async function teamToday(ctx: AppContext) {
     noPlan, planDue, plansToApprove: plans.filter((p) => !p.approvedAt).length,
     escalate: escalate.length, requests, leaveWaiting, off,
     absentAt: policy.row.autoAbsentAt, morningPlanBy: policy.row.morningPlanBy, leadPenalty: policy.row.leadPenaltyRupees,
+    middayToReview, taskEscalations, lunchEnd: policy.row.lunchEnd,
     firmWide: scope === "ALL",
   };
 }

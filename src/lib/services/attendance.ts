@@ -196,12 +196,13 @@ export const NO_LOCATION = "Turn on location for this site and try again. Attend
 const AUTO_ABSENT = (at: string) => `It is past ${at}, so the ERP has marked today Absent. Attendance cannot be changed to Present after that (office rule 3). If you are unwell or have an emergency, raise a leave request.`;
 
 /**
- * At mark-out, an open lunch break and an open client visit end at the same moment,
+ * At mark-out, an open lunch break, an open client visit and a journey going on end at the same moment,
  * so neither runs on overnight.
  */
 export async function closeDayExtras(recordId: string, employeeId: string, at: Date, loc: { latitude?: number; longitude?: number }) {
   await prisma.attendanceRecord.updateMany({ where: { id: recordId, lunchOutAt: { not: null }, lunchInAt: null }, data: { lunchInAt: at } });
   await prisma.clientVisit.updateMany({ where: { employeeId, endedAt: null }, data: { endedAt: at, endLatitude: loc.latitude, endLongitude: loc.longitude } });
+  await prisma.visitTravel.updateMany({ where: { employeeId, endedAt: null }, data: { endedAt: at, endLatitude: loc.latitude, endLongitude: loc.longitude, endedBy: "MARKED_OUT" } });
 }
 
 /** Start lunch / back from lunch. One lunch break a day; server clock only. */

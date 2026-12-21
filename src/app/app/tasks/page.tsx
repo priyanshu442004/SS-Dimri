@@ -15,6 +15,11 @@ import { assignedByMe, mayEditTask, mayReview, taskScope } from "@/lib/services/
 import { MonthCalendar } from "@/components/month-calendar";
 import { Badge, EmptyState, LinkButton, PageHeader, Pagination, StatusBadge, TabNav, Table, Td, Th } from "@/components/ui";
 import { ListChecks, Mic } from "lucide-react";
+import { byRank } from "@/lib/domain/task-order";
+import { escalatedTaskIds } from "@/lib/services/task-escalations";
+import { taskRanks } from "@/lib/services/task-order";
+import { OrderTab } from "./order-tab";
+import { PBadge } from "./p-badge";
 
 const PAGE_SIZE = 15;
 
@@ -48,6 +53,7 @@ export default async function TasksPage({ searchParams }: PageProps<"/app/tasks"
     assigned: givenCount > 0 || can(ctx, "tasks.view_all"),
     review: can(ctx, "tasks.review") || reviewCount > 0,
     all: can(ctx, "tasks.view_all"),
+    order: can(ctx, "tasks.review"),
   };
   const asked = typeof sp.scope === "string" ? sp.scope : "mine";
   const scope = asked === "mine" || (asked in tabs && tabs[asked as keyof typeof tabs]) ? asked : "mine";
@@ -78,21 +84,38 @@ export default async function TasksPage({ searchParams }: PageProps<"/app/tasks"
   };
 
   const filterClient = clientId ? await prisma.client.findFirst({ where: { id: clientId, organizationId: ctx.organization.id }, select: { tradeName: true } }) : null;
-  const [tasks, total] = await Promise.all([
+  // My tasks open in the order of work my lead gave me: P1, P2 … first (client, 21 Dec 2026), then the rest.
+  const inMyOrder = scope === "mine" && sort === "priority" && view !== "calendar" && !!ctx.employee;
+  const myRanks = inMyOrder ? await taskRanks(ctx.organization.id, [me]) : new Map<string, number>();
+  const pageIds = inMyOrder && myRanks.size
+    ? byRank(await prisma.task.findMany({ where, orderBy, select: { id: true } }), (t) => myRanks.get(`${me}|${t.id}`)).map((t) => t.id).slice(view === "list" ? (page - 1) * PAGE_SIZE : 0, view === "list" ? page * PAGE_SIZE : 500)
+    : null;
+  const [found, total] = await Promise.all([
     prisma.task.findMany({
-      where,
+      where: pageIds ? { id: { in: pageIds } } : where,
       orderBy,
-      skip: view === "list" ? (page - 1) * PAGE_SIZE : 0, // board and calendar show up to 500
+      skip: view === "list" && !pageIds ? (page - 1) * PAGE_SIZE : 0, // board and calendar show up to 500
       take: view === "list" ? PAGE_SIZE : 500,
       select: {
         id: true, title: true, status: true, priority: true, isAsap: true, dueAt: true, makerStatus: true, checkerStatus: true, createdById: true, workflowCode: true, stageNo: true, makerEmployeeId: true, checkerEmployeeId: true, reviewerEmployeeId: true,
         _count: { select: { attachments: { where: { kind: "AUDIO" } } } },
         client: { select: { tradeName: true } },
-        assignments: { where: { removedAt: null }, select: { assignedById: true, employee: { select: { firstName: true } } } },
+        assignments: { where: { removedAt: null }, select: { assignedById: true, employeeId: true, employee: { select: { firstName: true } } } },
       },
     }),
     prisma.task.count({ where }),
   ]);
+  const tasks = pageIds ? pageIds.map((id) => found.find((t) => t.id === id)).filter((t) => !!t) : found;
+  const [rankOf, escalated] = await Promise.all([
+    taskRanks(ctx.organization.id, tasks.flatMap((t) => t.assignments.map((a) => a.employeeId))),
+    escalatedTaskIds(tasks.map((t) => t.id)),
+  ]);
+  /** The P number: my own in My tasks, else of the only person on it (several people: each name carries its own). */
+  const rank = (t: (typeof tasks)[number]) => {
+    const who = scope === "mine" ? me : t.assignments.length === 1 ? t.assignments[0].employeeId : null;
+    return who ? rankOf.get(`${who}|${t.id}`) : undefined;
+  };
+  const people = (t: (typeof tasks)[number]) => t.assignments.map((a) => `${a.employee.firstName}${t.assignments.length > 1 && rankOf.get(`${a.employeeId}|${t.id}`) ? ` (P${rankOf.get(`${a.employeeId}|${t.id}`)})` : ""}`).join(", ");
 
   const params = (extra: Record<string, string | number>) => {
     const p = new URLSearchParams({ scope, state, view, ...(clientId && { client: clientId }), ...(priority && { priority }), ...(sort !== "priority" && { sort }) });
@@ -114,8 +137,10 @@ export default async function TasksPage({ searchParams }: PageProps<"/app/tasks"
           ...(tabs.assigned ? [{ key: "assigned", label: "Assigned by me", href: params({ scope: "assigned", state: "all", page: 1 }) }] : []),
           ...(tabs.review ? [{ key: "review", label: "Awaiting my review", href: params({ scope: "review", state: "all", page: 1 }) }] : []),
           ...(tabs.all ? [{ key: "all", label: seesFirm(ctx, "tasks.view_all") ? "All tasks" : "Team tasks (my line)", href: params({ scope: "all", page: 1 }) }] : []),
+          ...(tabs.order ? [{ key: "order", label: "Order of work", href: "/app/tasks?scope=order" }] : []),
         ]}
       />
+      {scope === "order" ? <OrderTab ctx={ctx} person={typeof sp.person === "string" && /^[0-9a-f-]{36}$/i.test(sp.person) ? sp.person : ""} /> : <>
       <form className="mb-4 flex flex-wrap items-center gap-2" aria-label="Filters">
         <input type="hidden" name="scope" value={scope} />
         <input type="hidden" name="view" value={view} />
@@ -135,7 +160,7 @@ export default async function TasksPage({ searchParams }: PageProps<"/app/tasks"
         </select>
         {view === "list" && (
           <select name="sort" defaultValue={sort} aria-label="Sort" className="h-9 rounded-md border border-line bg-surface px-2 text-sm">
-            <option value="priority">Priority, then due date</option>
+            <option value="priority">{scope === "mine" ? "Order of work (P1, P2 …)" : "Priority, then due date"}</option>
             <option value="due">Due date (urgent first)</option>
             <option value="newest">Newest first</option>
             <option value="updated">Recently updated</option>
@@ -179,9 +204,9 @@ export default async function TasksPage({ searchParams }: PageProps<"/app/tasks"
                   {items.map((t) => (
                     <li key={t.id}>
                       <Link href={`/app/tasks/${t.id}`} className="block rounded-md border border-line bg-surface p-2.5 text-sm hover:border-brand-200">
-                        <span className="font-medium">{t.title}</span>
-                        <span className="mt-1 block truncate text-xs text-muted">{t.client?.tradeName ?? "Internal"} · {t.assignments.map((a) => a.employee.firstName).join(", ") || "Unassigned"}</span>
-                        <span className="mt-1.5 flex flex-wrap gap-1">{t.isAsap && <Badge tone="danger">Urgent</Badge>}<StatusBadge status={t.priority} />{isTaskOverdue(t) && <StatusBadge status="OVERDUE" />}{col.title === "Waiting" && <StatusBadge status={t.status} />}</span>
+                        <PBadge n={rank(t)} /> <span className="font-medium">{t.title}</span>
+                        <span className="mt-1 block truncate text-xs text-muted">{t.client?.tradeName ?? "Internal"} · {people(t) || "Unassigned"}</span>
+                        <span className="mt-1.5 flex flex-wrap gap-1">{t.isAsap && <Badge tone="danger">Urgent</Badge>}<StatusBadge status={t.priority} />{isTaskOverdue(t) && <StatusBadge status="OVERDUE" />}{escalated.has(t.id) && <Badge tone="warn">Escalated</Badge>}{col.title === "Waiting" && <StatusBadge status={t.status} />}</span>
                       </Link>
                     </li>
                   ))}
@@ -203,10 +228,10 @@ export default async function TasksPage({ searchParams }: PageProps<"/app/tasks"
             {tasks.map((t) => (
               <li key={t.id}>
                 <Link href={`/app/tasks/${t.id}`} className="block px-4 py-3">
-                  <span className="flex items-start justify-between gap-2"><span className="font-medium text-brand-700">{t.title}</span><StatusBadge status={t.status} /></span>
-                  <span className="mt-1 block text-xs text-muted">{t.client?.tradeName ?? "Internal"} · {t.assignments.map((a) => a.employee.firstName).join(", ") || "Unassigned"}</span>
+                  <span className="flex items-start justify-between gap-2"><span className="font-medium text-brand-700"><PBadge n={rank(t)} /> {t.title}</span><StatusBadge status={t.status} /></span>
+                  <span className="mt-1 block text-xs text-muted">{t.client?.tradeName ?? "Internal"} · {people(t) || "Unassigned"}</span>
                   <StepLine code={t.workflowCode} n={t.stageNo} />
-                  <span className="mt-1.5 flex flex-wrap items-center gap-1 text-xs text-muted">{t.isAsap && <Badge tone="danger">Urgent</Badge>}<StatusBadge status={t.priority} />{isTaskOverdue(t) && <StatusBadge status="OVERDUE" />}{t.dueAt && <span>Due {formatDateTime(t.dueAt)}</span>}</span>
+                  <span className="mt-1.5 flex flex-wrap items-center gap-1 text-xs text-muted">{t.isAsap && <Badge tone="danger">Urgent</Badge>}<StatusBadge status={t.priority} />{isTaskOverdue(t) && <StatusBadge status="OVERDUE" />}{escalated.has(t.id) && <Badge tone="warn">Escalated</Badge>}{t.dueAt && <span>Due {formatDateTime(t.dueAt)}</span>}</span>
                 </Link>
                 {scope === "review" && mayReview(ctx, t) && <div className="px-4 pb-3"><ReviewRow action={taskTransitionAction.bind(null, t.id)} title={t.title} /></div>}
               </li>
@@ -219,18 +244,19 @@ export default async function TasksPage({ searchParams }: PageProps<"/app/tasks"
               {tasks.map((t) => (
                 <tr key={t.id} className="hover:bg-subtle/50">
                   <Td>
-                    <Link href={`/app/tasks/${t.id}`} className="font-medium text-brand-700 hover:underline">{t.title}</Link>
+                    <PBadge n={rank(t)} /> <Link href={`/app/tasks/${t.id}`} className="font-medium text-brand-700 hover:underline">{t.title}</Link>
                     {t._count.attachments > 0 && <Mic className="ml-1.5 inline size-3.5 text-muted" role="img" aria-label="Has a voice note" />}
                     <StepLine code={t.workflowCode} n={t.stageNo} />
                   </Td>
                   <Td>{t.client?.tradeName ?? "—"}</Td>
-                  <Td className="text-xs">{t.assignments.map((a) => a.employee.firstName).join(", ") || <span className="text-muted">Unassigned</span>}</Td>
+                  <Td className="text-xs">{people(t) || <span className="text-muted">Unassigned</span>}</Td>
                   <Td><span className="flex gap-1">{t.isAsap && <Badge tone="danger">Urgent</Badge>}<StatusBadge status={t.priority} /></span></Td>
                   <Td className="text-xs">{formatDateTime(t.dueAt)} {isTaskOverdue(t) && <div><StatusBadge status="OVERDUE" /></div>}</Td>
-                  <Td><StatusBadge status={t.status} /></Td>
+                  <Td><StatusBadge status={t.status} />{escalated.has(t.id) && <div className="mt-1"><Badge tone="warn">Escalated</Badge></div>}</Td>
                   <Td className="text-xs text-muted">
                     {t.makerStatus.replaceAll("_", " ").toLowerCase()} / {t.checkerStatus.replaceAll("_", " ").toLowerCase()}
                     {mayEditTask(ctx, t) && <Link href={`/app/tasks/${t.id}?edit=1#edit`} className="ml-2 font-medium text-brand-700 hover:underline">Edit</Link>}
+                    {scope === "mine" && !ctx.viewOnly && !escalated.has(t.id) && OPEN_STATUSES.includes(t.status) && t.status !== "PENDING_REVIEW" && <Link href={`/app/tasks/${t.id}?escalate=1#escalate`} className="ml-2 font-medium text-brand-700 hover:underline">Can&apos;t do it?</Link>}
                   </Td>
                   {scope === "review" && <Td>{mayReview(ctx, t) ? <ReviewRow action={taskTransitionAction.bind(null, t.id)} title={t.title} /> : <span className="text-xs text-muted">Open the task</span>}</Td>}
                 </tr>
@@ -241,6 +267,7 @@ export default async function TasksPage({ searchParams }: PageProps<"/app/tasks"
           <Pagination page={page} pageSize={PAGE_SIZE} total={total} hrefFor={(p) => params({ page: p })} />
         </>
       )}
+      </>}
     </>
   );
 }

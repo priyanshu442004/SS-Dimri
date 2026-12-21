@@ -33,11 +33,14 @@ import { ActionButton } from "@/components/action-button";
 import Link from "next/link";
 import { decideLeaveCancelAction, requestLeaveCancelAction, seniorCancelLeaveAction, withdrawLeaveAction } from "./actions";
 import { correctAttendanceAction } from "./actions";
-import { cancelRequestAction, decideLeaveAction, decideMarkRequestAction, decideRequestAction, endVisitAction, escalateMarkRequestAction, lunchAction, markAction, raiseRequestAction, removeReportingOverrideAction, requestLeaveAction, setReportingOverrideAction, setScheduleAction, shiftLunchAction, startVisitAction } from "./actions";
+import { cancelRequestAction, decideLeaveAction, decideMarkRequestAction, decideRequestAction, endVisitAction, escalateMarkRequestAction, lunchAction, markAction, moveToAction, raiseRequestAction, reachedAction, removeReportingOverrideAction, requestLeaveAction, setReportingOverrideAction, setScheduleAction, shiftLunchAction, startVisitAction } from "./actions";
 import { lunchAllowanceMinutes, lunchMinutes, lunchOverMinutes, markOutReminderDue } from "@/lib/domain/attendance-extras";
 import { pendingPhotoChecks } from "@/lib/services/attendance-proxy";
-import { myVisitsToday, pendencyIfVisible, visitClientOptions } from "@/lib/services/client-visits";
-import { LunchButton, VisitEndForm, VisitStartForm } from "./extra-forms";
+import { myTravelsToday, myVisitsToday, pendencyIfVisible, visitClientOptions } from "@/lib/services/client-visits";
+import { dayLegs, travelMinutes, visitState } from "@/lib/domain/travel";
+import { travelByDay } from "@/lib/services/travel";
+import { LegLine } from "./travel-line";
+import { CheckInHereForm, LunchButton, MoveForm, ReachedForm, VisitEndForm } from "./extra-forms";
 import { OthersTab, PhotosTab, ReviewBadge, Thumb, VisitsTab, WorkersTab } from "./extra-tabs";
 import { CorrectAttendanceForm, LeaveCancelDecisionForm, LeaveCancelRequestForm, LeaveDecisionForm, SeniorLeaveCancelForm, LeaveRequestForm, LunchShiftForm, ReportingOverrideForm, RequestDecisionForm, RequestForm, ScheduleForm } from "./forms";
 import { isSeniorManagement, leaveCancelsToDecide, passedLeavesToChange } from "@/lib/services/leave-cancel";
@@ -167,7 +170,7 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
     const month = typeof sp.month === "string" && /^\d{4}-\d{2}$/.test(sp.month) ? sp.month : today.slice(0, 7);
     const { start, end } = monthRange(`${month}-01`);
     const day = dateOnly(today);
-    const [todayRec, records, emp, visits, missed, leaveToday, myForms, pay, plans, holidays] = await Promise.all([
+    const [todayRec, records, emp, visits, missed, leaveToday, myForms, pay, plans, holidays, travels] = await Promise.all([
       prisma.attendanceRecord.findFirst({ where: { employeeId: me, attendanceDate: day }, orderBy: { createdAt: "desc" }, include: { timeInProxyBy: { select: { name: true } } } }),
       prisma.attendanceRecord.findMany({ where: { employeeId: me, attendanceDate: { gte: start, lte: end } }, orderBy: { attendanceDate: "asc" } }),
       prisma.employee.findUniqueOrThrow({ where: { id: me }, select: { id: true, attendanceProfile: true, siteReportingTime: true, siteDayMinutes: true, siteName: true, rulesAcknowledgedAt: true, allowedWorkLocations: true } })
@@ -184,6 +187,7 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
       payrollForMonth(ctx, month, me),
       myPlanStatus(ctx),
       holidaySet(ctx.organization.id, day, day),
+      myTravelsToday(ctx),
     ]);
     const now = new Date();
     const nowMin = minutesOfDayInTz(now, tz);
@@ -203,6 +207,11 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
     const reminderDue = markOutReminderDue(now, policyRow.markOutReminderAt, tz);
     const markedInOpen = !!todayRec?.timeIn && !todayRec.timeOut;
     const currentVisit = visits.find((v) => !v.endedAt) ?? null;
+    // Move to → Reached → check in (client, 21 Dec 2026).
+    const where = visitState(visits, travels, isClientPlace(todayRec?.workLocation) ? todayRec?.workPlace ?? null : null);
+    const legs = dayLegs({ visits, travels, lunch: { out: todayRec?.lunchOutAt ?? null, in: todayRec?.lunchInAt ?? null }, now });
+    const travelled = travelMinutes(legs);
+    const reachedClientId = where.kind === "reached" ? travels.filter((t) => t.endedBy === "REACHED").at(-1)?.toClientId ?? null : null;
     const [clients, pendency] = markedInOpen
       ? await Promise.all([visitClientOptions(ctx), currentVisit?.clientId ? pendencyIfVisible(ctx, currentVisit.clientId, me) : Promise.resolve(null)])
       : [[], null];
@@ -353,18 +362,21 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
           </Card>
           <div className="space-y-4">
             {/* Client visits sit beside the day card (client, 3 Dec 2026: the space there was empty). */}
-            {(markedInOpen || visits.length > 0) && (
-            <Card title="Client visits today" icon={<MapPin />}>
-              {visits.length > 0 && (
+            {(markedInOpen || visits.length > 0 || travels.length > 0) && (
+            <Card title="Client visits & travel today" icon={<MapPin />} actions={travelled > 0 && <Badge tone="info">Travel {minutesToHhmm(travelled)}</Badge>}>
+              {(visits.length > 0 || legs.length > 0) && (
                 <ol className="mb-4 space-y-1.5 text-sm">
-                  {visits.map((v, i) => (
-                    <li key={v.id} className="flex flex-wrap items-center gap-x-2">
-                      <span className="text-xs text-muted">{i + 1}.</span>
+                  {[
+                    ...visits.map((v) => ({ at: v.startedAt, id: v.id, v, l: null })),
+                    ...legs.map((l) => ({ at: l.start, id: `t${l.start.getTime()}`, v: null, l })),
+                  ].sort((a, b) => a.at.getTime() - b.at.getTime()).map(({ id, v, l }) => v ? (
+                    <li key={id} className="flex flex-wrap items-center gap-x-2">
+                      <MapPin className="size-3.5 text-muted" aria-hidden />
                       <strong>{v.placeName}</strong>
                       <span className="text-xs text-muted">{formatTime(v.startedAt, tz)} – {v.endedAt ? formatTime(v.endedAt, tz) : "now"}{v.endedAt && ` · ${minutesToHhmm((v.endedAt.getTime() - v.startedAt.getTime()) / 60000)}`}</span>
                       {!v.endedAt && <Badge tone="info">You are here</Badge>}
                     </li>
-                  ))}
+                  ) : <LegLine key={id} leg={l!} tz={tz} />)}
                 </ol>
               )}
               {currentVisit && pendency && (pendency.tasks.length > 0 || pendency.pending.length > 0) && (
@@ -378,12 +390,30 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
               )}
               {markedInOpen ? (
                 <div className="space-y-3">
-                  <p className="text-xs text-muted">Visiting clients today? Check in when you reach each one{currentVisit ? ", and use Move to next client when you go on" : ""}. Your office can then see where you are, and you see what is pending for that client.</p>
-                  <VisitStartForm action={startVisitAction} clients={clients} atClient={!!currentVisit} />
-                  {currentVisit && <VisitEndForm action={endVisitAction} />}
+                  {where.kind === "moving" ? (
+                    <>
+                      <p className="rounded-lg border border-info/25 bg-info-bg p-3 text-sm">On the way to <strong>{where.place}</strong> since {formatTime(where.since, tz)}. This time counts as travel, not free time.</p>
+                      <ReachedForm action={reachedAction} place={where.place} />
+                      <details className="text-sm"><summary className="cursor-pointer text-brand-700">Going somewhere else instead?</summary><div className="pt-3"><MoveForm action={moveToAction} clients={clients} mode="moving" /></div></details>
+                    </>
+                  ) : where.kind === "reached" ? (
+                    <>
+                      <p className="text-sm">You reached <strong>{where.place}</strong> at {formatTime(where.since, tz)}. Check in to start your visit.</p>
+                      <CheckInHereForm action={startVisitAction} place={where.place} clientId={reachedClientId} />
+                      <details className="text-sm"><summary className="cursor-pointer text-brand-700">Going somewhere else instead?</summary><div className="pt-3"><MoveForm action={moveToAction} clients={clients} mode="free" /></div></details>
+                    </>
+                  ) : (
+                    <>
+                      <p className="text-xs text-muted">{where.kind === "at"
+                        ? "Finished here? Choose where you go next: it checks you out and your travel time starts."
+                        : "Visiting clients today? Press Move to when you leave and Reached when you arrive, then check in. The time in between counts as travel. Your office can see where you are, and you see what is pending for that client."}</p>
+                      <MoveForm key={where.kind} action={moveToAction} clients={clients} mode={where.kind} />
+                      {where.kind === "at" && <VisitEndForm action={endVisitAction} />}
+                    </>
+                  )}
                 </div>
               ) : (
-                <p className="text-xs text-muted">Visits end automatically when you mark out.</p>
+                <p className="text-xs text-muted">Visits and travel end automatically when you mark out.</p>
               )}
             </Card>
           )}
@@ -593,6 +623,7 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
         select: { employeeId: true, visitDate: true, placeName: true, startedAt: true, endedAt: true, startFence: true, startDistanceM: true, startLatitude: true, startLongitude: true, startAddress: true, endFence: true, endDistanceM: true, endLatitude: true, endLongitude: true, endAddress: true },
       }),
     ]);
+    const travel = await travelByDay(ctx.organization, f.from, f.to);
     const visitsBy = new Map<string, typeof visitGroups>();
     for (const v of visitGroups) {
       const k = `${v.employeeId}|${toIsoDate(v.visitDate)}`;
@@ -717,7 +748,8 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
                       <Td>{x.workedMinutes != null ? minutesToHhmm(x.workedMinutes) : "—"}</Td>
                       <Td className="text-xs">{onLunch ? <Badge tone="info">On lunch</Badge> : lunch != null ? minutesToHhmm(lunch) : "—"}{lunchOver > 0 && <div><Badge tone="warn">+{minutesToHhmm(lunchOver)}</Badge></div>}{r?.lunchShiftedTo && <div className="text-muted">moved to {r.lunchShiftedTo}</div>}</Td>
                       <Td className="text-xs">
-                        {stops.length === 0 ? "—" : (
+                        {travel.has(key) && <div className="mb-0.5"><Badge tone="info">Travel {minutesToHhmm(travel.get(key)!.minutes)}</Badge>{travel.get(key)!.legs.filter((l) => !l.end).map((l) => <div key={l.start.getTime()} className="text-info">On the way to {l.to}</div>)}</div>}
+                        {stops.length === 0 ? (travel.has(key) ? null : "—") : (
                           <ul className="space-y-0.5">
                             {stops.map((v, i) => <li key={i}><span className="font-medium text-ink">{v.placeName}</span> <span className="text-muted">{formatTime(v.startedAt, tz)}</span> <VisitFence fence={v.startFence} distanceM={v.startDistanceM} lat={v.startLatitude} lng={v.startLongitude} address={v.startAddress} /> <span className="text-muted">– {v.endedAt ? formatTime(v.endedAt, tz) : "now"}</span>{v.endedAt && <> <VisitFence fence={v.endFence} distanceM={v.endDistanceM} lat={v.endLatitude} lng={v.endLongitude} address={v.endAddress} /></>}</li>)}
                           </ul>

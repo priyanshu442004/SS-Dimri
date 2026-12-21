@@ -129,10 +129,10 @@ const missing2 = (s: Scope, r: Range) => C.once(s, `miss2:${r.from}:${r.to}`, as
   return { present, missing: present.filter((a) => !filed.has(`${a.employeeId}|${a.day}`)) };
 });
 
-// ================================================================ penalties (4.7): late arrivals in ₹, EOD, Team Lead, no timesheet, late timesheet
+// ================================================================ penalties (4.7): late arrivals in ₹, EOD, Team Lead, no timesheet
 
 type Fine2 = { employeeId: string; day: string; kind: string; amount: number; note: string };
-export const PENALTY_KINDS = ["Late arrival", "Missed EOD", "No timesheet", "Late timesheet", "Team Lead"] as const;
+export const PENALTY_KINDS = ["Late arrival", "Missed EOD", "No timesheet", "Team Lead"] as const;
 const monthFines = (s: Scope, m: string) => C.onceBase(s, `fm:${m}`, () => finesForMonth(s.orgId, s.tz, m));
 const salariesOf = (s: Scope) => C.onceBase(s, "salaries", async () => {
   const rows = await prisma.employeeSalaryRecord.findMany({ where: { employee: { organizationId: s.orgId } }, select: { employeeId: true, effectiveFrom: true, agreedSalary: true, salaryPeriod: true }, orderBy: [{ effectiveFrom: "asc" }, { createdAt: "asc" }] });
@@ -174,8 +174,8 @@ const lateHalfDaysIn = (s: Scope, r: Range) => C.once(s, `lateHD:${r.from}:${r.t
 });
 const fines2 = (s: Scope, r: Range) => C.once(s, `fines2:${r.from}:${r.to}`, async () => {
   const months = [...new Set([r.from.slice(0, 7), r.to.slice(0, 7)])];
-  const [maps, policy, late, miss, ts, ids] = await Promise.all([
-    Promise.all(months.map((m) => monthFines(s, m))), C.policyOf(s), lateHalfDaysIn(s, r), missing2(s, r), C.timesheetsIn(s, r), C.filterStaffIds(s),
+  const [maps, policy, late, miss, ids] = await Promise.all([
+    Promise.all(months.map((m) => monthFines(s, m))), C.policyOf(s), lateHalfDaysIn(s, r), missing2(s, r), C.filterStaffIds(s),
   ]);
   const out: Fine2[] = [...late];
   for (const m of maps) for (const [id, f] of m) {
@@ -185,9 +185,6 @@ const fines2 = (s: Scope, r: Range) => C.once(s, `fines2:${r.from}:${r.to}`, asy
   }
   if (policy.timesheetPenaltyRupees > 0) {
     for (const a of miss.missing) out.push({ employeeId: a.employeeId, day: a.day, kind: "No timesheet", amount: policy.timesheetPenaltyRupees, note: "present, no timesheet" });
-    const lateDays = new Set<string>();
-    for (const e of ts) if (e.createdDay !== e.day && e.createdDay > e.day) lateDays.add(`${e.employeeId}|${e.day}`);
-    for (const k of lateDays) { const [id, d] = k.split("|"); out.push({ employeeId: id, day: d, kind: "Late timesheet", amount: policy.timesheetPenaltyRupees, note: "timesheet filed after the work day" }); }
   }
   return out;
 });
@@ -260,7 +257,7 @@ async function kPenalty(s: Scope): Promise<Kpi> {
   };
 }
 const penaltyDetail = (c: Fine2[], staff: Map<string, C.Staff>): Detail => ({
-  title: "Estimated penalties", note: "An estimate from the rules, not what payroll charged: late arrivals (every Nth late arrival of the month and every very late one = ½ day's pay), EOD and Team Lead fines as payroll applies them, and the firm's timesheet penalty for a present day with no timesheet or a timesheet filed after the day. Confirm with payroll.",
+  title: "Estimated penalties", note: "An estimate from the rules, not what payroll charged: late arrivals (every Nth late arrival of the month and every very late one = ½ day's pay), EOD and Team Lead fines as payroll applies them, and the firm's timesheet penalty for a present day with no timesheet. Confirm with payroll.",
   columns: ["Employee", "Date", "Type", "Amount", "Detail"], rows: [...c].sort((a, b) => b.day.localeCompare(a.day) || b.amount - a.amount).map((x) => [staff.get(x.employeeId)?.full ?? "—", dayMonth(x.day), x.kind, inr(x.amount), x.note]),
 });
 

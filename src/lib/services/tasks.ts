@@ -18,6 +18,7 @@ import { TIMER_WORK, taskWorkSegments } from "@/lib/domain/task-time";
 import { trackerStatus } from "@/lib/domain/trackers";
 import { workflowFor } from "@/lib/domain/compliance-workflows";
 import { dateOnly, todayDateOnly } from "@/lib/dates";
+import { placeTask } from "./task-order";
 
 /** Tasks the caller may see. Team members see tasks they created, or where they are assignee, maker or checker. */
 /**
@@ -99,7 +100,8 @@ async function assertEmployees(organizationId: string, ids: (string | undefined)
   if (n !== list.length) throw new BusinessRuleError("Select approved employees of your organization.");
 }
 
-export async function createTask(ctx: AppContext, v: z.infer<typeof taskSchema>, fd: FormData) {
+/** `at`: the place in the order of work of the people it is given to (1 = do first); null = by its priority. Only leads choose it. */
+export async function createTask(ctx: AppContext, v: z.infer<typeof taskSchema>, fd: FormData, at: number | null = null) {
   const voiceNotes = fd.getAll("voiceNotes").filter(hasFile);
   if (!v.title && !voiceNotes.length) throw new BusinessRuleError("Give the task a title, or record a voice note.");
   const title = v.title ?? `Voice note task · ${new Date().toLocaleDateString("en-IN", { day: "2-digit", month: "short", timeZone: "Asia/Kolkata" })}`;
@@ -143,6 +145,7 @@ export async function createTask(ctx: AppContext, v: z.infer<typeof taskSchema>,
         reminders: reminderTimes.length ? { create: reminderTimes.map((remindAt) => ({ remindAt, createdById: ctx.user.id })) } : undefined,
       },
     });
+    await placeTask(tx, ctx.organization.id, t.id, assignees, can(ctx, "tasks.review") ? at : null);
     await notifyEmployees(tx, ctx.organization.id, assignees, {
       type: "task.assigned",
       title: `New task: ${t.title}`,
@@ -150,7 +153,7 @@ export async function createTask(ctx: AppContext, v: z.infer<typeof taskSchema>,
       link: `/app/tasks/${t.id}`,
     });
     return t;
-  });
+  }, { timeout: 20_000 });
 
   for (const f of fd.getAll("attachments")) {
     if (hasFile(f)) await addAttachment(ctx, task.id, f);
@@ -307,6 +310,8 @@ export async function performTaskAction(ctx: AppContext, taskId: string, action:
         link: `/app/tasks/${task.id}`,
       });
     }
+    // Sent for review, approved or cancelled: a request to be freed of the task needs no decision any more.
+    if (action === "submit" || action === "approve" || action === "cancel") await closeEscalations(tx, task.id, action === "cancel" ? "The task was cancelled" : "The work was finished");
     if (action === "cancel") await audit(tx, ctx, "task.cancelled", "task", task.id, { reason: comment ?? null });
     // A compliance task: the checker's approval files the compliance (tracker row done) and completes
     // its work steps; reopening it opens the row again. A notice's task marks the notice replied.
@@ -322,6 +327,11 @@ export async function performTaskAction(ctx: AppContext, taskId: string, action:
     }
     return logged;
   }, { timeout: 20_000 });
+}
+
+/** A request about a task that was finished, cancelled or taken from the person needs no decision any more. */
+export async function closeEscalations(tx: Prisma.TransactionClient, taskId: string, note: string, employeeIds?: string[]) {
+  await tx.taskEscalation.updateMany({ where: { taskId, status: "PENDING", ...(employeeIds ? { employeeId: { in: employeeIds } } : {}) }, data: { status: "WITHDRAWN", decisionNote: note, decidedAt: new Date() } });
 }
 
 /** May this person approve / send back the task now? (The buttons on the review list.) */
@@ -443,13 +453,15 @@ export async function setAssignees(ctx: AppContext, taskId: string, employeeIds:
     for (const employeeId of added) {
       await tx.taskAssignment.upsert({
         where: { taskId_employeeId: { taskId: task.id, employeeId } },
-        update: { removedAt: null, assignedAt: new Date(), assignedById: ctx.user.id },
+        update: { removedAt: null, assignedAt: new Date(), assignedById: ctx.user.id, sequence: null },
         create: { taskId: task.id, employeeId, assignedById: ctx.user.id },
       });
       await tx.taskActivity.create({ data: { taskId: task.id, actorUserId: ctx.user.id, type: "ASSIGNED", toValue: employeeId } });
     }
+    await placeTask(tx, ctx.organization.id, task.id, added);
+    if (removed.length) await closeEscalations(tx, task.id, `${ctx.user.name} changed who works on the task`, removed);
     for (const employeeId of removed) {
-      await tx.taskAssignment.update({ where: { taskId_employeeId: { taskId: task.id, employeeId } }, data: { removedAt: new Date() } });
+      await tx.taskAssignment.update({ where: { taskId_employeeId: { taskId: task.id, employeeId } }, data: { removedAt: new Date(), sequence: null } });
       await tx.taskActivity.create({ data: { taskId: task.id, actorUserId: ctx.user.id, type: "UNASSIGNED", fromValue: employeeId } });
     }
     await tx.task.update({
@@ -461,7 +473,7 @@ export async function setAssignees(ctx: AppContext, taskId: string, employeeIds:
       },
     });
     await notifyEmployees(tx, ctx.organization.id, added, { type: "task.assigned", title: `New task: ${task.title}`, link: `/app/tasks/${task.id}` });
-  });
+  }, { timeout: 20_000 });
 }
 
 /** Add one or more reminders. "me" reminds only the person setting it; "team" everyone on the task. */

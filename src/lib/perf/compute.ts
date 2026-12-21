@@ -1073,18 +1073,17 @@ export async function chartLateTrend(s: Scope): Promise<ChartWidget> {
   return { title: "Late Arrivals Trend", legend: { text: "Month-wise" }, chart: { type: "line", color: DIM_COLORS["4"].main, points: months.map((m) => ({ label: monthYear(`${m}-01`), value: late.filter((a) => a.day.startsWith(m)).length })) } };
 }
 
-type Fine = { employeeId: string; day: string; kind: "EOD not filed" | "Team Lead not escalating" | "Late timesheet"; amount: number };
-/** 4.7 — estimated penalties: EOD and Team Lead fines as payroll applies them, and late timesheets at the firm's timesheet penalty. */
+type Fine = { employeeId: string; day: string; kind: "EOD not filed" | "Team Lead not escalating"; amount: number };
+/** 4.7 — estimated penalties: EOD and Team Lead fines as payroll applies them (late timesheets taken out, client 21 Dec 2026). */
 const finesIn = (s: Scope, r: Range) => once(s, `fines:${r.from}:${r.to}`, async () => {
   const months = [...new Set([r.from.slice(0, 7), r.to.slice(0, 7)])];
-  const [maps, policy, ts, ids] = await Promise.all([Promise.all(months.map((m) => finesForMonth(s.orgId, s.tz, m))), policyOf(s), timesheetsIn(s, union(r, wide(s))), filterStaffIds(s)]);
+  const [maps, policy, ids] = await Promise.all([Promise.all(months.map((m) => finesForMonth(s.orgId, s.tz, m))), policyOf(s), filterStaffIds(s)]);
   const out: Fine[] = [];
   for (const m of maps) for (const [id, f] of m) {
     if (ids && !ids.has(id)) continue;
     for (const d of f.eodMissed) if (inRange(d, r)) out.push({ employeeId: id, day: d, kind: "EOD not filed", amount: policy.eodPenaltyRupees });
     for (const x of f.leadMissed) if (inRange(x.date, r)) out.push({ employeeId: id, day: x.date, kind: "Team Lead not escalating", amount: policy.leadPenaltyRupees });
   }
-  if (policy.timesheetPenaltyRupees > 0) for (const e of ts) if (inRange(e.day, r) && e.createdDay !== e.day) out.push({ employeeId: e.employeeId, day: e.day, kind: "Late timesheet", amount: policy.timesheetPenaltyRupees });
   return out;
 });
 const fineSum = (f: Fine[]) => f.reduce((a, x) => a + x.amount, 0);
@@ -1095,7 +1094,7 @@ export async function kpiPenalty(s: Scope): Promise<Kpi> {
   return {
     key: "penalty", label: "Est. Penalty", value: inr(total), sub: c.length ? `${plural(c.length, "breach", "breaches")}` : "no breach",
     status: total === 0 ? "GOOD" : "WATCH", delta: delta(total, ptotal, "inr", "down", `${vs(s)} (${inr(ptotal)})`),
-    detail: { title: "Estimated penalties", note: "EOD and Team Lead fines follow the payroll rules; late timesheets (filed after the work day) use the firm's timesheet penalty. An estimate: confirm with payroll. Late-arrival half-day deductions are not in ₹ and are not included.", columns: ["Employee", "Date", "Type", "Amount"], rows: [...c].sort((a, b) => b.day.localeCompare(a.day)).map((x) => [staff.get(x.employeeId)?.full ?? "—", dayMonth(x.day), x.kind, inr(x.amount)]) },
+    detail: { title: "Estimated penalties", note: "EOD and Team Lead fines follow the payroll rules. An estimate: confirm with payroll. Late-arrival half-day deductions are not in ₹ and are not included.", columns: ["Employee", "Date", "Type", "Amount"], rows: [...c].sort((a, b) => b.day.localeCompare(a.day)).map((x) => [staff.get(x.employeeId)?.full ?? "—", dayMonth(x.day), x.kind, inr(x.amount)]) },
   };
 }
 export async function chartPenaltyByEmployee(s: Scope): Promise<ChartWidget> {
@@ -1111,8 +1110,8 @@ export async function chartPenaltyByEmployee(s: Scope): Promise<ChartWidget> {
 }
 export async function chartPenaltyTypes(s: Scope): Promise<ChartWidget> {
   const c = await finesIn(s, s.period.cur);
-  const kinds = ["EOD not filed", "Team Lead not escalating", "Late timesheet"] as const;
-  const colors = ["#6b4a9b", "#a487cc", "#d5c8e8"];
+  const kinds = ["EOD not filed", "Team Lead not escalating"] as const;
+  const colors = ["#6b4a9b", "#a487cc"];
   const total = fineSum(c);
   return {
     title: "Penalties by Type", legend: null,

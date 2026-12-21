@@ -16,7 +16,7 @@ export async function GET(request: Request) {
   const rows = await penaltyRows(ctx, f);
   return xlsxResponse(`penalties-${f.from}-to-${f.to}.xlsx`, [{
     name: "Penalties", title: `${ctx.organization.tradeName} · Penalties · ${f.from} to ${f.to}`,
-    rows: [["Date", "Employee", "Penalty", "Reason", "Client", "Amount (Rs)", "Payroll"],
-      ...rows.map((r) => [dateOnly(r.date), r.employee, PENALTY_KINDS[r.kind], r.reason, r.client ?? "", r.amount, r.inPayroll ? "Deducted" : "For information"])],
+    rows: [["Date", "Employee", "Penalty", "Reason", "Amount (Rs)"],
+      ...rows.map((r) => [dateOnly(r.date), r.employee, PENALTY_KINDS[r.kind], r.reason, r.amount])],
   }]);
 }

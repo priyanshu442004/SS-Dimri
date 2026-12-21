@@ -135,7 +135,7 @@ async function tellNewPeople(tx: Tx, ctx: AppContext, bill: { id: string; name: 
       type: "utility.assigned",
       title: `Utility bill: you are the ${role} of ${bill.name}`,
       body: bill.nextDueDate ? `Next last date to pay: ${formatDate(bill.nextDueDate)}. It comes into your Morning Plan from the internal due date.` : undefined,
-      link: `/app/utility-bills/${bill.id}`,
+      link: `/app/trackers/utility-bills/${bill.id}`,
     });
   }
 }
@@ -194,7 +194,7 @@ export async function markBillPaid(ctx: AppContext, v: z.infer<typeof paySchema>
         type: "utility.paid",
         title: `Paid: ${bill.name} — ${inr(v.amount)} on ${formatDate(paidOn)}${late ? " (after the last date)" : ""}`,
         body: `Ref ${reference}, by ${ctx.user.name}. ${bill.checkerId && bill.checkerId !== ctx.employee?.id ? "Checker: please verify the payment." : ""}${next ? ` Next last date: ${formatDate(next)}.` : ""}`,
-        link: `/app/utility-bills/${bill.id}#payments`,
+        link: `/app/trackers/utility-bills/${bill.id}#payments`,
       });
     }
     return pay;
@@ -220,7 +220,7 @@ export async function verifyBillPayment(ctx: AppContext, paymentId: string, ok: 
         type: "utility.verified",
         title: ok ? `Verified: ${pay.bill.name} (${formatDate(pay.dueDate)})` : `Payment queried: ${pay.bill.name} (${formatDate(pay.dueDate)})`,
         body: remark?.trim() || undefined,
-        link: `/app/utility-bills/${pay.billId}#payments`,
+        link: `/app/trackers/utility-bills/${pay.billId}#payments`,
       });
     }
   });
@@ -380,7 +380,7 @@ export async function sweepBillReminders(organizationId: string, tz: string, now
           ? `Overdue ${late} day${late === 1 ? "" : "s"}: ${b.name} (last date ${formatDate(due)})`
           : state === "FINAL_DAY" ? `Last day today: pay ${b.name}` : `Pay ${b.name} — last date ${formatDate(due)}`,
         body: `${b.usualAmount ? `Usually ${inr(Number(b.usualAmount))}. ` : ""}Mark it Paid (date, amount, reference) to stop these reminders.`,
-        link: `/app/utility-bills/${b.id}`,
+        link: `/app/trackers/utility-bills/${b.id}`,
       });
       sent++;
     });

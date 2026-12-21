@@ -1,3 +1,4 @@
+import { travelByDay } from "@/lib/services/travel";
 import { NextResponse } from "next/server";
 import { distanceText, mapLink } from "@/lib/domain/geofence";
 import { hhmm } from "@/lib/domain/attendance-policy";
@@ -35,6 +36,9 @@ export async function GET(request: Request) {
     orderBy: { startedAt: "asc" },
     select: { employeeId: true, visitDate: true, placeName: true, startedAt: true, endedAt: true, startFence: true, startDistanceM: true, endFence: true, endDistanceM: true, startLatitude: true, startLongitude: true, endLatitude: true, endLongitude: true, startAddress: true, endAddress: true },
   });
+  // Travel between clients (client, 21 Dec 2026): Move to / Reached, or the gap between check-out and the next check-in.
+  const travel = await travelByDay(ctx.organization, f.from, f.to);
+  const travelText = (key: string) => (travel.get(key)?.legs ?? []).map((l) => `${l.from} → ${l.to} ${formatTime(l.start, tz)}-${l.end ? formatTime(l.end, tz) : ""} (${l.minutes} min${l.waitMinutes ? `, waited ${l.waitMinutes} min` : ""})`).join("; ");
   const visitText = (key: string) =>
     visits
       .filter((v) => `${v.employeeId}|${toIsoDate(v.visitDate)}` === key)
@@ -56,7 +60,7 @@ export async function GET(request: Request) {
     // Attendance location (tracker S.No. 176): map links of every mark and the place check (8 Dec 2026).
     "Mark-in map", "Mark-in check", "Lunch-out map", "Lunch-in map", "Mark-out map", "Mark-out check",
     // Addresses of every mark and client check-in / check-out (tracker S.No. 194, 18 Dec 2026).
-    "Mark-in address", "Lunch-out address", "Lunch-in address", "Mark-out address", "Client check-in / check-out (address, map)"];
+    "Mark-in address", "Lunch-out address", "Lunch-in address", "Mark-out address", "Client check-in / check-out (address, map)", "Travel (minutes)", "Travel details"];
   const addr = (a: string | null | undefined, lat: unknown) => a ?? (lat != null ? "Address being looked up — see the map link" : "");
   const link = (lat: unknown, lng: unknown) => (lat != null && lng != null ? mapLink(Number(lat), Number(lng)) : "");
   const check = (fence: string | null | undefined, d: number | null | undefined, place: string | null | undefined) =>
@@ -99,7 +103,7 @@ export async function GET(request: Request) {
     link(r?.lunchOutLatitude, r?.lunchOutLongitude), link(r?.lunchInLatitude, r?.lunchInLongitude),
     link(r?.timeOutLatitude, r?.timeOutLongitude), check(r?.timeOutFence, r?.timeOutDistanceM, r?.timeOutPlaceName),
     addr(r?.timeInAddress, r?.timeInLatitude), addr(r?.lunchOutAddress, r?.lunchOutLatitude), addr(r?.lunchInAddress, r?.lunchInLatitude), addr(r?.timeOutAddress, r?.timeOutLatitude),
-    visitPlaces(key),
+    visitPlaces(key), travel.get(key)?.minutes ?? null, travelText(key),
   ]);
   const period = f.from === f.to ? formatDate(new Date(`${f.from}T00:00:00Z`)) : `${formatDate(new Date(`${f.from}T00:00:00Z`))} to ${formatDate(new Date(`${f.to}T00:00:00Z`))}`;
   return xlsxResponse(`attendance-${f.from}${f.from === f.to ? "" : `-to-${f.to}`}.xlsx`, [

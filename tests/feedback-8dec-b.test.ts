@@ -68,8 +68,8 @@ describe("available vs utilised hours", () => {
   });
 
   it("splits utilised, unutilised and over", () => {
-    expect(utilisation(540, 390)).toEqual({ available: 540, utilised: 390, remaining: 150, over: 0, percent: 72 });
-    expect(utilisation(540, 600)).toEqual({ available: 540, utilised: 600, remaining: 0, over: 60, percent: 111 });
+    expect(utilisation(540, 390)).toEqual({ available: 540, utilised: 390, remaining: 150, over: 0, percent: 72, travel: 0 });
+    expect(utilisation(540, 600)).toEqual({ available: 540, utilised: 600, remaining: 0, over: 60, percent: 111, travel: 0 });
     expect(utilisation(0, 30)).toMatchObject({ remaining: 0, over: 30, percent: 0 });
   });
 });

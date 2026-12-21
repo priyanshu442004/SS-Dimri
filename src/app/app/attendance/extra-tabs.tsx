@@ -7,6 +7,7 @@ import { addDays, dateOnly, formatDate, formatDateTime, formatTime, minutesToHhm
 import type { AppContext } from "@/lib/session";
 import { myProxyMarksToday, photoCheckRows, proxyTargets, type PhotoFilter } from "@/lib/services/attendance-proxy";
 import { teamVisits } from "@/lib/services/client-visits";
+import { LegLine } from "./travel-line";
 import { lineIds, seesFirm } from "@/lib/hierarchy";
 import { workerDaySheet, workerPayoffs } from "@/lib/services/daily-workers";
 import { ActionButton } from "@/components/action-button";
@@ -214,6 +215,8 @@ export async function VisitsTab({ ctx, sp, today }: { ctx: AppContext; sp: SP; t
   ]);
   const isToday = date === today;
   const atClientNow = groups.filter((g) => g.visits.some((v) => !v.endedAt)).length;
+  const movingNow = groups.filter((g) => g.state.kind === "moving").length;
+  const travelTotal = groups.reduce((s, g) => s + g.travelMinutes, 0);
   const stops = groups.reduce((s, g) => s + g.visits.length, 0);
   return (
     <div className="space-y-5">
@@ -223,10 +226,12 @@ export async function VisitsTab({ ctx, sp, today }: { ctx: AppContext; sp: SP; t
         <button className="h-10 rounded-md border border-line bg-surface px-4 text-sm hover:bg-subtle">Show</button>
         {employeeId && <Link href={`/app/attendance?tab=visits&date=${date}`} className="flex h-10 items-center px-2 text-sm text-muted hover:text-ink">Show everyone</Link>}
       </form>
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
         {isToday && <Stat label="At a client right now" value={atClientNow} icon={<Navigation />} tone={atClientNow ? "info" : "neutral"} />}
+        {isToday && <Stat label="On the way right now" value={movingNow} icon={<Navigation />} tone={movingNow ? "info" : "neutral"} />}
         <Stat label="People who visited clients" value={groups.length} icon={<Users />} />
         <Stat label="Client stops" value={stops} hint={`${markedIn} marked in this day`} icon={<MapPin />} />
+        <Stat label="Travel time" value={minutesToHhmm(travelTotal)} hint="Between clients, everyone" icon={<Clock4 />} />
       </div>
       {groups.length === 0 ? (
         <EmptyState kind="calendar" title="No client visits">Nobody checked in at a client on {formatDate(dateOnly(date))}. Team members check in from their My attendance page.</EmptyState>
@@ -239,12 +244,14 @@ export async function VisitsTab({ ctx, sp, today }: { ctx: AppContext; sp: SP; t
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
                     <Link href={`/app/attendance?tab=visits&date=${date}&employee=${g.employee.id}`} className="font-medium hover:underline">{nameOf(g.employee)}</Link>
-                    <p className="text-xs text-muted">{g.employee.designation?.name ?? "Team member"}</p>
+                    <p className="text-xs text-muted">{g.employee.designation?.name ?? "Team member"}{g.travelMinutes > 0 && ` · travel ${minutesToHhmm(g.travelMinutes)}`}</p>
                   </div>
-                  {current ? <Badge tone="info"><MapPin className="size-3" aria-hidden />{isToday ? "Now at" : "Last at"} {current.placeName} since {formatTime(current.startedAt, tz)}</Badge> : <Badge>Not at a client</Badge>}
+                  {current ? <Badge tone="info"><MapPin className="size-3" aria-hidden />{isToday ? "Now at" : "Last at"} {current.placeName} since {formatTime(current.startedAt, tz)}</Badge> : g.state.kind === "moving" ? <Badge tone="info"><Navigation className="size-3" aria-hidden />{isToday ? "On the way to" : "Was going to"} {g.state.place} since {formatTime(g.state.since, tz)}</Badge> : g.state.kind === "reached" && isToday ? <Badge tone="warn">Reached {g.state.place}, not checked in yet</Badge> : <Badge>Not at a client</Badge>}
                 </div>
                 <ol className="mt-3 space-y-2 border-l-2 border-line pl-4">
-                  {g.visits.map((v, i) => {
+                  {[...g.visits.map((v) => ({ at: v.startedAt, v, l: null })), ...g.legs.map((l) => ({ at: l.start, v: null, l }))].sort((a, b) => a.at.getTime() - b.at.getTime()).map(({ v, l }) => {
+                    if (!v) return <LegLine key={`t${l!.start.getTime()}`} leg={l!} tz={tz} />;
+                    const i = g.visits.indexOf(v);
                     const mins = v.endedAt ? (v.endedAt.getTime() - v.startedAt.getTime()) / 60000 : null;
                     const pin = map(v.startLatitude, v.startLongitude);
                     return (

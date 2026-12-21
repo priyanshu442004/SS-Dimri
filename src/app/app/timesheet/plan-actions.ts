@@ -1,7 +1,8 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { BusinessRuleError, safeAction, type ActionState } from "@/lib/actions";
+import { BusinessRuleError, parseForm, safeAction, type ActionState } from "@/lib/actions";
+import { markAllOnTrack, middaySchema, saveMiddayReview } from "@/lib/services/midday-review";
 import { actionContext } from "@/lib/session";
 import { escalateEod, leadReviewPlan, parseLines, saveMyEod, saveMyPlan } from "@/lib/services/daily-plans";
 import { finishTodos, startTodo, stopTodo } from "@/lib/services/plan-timer";
@@ -99,5 +100,26 @@ export async function finishTodosAction(itemIds: string[]): Promise<ActionState>
     revalidatePath("/app/tasks");
     if (!r.done) return { ok: false, message: "None of these lines could be finished. Open them one by one." };
     return { ok: true, message: `${r.done} line${r.done === 1 ? "" : "s"} marked done${r.failed ? `; ${r.failed} could not be (open them one by one)` : ""}. Tasks are sent for review.` };
+  });
+}
+
+/** Post-lunch review of one person (client, 21 Dec 2026); who may review is checked in the service. */
+export async function saveMiddayAction(employeeId: string, _p: ActionState, fd: FormData): Promise<ActionState> {
+  const parsed = parseForm(middaySchema, fd);
+  if (!parsed.success) return parsed.state;
+  return safeAction(async () => {
+    const ctx = await actionContext("timesheet.fill_own");
+    const message = await saveMiddayReview(ctx, employeeId, parsed.data);
+    revalidatePath("/app/timesheet");
+    return { ok: true, message };
+  });
+}
+
+export async function allOnTrackAction(onlyMine: boolean): Promise<ActionState> {
+  return safeAction(async () => {
+    const ctx = await actionContext("timesheet.fill_own");
+    const n = await markAllOnTrack(ctx, onlyMine !== false);
+    revalidatePath("/app/timesheet");
+    return { ok: true, message: n ? `${n} ${n === 1 ? "person" : "people"} marked on track.` : "Everyone is already reviewed." };
   });
 }

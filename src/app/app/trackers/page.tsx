@@ -10,7 +10,9 @@ import { ApplicabilityList, CreateMissing, NotApplicable, StepCell } from "./cel
 import { formatDate, isoDateInTz } from "@/lib/dates";
 import { CELL_LABELS, TRACKER_STATUS_LABELS, TRACKER_STATUS_ORDER, TRACKER_TABS, type CellState, type TrackerStatus } from "@/lib/domain/trackers";
 import { applicabilityView, parseTrackerFilters, trackerOwners, trackerView } from "@/lib/services/trackers";
-import { billCounts, hasBillAccess } from "@/lib/services/utility-bills";
+import { billsHref } from "@/lib/domain/utility-bills";
+import { hasBillAccess } from "@/lib/services/utility-bills";
+import { BillsPanel } from "../utility-bills/bills-panel";
 import { Badge, Card, DownloadButton, EmptyState, PageHeader, Stat, TabNav, Table, Td, Th } from "@/components/ui";
 
 export const metadata: Metadata = { title: "Trackers" };
@@ -24,11 +26,15 @@ const CELL_MARK: Record<CellState, string> = { done: "✓", working: "…", over
 // Trackers (tracker S.No. 133): all clients' returns and compliances, step by step, in one place. The status
 // follows the task's work steps by itself; clicking a tile filters the list, clicking a client opens its task.
 export default async function TrackersPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
-  const ctx = await requireCapability("tasks.use");
+  const ctx = await requireCapability("app.use");
   const sp = await searchParams;
-  const f = parseTrackerFilters(sp);
   const bills = await hasBillAccess(ctx);
-  const tabs = TRACKER_TABS.filter((t) => t.key !== "utility" || bills);
+  // Someone without the tasks module who pays or checks a bill opens the Utility bills tab only.
+  const steps = can(ctx, "tasks.use");
+  if (!steps && !bills) await requireCapability("tasks.use");
+  const f = parseTrackerFilters(steps ? sp : { ...sp, tab: "utility" });
+  const tabs = TRACKER_TABS.filter((t) => (t.key === "utility" ? bills : steps));
+  const utility = f.tab === "utility" && bills;
   const qs = (patch: Record<string, string | undefined>) => {
     const p = new URLSearchParams();
     const all = { tab: f.tab, view: f.view, show: f.show, workflow: f.workflow, item: f.item, month: f.month, owner: f.owner, q: f.q, status: f.status, step: f.step ? String(f.step) : undefined, ...patch };
@@ -39,28 +45,12 @@ export default async function TrackersPage({ searchParams }: { searchParams: Pro
   return (
     <>
       <PageHeader icon={<ListChecks />} title="Trackers"
-        description="Every client's returns and compliances with the step each one has reached. Pick a return (GSTR-1, GSTR-3B …) to see which clients have filed it and which are pending; tick a step right in the grid as the work is done."
+        description={steps ? "Every client's returns and compliances with the step each one has reached. Pick a return (GSTR-1, GSTR-3B …) to see which clients have filed it and which are pending; tick a step right in the grid as the work is done. The firm's own bills are in Utility bills." : "The utility bills you pay, check or own."}
         actions={f.tab !== "utility" && <DownloadButton href={qs({}).replace("/app/trackers?", "/app/trackers/export?")}>Export to Excel</DownloadButton>} />
-      <TabNav current={f.tab} tabs={tabs.map((t) => ({ key: t.key, label: t.label, href: t.key === "utility" ? "/app/trackers?tab=utility" : `/app/trackers?tab=${t.key}${f.month ? `&month=${f.month}` : ""}` }))} />
-      {f.tab === "utility" ? <Utility /> : <Steps />}
+      <TabNav current={f.tab} tabs={tabs.map((t) => ({ key: t.key, label: t.label, href: t.key === "utility" ? billsHref() : `/app/trackers?tab=${t.key}${f.month ? `&month=${f.month}` : ""}` }))} />
+      {utility ? <BillsPanel ctx={ctx} sp={sp} /> : <Steps />}
     </>
   );
-
-  async function Utility() {
-    const c = await billCounts(ctx);
-    return (
-      <div className="space-y-4">
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
-          <Stat label="Overdue" value={c.overdue} tone={c.overdue ? "danger" : "neutral"} href="/app/utility-bills?show=OVERDUE" />
-          <Stat label="To pay now" value={c.overdue + c.dueNow} tone={c.dueNow ? "warn" : "neutral"} href="/app/utility-bills?show=action" />
-          <Stat label="Coming up (7 days)" value={c.upcoming} tone="info" href="/app/utility-bills?show=UPCOMING" />
-          <Stat label="Paid, to verify" value={c.unverified} href="/app/utility-bills?tab=payments&show=unverified" />
-          <Stat label="All bills" value={c.total} href="/app/utility-bills" />
-        </div>
-        <p className="text-sm"><Link href="/app/utility-bills" className="font-medium text-brand-700 hover:underline">Open the utility bill tracker →</Link></p>
-      </div>
-    );
-  }
 
   async function Steps() {
     const [v, owners] = await Promise.all([trackerView(ctx, f), trackerOwners(ctx)]);

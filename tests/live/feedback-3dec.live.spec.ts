@@ -108,7 +108,7 @@ test("1 · Departments: exactly the six staff departments; the team follows the 
 
 test("2 · Utility bills: the owner adds a bill (Maker Sita, Checker Kiran), due now", async () => {
   const page = pages.owner;
-  await page.goto("/app/utility-bills?tab=add");
+  await page.goto("/app/trackers?tab=utility&sub=add");
   await page.getByLabel("Utility / bill name").fill(billName);
   await page.getByLabel("Provider").fill("TPDDL");
   await page.getByLabel("Account / consumer no.").fill(`600${Date.now() % 1_000_000}`);
@@ -120,7 +120,7 @@ test("2 · Utility bills: the owner adds a bill (Maker Sita, Checker Kiran), due
   await page.getByLabel("Checker (verifies the payment)").selectOption({ label: "Kiran Lead" });
   await page.getByRole("button", { name: "Add bill" }).click();
   await toast(page, /added\. The Maker and Checker are reminded/);
-  await page.goto("/app/utility-bills");
+  await page.goto("/app/trackers?tab=utility");
   const row = page.getByRole("row").filter({ hasText: billName });
   await expect(row.getByText("Pay now")).toBeVisible();
   await expect(row.getByText(/Sita Staff \/ Kiran Lead/)).toBeVisible();
@@ -136,7 +136,7 @@ test("3 · Utility bills: Excel import checks every row and gives an error repor
     [billName, "TPDDL", "x", "Office", "Monthly", "", "", "31/31/2026", "", "Sita", "Kiran", "", ""],
     [`No maker ${run}`, "", "", "", "Fortnightly", "", "", ist(5), "", "", "Kiran", "", ""],
   ] }]));
-  await page.goto("/app/utility-bills?tab=add");
+  await page.goto("/app/trackers?tab=utility&sub=add");
   await page.locator('input[type="file"]').setInputFiles(file);
   await expect(page.getByText("1 ready")).toBeVisible();
   await expect(page.getByText("2 with errors (skipped)")).toBeVisible();
@@ -161,7 +161,7 @@ test("4 · Maker: the bill is in Sita's Morning Plan and dashboard; she marks it
   await expect(plan.getByText("Maker").first()).toBeVisible();
   await shot(page, "4-plan");
   await page.getByRole("link", { name: "Mark paid" }).first().click();
-  await page.waitForURL(/\/app\/utility-bills\//);
+  await page.waitForURL(/\/app\/trackers\/utility-bills\//);
   await page.getByLabel("Amount paid (₹)").fill("4512.50");
   await page.getByLabel("Payment ref / UTR").fill(`UTR${run}`);
   await page.getByRole("button", { name: "Mark paid" }).click();

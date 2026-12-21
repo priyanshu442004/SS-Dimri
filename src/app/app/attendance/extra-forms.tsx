@@ -3,7 +3,7 @@
 import { useViewOnly } from "@/components/view-only";
 import { createContext, useActionState, useContext, useEffect, useMemo, useRef, useState, useTransition, type ReactNode } from "react";
 import { unstable_rethrow } from "next/navigation";
-import { Camera, LogIn, LogOut, MapPin, Navigation, UtensilsCrossed } from "lucide-react";
+import { Building2, Camera, Flag, LogIn, LogOut, MapPin, Navigation, UtensilsCrossed } from "lucide-react";
 import { clsx } from "clsx";
 import { buttonClass } from "@/components/ui";
 import { ActionForm, ErrorsContext, SelectField, SubmitButton, TextArea, TextField, useSubmitWithoutReset, type FormState } from "@/components/form";
@@ -230,16 +230,56 @@ export function LunchButton({ action, kind }: { action: Act; kind: "out" | "in" 
 
 // ---------------------------------------------------------------- client visits
 
-export function VisitStartForm({ action, clients, atClient }: { action: Act; clients: Option[]; atClient: boolean }) {
+/**
+ * One form for both steps out of a place (client, 21 Dec 2026): "Move to" starts the travel;
+ * "Already there" checks in at once, for someone who forgot to press Move to.
+ */
+export function MoveForm({ action, clients, mode }: { action: Act; clients: Option[]; mode: "at" | "free" | "moving" }) {
   const [clientId, setClientId] = useState("");
   return (
     <GeoForm action={action} resetOnSuccess onSuccess={() => setClientId("")}>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <SearchSelect label="Client" name="clientId" options={clients} value={clientId} onChange={setClientId} placeholder="Type the client's name…" />
-            <TextField label="Or another place" name="placeName" placeholder="e.g. Bank, GST office" hint="Only when it is not a client." />
-          </div>
-          <TextField label="Purpose (optional)" name="purpose" placeholder="e.g. Stock audit, collect documents" />
-          <GeoSubmit label={atClient ? "Move to next client" : "Check in at client"} icon={<Navigation className="size-4" aria-hidden />} />
+      <div className="grid gap-3 sm:grid-cols-2">
+        <SearchSelect label={mode === "at" ? "Next client" : "Client"} name="clientId" options={clients} value={clientId} onChange={setClientId} placeholder="Type the client's name…" />
+        <TextField label="Or another place" name="placeName" placeholder="e.g. Bank, GST office" hint="Only when it is not a client." />
+      </div>
+      <MoveButtons mode={mode} />
+    </GeoForm>
+  );
+}
+
+function MoveButtons({ mode }: { mode: "at" | "free" | "moving" }) {
+  const { busy, locating, submit } = useGeo();
+  const [pressed, setPressed] = useState("");
+  const button = (key: string, label: string, variant: "primary" | "secondary", icon: ReactNode, extra: Record<string, string>) => (
+    <button type="button" disabled={busy} onClick={() => { setPressed(key); submit({ office: "", arrived: "", ...extra }); }} className={buttonClass(variant, "md")}>
+      {busy && pressed === key ? spinner : icon}
+      {busy && pressed === key ? (locating ? "Getting location…" : "Saving…") : label}
+    </button>
+  );
+  return (
+    <div className="flex flex-wrap gap-2">
+      {button("move", mode === "at" ? "Check out & move to" : mode === "moving" ? "Change to this place" : "Move to", "primary", <Navigation className="size-4" aria-hidden />, {})}
+      {button("office", mode === "at" ? "Check out & back to office" : "Back to office", "secondary", <Building2 className="size-4" aria-hidden />, { office: "1" })}
+      {mode === "free" && button("arrived", "Already there: check in", "secondary", <MapPin className="size-4" aria-hidden />, { arrived: "1" })}
+    </div>
+  );
+}
+
+export function ReachedForm({ action, place }: { action: Act; place: string }) {
+  return (
+    <GeoForm action={action}>
+      <GeoSubmit label={`Reached ${place}`} icon={<Flag className="size-4" aria-hidden />} />
+    </GeoForm>
+  );
+}
+
+/** Check in at the place just reached: already filled in. */
+export function CheckInHereForm({ action, place, clientId }: { action: Act; place: string; clientId: string | null }) {
+  return (
+    <GeoForm action={action}>
+      {clientId ? <input type="hidden" name="clientId" value={clientId} /> : <input type="hidden" name="placeName" value={place} />}
+      <TextField label="Purpose (optional)" name="purpose" placeholder="e.g. Stock audit, collect documents" />
+      <GeoSubmit label={`Check in at ${place}`} icon={<MapPin className="size-4" aria-hidden />} />
     </GeoForm>
   );
 }
@@ -247,7 +287,7 @@ export function VisitStartForm({ action, clients, atClient }: { action: Act; cli
 export function VisitEndForm({ action }: { action: Act }) {
   return (
     <GeoForm action={action}>
-      <GeoSubmit label="Check out from client" variant="secondary" size="sm" icon={<MapPin className="size-3.5" aria-hidden />} />
+      <GeoSubmit label="Check out only" variant="secondary" size="sm" icon={<MapPin className="size-3.5" aria-hidden />} />
     </GeoForm>
   );
 }

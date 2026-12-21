@@ -35,7 +35,7 @@ export default async function AppLayout({ children }: LayoutProps<"/app">) {
   const bills = !awaiting && ctx.role !== "CLIENT" && (await hasBillAccess(ctx).catch(() => false));
   if (bills && ctx.employee) {
     const mine = await myBillsToday(ctx).catch(() => ({ toPay: [], toVerify: [] }));
-    badges["/app/utility-bills"] = mine.toPay.length + mine.toVerify.length;
+    badges["/app/trackers"] = mine.toPay.length + mine.toVerify.length;
   }
 
   // Exception reports in the menu for Team Leads and administrators (8 Dec 2026).

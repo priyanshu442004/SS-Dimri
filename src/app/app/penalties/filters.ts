@@ -12,7 +12,7 @@ export function parsePenaltyFilters(sp: Params, today: string): Required<Penalty
   const to = typeof sp.to === "string" && ISO.test(sp.to) ? sp.to : today;
   return {
     from: from <= to ? from : to, to: from <= to ? to : from,
-    employees: listParam(sp.employee, isUuid), clients: listParam(sp.client, isUuid),
+    employees: listParam(sp.employee, isUuid),
     kinds: listParam(sp.kind, (k) => k in PENALTY_KINDS) as PenaltyKind[],
   };
 }
@@ -21,7 +21,6 @@ export function penaltyQuery(f: Required<PenaltyFilters>, change: Partial<Requir
   const v = { ...f, ...change };
   const p = new URLSearchParams({ from: v.from, to: v.to });
   v.employees.forEach((x) => p.append("employee", x));
-  v.clients.forEach((x) => p.append("client", x));
   v.kinds.forEach((x) => p.append("kind", x));
   return p.toString();
 }

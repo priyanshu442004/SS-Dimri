@@ -27,8 +27,8 @@ describe("addresses (S.No. 194)", () => {
 describe("Back button (S.No. 203–204)", () => {
   const go = (...urls: string[]) => urls.reduce<string[]>((s, u) => visit(s, u), []);
   it("goes from a bill to the payment log it was opened from, with its filter", () => {
-    const s = go("/app/utility-bills", "/app/utility-bills?tab=payments", "/app/utility-bills?tab=payments&show=unverified", "/app/utility-bills/1");
-    expect(backTarget(s, "/app/utility-bills/1", "/app/utility-bills")).toBe("/app/utility-bills?tab=payments&show=unverified");
+    const s = go("/app/trackers?tab=utility", "/app/trackers?tab=utility&sub=payments", "/app/trackers?tab=utility&sub=payments&show=unverified", "/app/trackers/utility-bills/1");
+    expect(backTarget(s, "/app/trackers/utility-bills/1", "/app/trackers?tab=utility")).toBe("/app/trackers?tab=utility&sub=payments&show=unverified");
   });
   it("going back shortens the trail instead of going round in circles", () => {
     const s = go("/app/a", "/app/b", "/app/c", "/app/b");
@@ -52,8 +52,8 @@ describe("penalty register (S.No. 199)", () => {
   it("reads its filters back from its own address", () => {
     const id = "00000000-0000-4000-8000-000000000001";
     const f = parsePenaltyFilters({ from: "2026-12-10", to: "2026-12-01", employee: id, kind: ["EOD", "x"] }, "2026-12-18");
-    expect(f).toEqual({ from: "2026-12-01", to: "2026-12-10", employees: [id], clients: [], kinds: ["EOD"] });
-    expect(penaltyQuery(f, { kinds: ["REVIEW"] })).toBe(`from=2026-12-01&to=2026-12-10&employee=${id}&kind=REVIEW`);
+    expect(f).toEqual({ from: "2026-12-01", to: "2026-12-10", employees: [id], kinds: ["EOD"] });
+    expect(penaltyQuery(f, { kinds: ["LEAD"] })).toBe(`from=2026-12-01&to=2026-12-10&employee=${id}&kind=LEAD`);
     expect(penaltiesHref({ from: "2026-12-01", kind: "LEAD" })).toBe("/app/penalties?from=2026-12-01&kind=LEAD");
     expect(parsePenaltyFilters({}, "2026-12-18").from).toBe("2026-12-01");
   });

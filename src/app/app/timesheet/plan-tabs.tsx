@@ -19,6 +19,12 @@ import { PayForm } from "../utility-bills/forms";
 import { payBillAction } from "../utility-bills/actions";
 import { setTaskStageAction } from "../tasks/actions";
 import { PlanStepForm } from "./plan-line-forms";
+import { byRank } from "@/lib/domain/task-order";
+import { REVIEW_LABEL, type ReviewOutcome } from "@/lib/domain/midday-review";
+import { myMiddayReview } from "@/lib/services/midday-review";
+import { escalatedTaskIds } from "@/lib/services/task-escalations";
+import { taskRanks } from "@/lib/services/task-order";
+import { PBadge } from "../tasks/p-badge";
 import { stageProgress } from "@/lib/domain/compliance-workflows";
 import { AlarmClock, CheckCheck, ChevronDown, ClipboardCheck, FileWarning, IndianRupee, ListTodo, Pause, Play, Send, Check } from "lucide-react";
 
@@ -117,6 +123,9 @@ export async function MyPlanTab({ ctx, sp }: { ctx: AppContext; sp: SP }) {
   const leadNames = (await prisma.employee.findMany({ where: { id: { in: leads.get(me) ?? [] } }, select: { firstName: true, lastName: true } })).map(nameOf);
   const now = new Date();
   const plan = v.plan;
+  // Order of work from the lead (P1, P2 …), escalated tasks and the post-lunch review (client, 21 Dec 2026).
+  const [ranks, escalated, midday] = await Promise.all([taskRanks(ctx.organization.id, [me]), escalatedTaskIds((plan?.items ?? []).flatMap((i) => (i.taskId ? [i.taskId] : []))), myMiddayReview(me, iso)]);
+  const rankOf = (i: { taskId: string | null }) => (i.taskId ? ranks.get(`${me}|${i.taskId}`) : undefined);
   const submitted = !!plan?.planSubmittedAt;
   const eodFiled = !!plan?.eodSubmittedAt;
   const future = iso > today;
@@ -136,7 +145,8 @@ export async function MyPlanTab({ ctx, sp }: { ctx: AppContext; sp: SP }) {
               <li key={i.id} className={`flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 ${i.startedAt || isDone(i) ? "bg-ok-bg/60" : ""}`}>
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium">
-                    {i.taskId ? <Link href={`/app/tasks/${i.taskId}`} className="hover:underline">{i.task}</Link> : i.utilityBillId ? <Link href={`/app/utility-bills/${i.utilityBillId}`} className="hover:underline">{i.task}</Link> : i.task}
+                    {!isDone(i) && rankOf(i) && <span className="mr-1.5 align-middle"><PBadge n={rankOf(i)} /></span>}
+                    {i.taskId ? <Link href={`/app/tasks/${i.taskId}`} className="hover:underline">{i.task}</Link> : i.utilityBillId ? <Link href={`/app/trackers/utility-bills/${i.utilityBillId}`} className="hover:underline">{i.task}</Link> : i.task}
                     {i.taskId && <span className="ml-1.5 align-middle"><Badge tone={compliance ? "info" : "brand"}>{compliance ? "Compliance" : "Task"}</Badge></span>}
                     {i.utilityBillId && <span className="ml-1.5 align-middle"><Badge tone="info">Utility bill</Badge></span>}
                     {i.priority && i.priority !== "MEDIUM" && <span className="ml-1.5 align-middle"><PriorityBadge p={i.priority} /></span>}
@@ -148,6 +158,7 @@ export async function MyPlanTab({ ctx, sp }: { ctx: AppContext; sp: SP }) {
                     {steps && <> · <span className="text-ink">{steps.label}</span></>}
                     {compliance && i.linkedTask?.maker && i.linkedTask.makerEmployeeId !== me && <> · maker {i.linkedTask.maker.firstName}</>}
                     {i.linkedTask?.status === "PENDING_REVIEW" && i.linkedTask.checkerEmployeeId === me && <> · <Link href="/app/tasks?scope=review&state=all" className="font-medium text-brand-700 hover:underline">waiting for your review</Link></>}
+                    {i.taskId && !isDone(i) && i.linkedTask?.status !== "PENDING_REVIEW" && (escalated.has(i.taskId) ? <> · <Link href={`/app/tasks/${i.taskId}#escalate`} className="font-medium text-warn hover:underline">Escalated, waiting for a decision</Link></> : !compliance && !ctx.viewOnly && <> · <Link href={`/app/tasks/${i.taskId}?escalate=1#escalate`} className="font-medium text-brand-700 hover:underline">Can&apos;t do it?</Link></>)}
                   </p>
                   {steps && stepOpen && !isDone(i) && (
                     <details className="mt-1.5">
@@ -212,15 +223,16 @@ export async function MyPlanTab({ ctx, sp }: { ctx: AppContext; sp: SP }) {
       {plan?.escalatedAt && <Notice tone="warn">Your Team Lead escalated this missing EOD on {formatDateTime(plan.escalatedAt, tz)}.</Notice>}
       {plan?.leadEditedAt && !eodFiled && <Notice tone="info">Your Team Lead edited this plan on {formatDateTime(plan.leadEditedAt, tz)}. The list below shows their version.</Notice>}
 
+      {midday && <Notice tone={midday.outcome === "ATTENTION" ? "warn" : "info"}><strong>Post-lunch review: {REVIEW_LABEL[midday.outcome as ReviewOutcome].toLowerCase()}</strong> · {midday.by ?? "your Team Lead"}, {formatTime(midday.reviewedAt, tz)}{midday.remark && <>: {midday.remark}</>}</Notice>}
       {/* Utility bills due / overdue (client, 3 Dec 2026): in the plan every morning until paid. */}
       {iso === today && <BillsToday ctx={ctx} />}
       {iso === today && !eodFiled && plan && plan.items.length > 0 && (
         <Card title="To-do list" icon={<ListTodo />} padded={false}>
           <p className="border-b border-line px-4 py-3 text-sm text-muted">
-            Press <strong className="text-ink">Start</strong> when you begin a task, <strong className="text-ink">Pause</strong> for a break and <strong className="text-ink">Resume</strong> to carry on: the time goes to your timesheet by itself, as one entry per task for the day with its total time (each start–pause is kept in its details) — no need to enter it again. Tasks given to you, bills to pay and yesterday&apos;s unfinished work are added here automatically. Lines of the same <strong className="text-ink">compliance</strong> for many clients are grouped: open the group to work client by client, or mark them all done at once. <strong className="text-ink">Done</strong> stops the timer, marks the line done and sends a task for review. For a <strong className="text-ink">compliance</strong> task, use &ldquo;Update status&rdquo; to record the step reached — the Trackers follow it. For a <strong className="text-ink">utility bill</strong>, &ldquo;Mark paid&rdquo; records the payment (₹0 for a nil bill).
+            Work given to you in an order carries <strong className="text-ink">P1</strong>, <strong className="text-ink">P2</strong>, <strong className="text-ink">P3</strong>: do P1 first. Press <strong className="text-ink">Start</strong> when you begin a task, <strong className="text-ink">Pause</strong> for a break and <strong className="text-ink">Resume</strong> to carry on: the time goes to your timesheet by itself, as one entry per task for the day with its total time (each start–pause is kept in its details) — no need to enter it again. Tasks given to you, bills to pay and yesterday&apos;s unfinished work are added here automatically. Lines of the same <strong className="text-ink">compliance</strong> for many clients are grouped: open the group to work client by client, or mark them all done at once. <strong className="text-ink">Done</strong> stops the timer, marks the line done and sends a task for review. For a <strong className="text-ink">compliance</strong> task, use &ldquo;Update status&rdquo; to record the step reached — the Trackers follow it. For a <strong className="text-ink">utility bill</strong>, &ldquo;Mark paid&rdquo; records the payment (₹0 for a nil bill).
           </p>
           <ul className="divide-y divide-line">
-            {todoGroups(sortByPriority(plan.items)).map((g) => g.items.length === 1 ? row(g.items[0]) : (
+            {todoGroups(byRank(sortByPriority(plan.items), rankOf)).map((g) => g.items.length === 1 ? row(g.items[0]) : (
               <li key={g.key}>
                 <details className="group">
                   <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 hover:bg-paper">

@@ -228,7 +228,7 @@ test("4 · Utility bill marked paid from the morning plan: line Paid, cycle move
 test("5 · Bill acceptance: a ₹0 (nil) bill is accepted without a reference; a negative amount is refused", async () => {
   const page = pages.sita;
   const billId = (await pool.query(`SELECT id FROM utility_bills WHERE organization_id = $1 AND name = $2`, [org, BILL.nil])).rows[0].id;
-  await page.goto(`/app/utility-bills/${billId}`);
+  await page.goto(`/app/trackers/utility-bills/${billId}`);
   const amount = page.getByLabel("Amount paid (₹)");
   await amount.fill("-5");
   await page.getByRole("button", { name: "Mark paid" }).click();

@@ -19,31 +19,63 @@ import {
   editTask,
   taskEditSchema,
 } from "@/lib/services/tasks";
+import { decideEscalation, decideEscalationSchema, escalateSchema, escalateTask, withdrawEscalation } from "@/lib/services/task-escalations";
+import { moveTask } from "@/lib/services/task-order";
 import { hasFile } from "@/lib/services/files";
 import { setFlash } from "@/lib/flash";
+
+/** More tasks for the same people, entered on the same form: each becomes its own task, next in the order (21 Dec 2026). */
+const moreTasksSchema = z.array(z.object({
+  title: z.string().trim().min(1).max(200),
+  priority: z.enum(["URGENT", "HIGH", "MEDIUM", "LOW"]),
+  dueAt: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/).or(z.literal("")),
+})).max(20, "At most 20 more tasks at a time");
+
+function moreTasks(fd: FormData): z.infer<typeof moreTasksSchema> | null {
+  const raw = fd.get("moreTasks");
+  if (typeof raw !== "string" || !raw) return [];
+  try {
+    const parsed = moreTasksSchema.safeParse((JSON.parse(raw) as { title?: string }[]).filter((t) => t.title?.trim()));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
 
 export async function createTaskAction(_p: ActionState, fd: FormData): Promise<ActionState> {
   const parsed = parseForm(taskSchema, fd);
   if (!parsed.success) return parsed.state;
+  const more = moreTasks(fd);
+  if (!more) return { ok: false, message: "Check the additional tasks: each needs a name (up to 200 letters), at most 20 at a time." };
+  // Order of work: P1, P2 … chosen by a lead for the first task; the next ones follow it.
+  const order = /^\d{1,2}$/.test(String(fd.get("order") ?? "")) ? Number(fd.get("order")) || null : null;
   const ids: string[] = [];
   const clients = [...new Set([...parsed.data["clientIds[]"], ...(parsed.data.clientId ? [parsed.data.clientId] : [])])];
   const r = await safeAction(async () => {
     const ctx = await actionContext("tasks.create");
     // One task per client, each with the same details, people, reminders and attachments, so each
     // client's work, portal and timesheet stay separate.
+    const place = () => (order === null ? null : order + ids.length);
     for (const clientId of clients.length ? clients : [undefined]) {
-      ids.push((await createTask(ctx, { ...parsed.data, clientId, ...(clients.length > 1 ? { clientServiceId: undefined } : {}) }, fd)).id);
+      ids.push((await createTask(ctx, { ...parsed.data, clientId, ...(clients.length > 1 ? { clientServiceId: undefined } : {}) }, fd, place())).id);
+    }
+    // The additional tasks share the people, clients, maker and checker; notes and files belong to the first.
+    for (const t of more) {
+      for (const clientId of clients.length ? clients : [undefined]) {
+        const v = { ...parsed.data, clientId, clientServiceId: undefined, title: t.title, description: undefined, priority: t.priority === "URGENT" ? "HIGH" as const : t.priority, isAsap: t.priority === "URGENT", dueAt: t.dueAt || undefined, writingForRemark: undefined, writingFromRemark: undefined, "remindAt[]": [] };
+        ids.push((await createTask(ctx, v, new FormData(), place())).id);
+      }
     }
   });
   if (r.ok === false) {
     if (ids.length) {
-      await setFlash(`${ids.length} of ${clients.length} tasks were created before an error: ${r.message ?? "please check"}`);
+      await setFlash(`${ids.length} of ${(clients.length || 1) * (more.length + 1)} tasks were created before an error: ${r.message ?? "please check"}`);
       redirect("/app/tasks");
     }
     return r;
   }
   if (ids.length > 1) {
-    await setFlash(`${ids.length} tasks created, one for each client.`);
+    await setFlash(more.length ? `${ids.length} tasks created${clients.length > 1 ? ", one for each client" : ""}, in the order you gave them.` : `${ids.length} tasks created, one for each client.`);
     redirect("/app/tasks");
   }
   await setFlash("Task created.");
@@ -167,5 +199,55 @@ export async function setTaskStageAction(taskId: string, _p: ActionState, fd: Fo
     revalidatePath("/app/timesheet");
     revalidatePath("/app/trackers");
     return { ok: true, message: "Step updated." };
+  });
+}
+
+// ------------------------------------------------- order of work and escalation (client, 21 Dec 2026)
+
+function refreshWork(taskId?: string) {
+  revalidatePath("/app/tasks", "layout");
+  revalidatePath("/app/timesheet");
+  revalidatePath("/app/notifications");
+  if (taskId) revalidatePath(`/app/tasks/${taskId}`);
+}
+
+/** Move a task to a place in the person's order of work (1 = do first). */
+export async function moveTaskAction(employeeId: string, taskId: string, to: number): Promise<ActionState> {
+  return safeAction(async () => {
+    const ctx = await actionContext("tasks.review");
+    const name = await moveTask(ctx, employeeId, taskId, Math.max(1, Math.trunc(Number(to)) || 1));
+    refreshWork();
+    return { ok: true, message: `Order of work of ${name} changed.` };
+  });
+}
+
+export async function escalateTaskAction(taskId: string, _p: ActionState, fd: FormData): Promise<ActionState> {
+  const parsed = parseForm(escalateSchema, fd);
+  if (!parsed.success) return parsed.state;
+  return safeAction(async () => {
+    const ctx = await actionContext("tasks.use");
+    const to = await escalateTask(ctx, taskId, parsed.data);
+    refreshWork(taskId);
+    return { ok: true, message: `Sent to ${to ?? "your Team Lead"} with your reason. You will be told what is decided; until then the task stays with you.` };
+  });
+}
+
+export async function withdrawEscalationAction(id: string): Promise<ActionState> {
+  return safeAction(async () => {
+    const ctx = await actionContext("tasks.use");
+    await withdrawEscalation(ctx, id);
+    refreshWork();
+    return { ok: true, message: "Taken back. The task stays with you." };
+  });
+}
+
+export async function decideEscalationAction(id: string, _p: ActionState, fd: FormData): Promise<ActionState> {
+  const parsed = parseForm(decideEscalationSchema, fd);
+  if (!parsed.success) return parsed.state;
+  return safeAction(async () => {
+    const ctx = await actionContext("tasks.use");
+    const message = await decideEscalation(ctx, id, parsed.data);
+    refreshWork();
+    return { ok: true, message };
   });
 }

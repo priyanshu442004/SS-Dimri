@@ -9,6 +9,7 @@ import { isTaskOverdue } from "@/lib/domain/derived";
 import type { AppContext } from "@/lib/session";
 import type { leadOverview, myOverview } from "@/lib/services/dashboard";
 import type { teamToday } from "@/lib/services/team-today";
+import { PBadge } from "./tasks/p-badge";
 import { EmptyArt, type EmptyKind } from "@/components/empty-art";
 import { Avatar, Badge, Card, Stat, StatusBadge } from "@/components/ui";
 
@@ -205,6 +206,8 @@ export function TeamToday({ data }: { data: NonNullable<Awaited<ReturnType<typeo
         <Stat label="Overtime / early-leave requests" value={data.requests} href="/app/attendance?tab=requests" icon={<Inbox />} tone={data.requests ? "info" : "neutral"} />
         <Stat label="Leave requests" value={data.leaveWaiting} href="/app/attendance?tab=leave" icon={<CalendarClock />} tone={data.leaveWaiting ? "info" : "neutral"} />
         <Stat label="EOD to escalate" value={data.escalate} href="/app/timesheet?tab=team-plans" icon={<Flag />} tone={data.escalate ? "danger" : "ok"} />
+        <Stat label="Post-lunch review" value={data.middayToReview} hint={data.middayToReview ? "People still to review" : `Opens at ${data.lunchEnd}`} href={`/app/timesheet?tab=midday${data.firmWide ? "&scope=all" : ""}`} icon={<ClipboardCheck />} tone={data.middayToReview ? "warn" : "neutral"} />
+        <Stat label="Tasks sent back to you" value={data.taskEscalations} hint="Someone can't do a task: decide" href="/app/notifications?tab=requests" icon={<Inbox />} tone={data.taskEscalations ? "warn" : "neutral"} />
       </div>
     </section>
   );
@@ -251,7 +254,7 @@ export function MyDay({ ctx, data, withDue }: { ctx: AppContext; data: Mine; wit
               {data.tasks.map((t) => (
                 <li key={t.id}>
                   <Link href={`/app/tasks/${t.id}`} className="flex flex-wrap items-center justify-between gap-2 rounded-lg px-1 py-2 transition-colors hover:bg-paper">
-                    <span className="min-w-0"><span className="block font-medium text-ink">{t.title}</span><span className="block text-xs text-muted">{t.client?.tradeName ?? "Internal"}{t.dueAt && ` · due ${formatDateTime(t.dueAt)}`}</span></span>
+                    <span className="min-w-0"><span className="block font-medium text-ink">{t.rank && <span className="mr-1.5"><PBadge n={t.rank} /></span>}{t.title}</span><span className="block text-xs text-muted">{t.client?.tradeName ?? "Internal"}{t.dueAt && ` · due ${formatDateTime(t.dueAt)}`}</span></span>
                     <span className="flex items-center gap-1">{t.isAsap && <Badge tone="danger">ASAP</Badge>}{isTaskOverdue(t) && <StatusBadge status="OVERDUE" />}<StatusBadge status={t.status} /></span>
                   </Link>
                 </li>

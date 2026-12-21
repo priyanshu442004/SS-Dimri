@@ -16,9 +16,8 @@ const ITEMS: (NavItem & { cap?: Capability })[] = [
   { href: "/app/observations", label: "Client observations", icon: "message", section: "Clients", cap: "observations.use" },
   { href: "/app/reports/clients", label: "Client reports", icon: "chart", section: "Clients", cap: "reports.client" },
   { href: "/app/dues", label: "Fees & dues", icon: "wallet", section: "Clients", cap: "dues.manage" },
-  // Trackers menu (tracker S.No. 133): returns & compliances step by step, and the utility bill tracker.
+  // Trackers menu (tracker S.No. 133): returns & compliances step by step, and the utility bills (inside it since 21 Dec 2026).
   { href: "/app/trackers", label: "Trackers", icon: "list", section: "Trackers", cap: "tasks.use" },
-  { href: "/app/utility-bills", label: "Utility bills", icon: "receipt", section: "Trackers", cap: "utilities.manage" },
   { href: "/app/allocations", label: "Team allocation", icon: "users", section: "Work", cap: "allocations.use" },
   // Tracker S.No. 105, 106, 128: bulk allocation, transfer of clients and temporary handover, one click away.
   { href: "/app/allocations/bulk", label: "Bulk allocate / transfer", icon: "users", section: "Work", cap: "allocations.manage" },
@@ -50,8 +49,8 @@ export function navFor(member: Member, awaitingApproval: boolean, hasEmployee: b
 
 function navItems(member: Member, awaitingApproval: boolean, hasEmployee: boolean, extra: { bills?: boolean; lead?: boolean }): NavItem[] {
   if (awaitingApproval) return [{ href: "/app/onboarding", label: "My onboarding", icon: "id", section: "Getting started" }];
-  // Utility bills: also for anyone who is Maker, Checker or Owner of a bill.
-  const items = ITEMS.filter((i) => (i.href !== "/app/exceptions" || extra.lead) && (!i.cap || can(member, i.cap) || (i.href === "/app/utility-bills" && extra.bills)));
+  // Trackers holds the utility bills: also for anyone who is Maker, Checker or Owner of a bill.
+  const items = ITEMS.filter((i) => (i.href !== "/app/exceptions" || extra.lead) && (!i.cap || can(member, i.cap) || (i.href === "/app/trackers" && extra.bills)));
   const after = items.findIndex((i) => i.href === "/app/notifications") + 1;
   items.splice(after, 0, { href: "/app/profile", label: "My profile", icon: "id", section: "Overview" });
   if (hasEmployee) items.splice(after + 1, 0, { href: "/app/onboarding", label: "My employee record", icon: "file", section: "Overview" });

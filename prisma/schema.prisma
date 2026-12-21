@@ -564,6 +564,9 @@ model User {
   reportingOverridesSet     ReportingTimeOverride[]  @relation("ReportingOverrideSetBy")
   utilityPaymentsPaid       UtilityBillPayment[]     @relation("UtilityPaidBy")
   utilityPaymentsVerified   UtilityBillPayment[]     @relation("UtilityVerifiedBy")
+  taskEscalationsReceived   TaskEscalation[]         @relation("TaskEscalationTo")
+  taskEscalationsDecided    TaskEscalation[]         @relation("TaskEscalationDecider")
+  middayReviewsGiven        MiddayReview[]
 
   @@map("users")
 }
@@ -786,6 +789,9 @@ model Organization {
   geofencePasses         GeofencePass[]
   utilityBills           UtilityBill[]
   utilityBillPayments    UtilityBillPayment[]
+  visitTravels           VisitTravel[]
+  taskEscalations        TaskEscalation[]
+  middayReviews          MiddayReview[]
 
   @@index([pan])
   @@index([gstin])
@@ -1078,6 +1084,7 @@ model Client {
   group                      ClientGroup?       @relation(fields: [groupId], references: [id], onDelete: SetNull)
   compliances                ClientCompliance[]
   trackerLines               TrackerLine[]
+  visitTravels               VisitTravel[]
 
   @@unique([organizationId, clientCode])
   @@index([organizationId, status])
@@ -1495,14 +1502,18 @@ model Employee {
 
   /// Client-site team (policy section 5): reporting time fixed by the Team Lead. Used when the
   /// attendance profile is ONSITE; the working day then lasts onsite_required_minutes.
-  siteReportingTime   String?   @map("site_reporting_time") @db.VarChar(5)
-  siteName            String?   @map("site_name")
+  siteReportingTime        String?          @map("site_reporting_time") @db.VarChar(5)
+  siteName                 String?          @map("site_name")
   /// Length of this person's day at the client site, in minutes (tracker 25 Nov 2026: not always 8 hours). Null = the firm's client-site day.
-  siteDayMinutes      Int?      @map("site_day_minutes")
+  siteDayMinutes           Int?             @map("site_day_minutes")
   /// Home <-> office distance travelled every day anyway (km, both ways): taken off a conveyance claim's total run (SSDA conveyance sheet).
-  commuteKm           Decimal?  @map("commute_km") @db.Decimal(6, 1)
+  commuteKm                Decimal?         @map("commute_km") @db.Decimal(6, 1)
   /// Read and accepted the Leave, Timing and Office Decorum rules (section 11 Declaration).
-  rulesAcknowledgedAt DateTime? @map("rules_acknowledged_at") @db.Timestamptz(3)
+  rulesAcknowledgedAt      DateTime?        @map("rules_acknowledged_at") @db.Timestamptz(3)
+  visitTravels             VisitTravel[]
+  taskEscalations          TaskEscalation[] @relation("TaskEscalationBy")
+  taskEscalationsSuggested TaskEscalation[] @relation("TaskEscalationSuggested")
+  middayReviews            MiddayReview[]
 
   @@unique([organizationId, temporaryEmployeeCode])
   @@unique([organizationId, permanentEmployeeCode])
@@ -1885,6 +1896,7 @@ model Task {
   overdueNotifiedAt DateTime?           @map("overdue_notified_at") @db.Timestamptz(3)
   observations      ClientObservation[]
   planItems         DailyPlanItem[]
+  escalations       TaskEscalation[]
 
   @@index([organizationId, status, dueAt])
   @@index([clientId, status])
@@ -1902,6 +1914,9 @@ model TaskAssignment {
   assignedById String?   @map("assigned_by_id") @db.Uuid
   assignedAt   DateTime  @default(now()) @map("assigned_at") @db.Timestamptz(3)
   removedAt    DateTime? @map("removed_at") @db.Timestamptz(3)
+  /// Place in this person's order of work, set by whoever gives the work (P1 = first). Null = not placed by hand:
+  /// shown after the placed ones (client, 21 Dec 2026). The number shown is worked out from the open tasks.
+  sequence     Int?
 
   task       Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
   employee   Employee @relation("TaskAssignee", fields: [employeeId], references: [id], onDelete: Restrict)
@@ -3005,6 +3020,94 @@ model ClientVisit {
   @@index([employeeId, visitDate])
   @@index([clientId])
   @@map("client_visits")
+}
+
+/// Travel between two places in the working day (client, 21 Dec 2026): "Move to" starts it, "Reached" ends it.
+model VisitTravel {
+  id             String    @id @default(uuid(7)) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  employeeId     String    @map("employee_id") @db.Uuid
+  travelDate     DateTime  @map("travel_date") @db.Date
+  /// Where they left from (the last client, or the office); null when not known.
+  fromName       String?   @map("from_name")
+  toClientId     String?   @map("to_client_id") @db.Uuid
+  toName         String    @map("to_name")
+  startedAt      DateTime  @map("started_at") @db.Timestamptz(3)
+  startLatitude  Decimal?  @map("start_latitude") @db.Decimal(9, 6)
+  startLongitude Decimal?  @map("start_longitude") @db.Decimal(9, 6)
+  endedAt        DateTime? @map("ended_at") @db.Timestamptz(3)
+  endLatitude    Decimal?  @map("end_latitude") @db.Decimal(9, 6)
+  endLongitude   Decimal?  @map("end_longitude") @db.Decimal(9, 6)
+  /// REACHED, CHECKED_IN (checked in without pressing Reached), CHANGED (chose another place) or MARKED_OUT.
+  endedBy        String?   @map("ended_by") @db.VarChar(12)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  employee     Employee     @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  toClient     Client?      @relation(fields: [toClientId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, travelDate])
+  @@index([employeeId, travelDate])
+  @@index([toClientId])
+  @@map("visit_travels")
+}
+
+/// "I can't do this task" (client, 21 Dec 2026): a person given a task sends it back to whoever gave it, with the reason.
+model TaskEscalation {
+  id                  String    @id @default(uuid(7)) @db.Uuid
+  organizationId      String    @map("organization_id") @db.Uuid
+  taskId              String    @map("task_id") @db.Uuid
+  employeeId          String    @map("employee_id") @db.Uuid
+  reason              String    @db.Text
+  suggestedEmployeeId String?   @map("suggested_employee_id") @db.Uuid
+  /// Who gave the task and is asked to decide; null = their Team Leads / the administrators.
+  sentToUserId        String?   @map("sent_to_user_id") @db.Uuid
+  /// PENDING, REASSIGNED, HELP_ADDED, MORE_TIME, KEPT, CALLED_OFF, WITHDRAWN
+  status              String    @default("PENDING") @db.VarChar(12)
+  decisionNote        String?   @map("decision_note") @db.Text
+  decidedById         String?   @map("decided_by_id") @db.Uuid
+  decidedAt           DateTime? @map("decided_at") @db.Timestamptz(3)
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  task         Task         @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  employee     Employee     @relation("TaskEscalationBy", fields: [employeeId], references: [id], onDelete: Cascade)
+  suggested    Employee?    @relation("TaskEscalationSuggested", fields: [suggestedEmployeeId], references: [id], onDelete: SetNull)
+  sentTo       User?        @relation("TaskEscalationTo", fields: [sentToUserId], references: [id], onDelete: SetNull)
+  decidedBy    User?        @relation("TaskEscalationDecider", fields: [decidedById], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, status])
+  @@index([taskId])
+  @@index([employeeId, createdAt])
+  @@index([sentToUserId])
+  @@map("task_escalations")
+}
+
+/// Post-lunch review (client, 21 Dec 2026): the Team Lead's check of each person's first half of the day.
+model MiddayReview {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  employeeId     String   @map("employee_id") @db.Uuid
+  reviewDate     DateTime @map("review_date") @db.Date
+  /// ON_TRACK or ATTENTION
+  outcome        String   @db.VarChar(10)
+  remark         String?  @db.Text
+  /// The first half as it stood when it was reviewed.
+  doneCount      Int      @default(0) @map("done_count")
+  workingCount   Int      @default(0) @map("working_count")
+  notStarted     Int      @default(0) @map("not_started")
+  workedMinutes  Int      @default(0) @map("worked_minutes")
+  reviewedById   String?  @map("reviewed_by_id") @db.Uuid
+  reviewedAt     DateTime @default(now()) @map("reviewed_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  employee     Employee     @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  reviewedBy   User?        @relation(fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@unique([employeeId, reviewDate])
+  @@index([organizationId, reviewDate])
+  @@index([reviewedById])
+  @@map("midday_reviews")
 }
 
 /// Temporary / contract labour engaged by the day. No login: a supervisor marks them.

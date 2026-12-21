@@ -1,3 +1,4 @@
+import { billsHref } from "@/lib/domain/utility-bills";
 import Link from "next/link";
 import { ArrowRight, Building2, CalendarPlus, ClipboardList, IndianRupee, MapPin, Receipt, Route, Siren, UserPlus, Wallet, Workflow } from "lucide-react";
 import clsx from "clsx";
@@ -37,11 +38,11 @@ export async function WorkSteps({ ctx, flow, hrefFor }: { ctx: AppContext; flow?
   if (current.key === "utility") {
     const c = await billCounts(ctx);
     const steps = [
-      { label: "Scheduled", n: c.total - c.overdue - c.dueNow - c.upcoming - c.noDate, href: "/app/utility-bills" },
-      { label: "Coming up (7 days)", n: c.upcoming, href: "/app/utility-bills?show=UPCOMING" },
-      { label: "Pay now (Maker)", n: c.dueNow, href: "/app/utility-bills?show=action", warn: c.dueNow > 0 },
-      { label: "Overdue (Owner told)", n: c.overdue, href: "/app/utility-bills?show=OVERDUE", danger: c.overdue > 0 },
-      { label: "Paid — Checker verifies", n: c.unverified, href: "/app/utility-bills?tab=payments&show=unverified" },
+      { label: "Scheduled", n: c.total - c.overdue - c.dueNow - c.upcoming - c.noDate, href: billsHref() },
+      { label: "Coming up (7 days)", n: c.upcoming, href: billsHref({ show: "UPCOMING" }) },
+      { label: "Pay now (Maker)", n: c.dueNow, href: billsHref({ show: "action" }), warn: c.dueNow > 0 },
+      { label: "Overdue (Owner told)", n: c.overdue, href: billsHref({ show: "OVERDUE" }), danger: c.overdue > 0 },
+      { label: "Paid — Checker verifies", n: c.unverified, href: billsHref({ sub: "payments", show: "unverified" }) },
     ];
     body = <Flow steps={steps} />;
   } else {
@@ -128,7 +129,7 @@ async function quickActions(ctx: AppContext) {
     { label: "Leave", href: "/app/attendance?tab=leave", icon: <CalendarPlus />, show: can(ctx, "attendance.mark_own") && !!ctx.employee },
     { label: "Advance", href: "/app/payroll#advances", icon: <Wallet />, show: can(ctx, "payroll.view_own") && !!ctx.employee },
     { label: "Add notice", href: "/app/reminders?tab=notices", icon: <Siren />, show: !ctx.viewOnly && can(ctx, "compliance.use") },
-    { label: "Pay bill", href: "/app/utility-bills?show=action", icon: <Receipt />, show: bills },
+    { label: "Pay bill", href: billsHref({ show: "action" }), icon: <Receipt />, show: bills },
     { label: "Download ack / RC", href: "/app/clients", icon: <Building2 />, show: can(ctx, "clients.use") },
     { label: "Raise invoice", href: "/app/dues", icon: <IndianRupee />, show: can(ctx, "dues.manage") },
   ];

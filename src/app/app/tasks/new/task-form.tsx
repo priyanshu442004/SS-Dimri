@@ -10,6 +10,7 @@ import { dateTimeLocalInTz } from "@/lib/dates";
 import { t } from "@/lib/i18n";
 import { createTaskAction } from "../actions";
 import { ReminderRows } from "../reminder-rows";
+import { MoreTasks, OrderField, type WorkLoad } from "./order-fields";
 
 type Option = { value: string; label: string; level?: string | null };
 
@@ -35,7 +36,11 @@ function useStart(initialNow: string, timezone: string) {
   return { now, start, tooEarly, change: (v: string) => { setStart(v); setEdited(true); } };
 }
 
-export function TaskForm({ employees, clients, defaultClient, now: initialNow, timezone = "Asia/Kolkata", canShare = true, standardTasks = [] }: {
+export function TaskForm({ employees, clients, defaultClient, now: initialNow, timezone = "Asia/Kolkata", canShare = true, standardTasks = [], defaultPerson = "", load = {} }: {
+  /** Given to this person from the start (from their order of work or the post-lunch review). */
+  defaultPerson?: string;
+  /** Open tasks of each person, in order (leads only). */
+  load?: WorkLoad;
   /** Standard tasks to pick instead of typing (tracker S.No. 95): grouped, e.g. GST → GSTR-1 (monthly). */
   standardTasks?: { group: string; items: string[] }[];
   employees: Option[];
@@ -48,7 +53,8 @@ export function TaskForm({ employees, clients, defaultClient, now: initialNow, t
   const start = useStart(initialNow, timezone);
   const defaultClients = useMemo(() => (defaultClient ? [defaultClient] : []), [defaultClient]);
   // The maker follows the assignee when one person is deputed on the job, until it is set by hand.
-  const [assignees, setAssignees] = useState<string[]>([]);
+  const defaultPeople = useMemo(() => (defaultPerson ? [defaultPerson] : []), [defaultPerson]);
+  const [assignees, setAssignees] = useState<string[]>(defaultPeople);
   const [maker, setMaker] = useState("");
   const [makerEdited, setMakerEdited] = useState(false);
   const onAssignees = useCallback((v: string[]) => setAssignees(v), []);
@@ -116,7 +122,9 @@ export function TaskForm({ employees, clients, defaultClient, now: initialNow, t
           <TextArea voice label="Details / written work" name="description" rows={4} className="sm:col-span-2" />
         </div>
 
-        <PeoplePicker label="Assign to (one or more)" name="assigneeIds[]" options={employees} onChange={onAssignees} hint="Type part of a name, then press Enter or click" />
+        <PeoplePicker label="Assign to (one or more)" name="assigneeIds[]" options={employees} defaultValue={defaultPeople} onChange={onAssignees} hint="Type part of a name, then press Enter or click" />
+        {canShare && assignees.length > 0 && <OrderField assignees={assignees} load={load} />}
+        <MoreTasks min={start.now} />
 
         <div className="grid gap-4 sm:grid-cols-2">
           <SearchSelect

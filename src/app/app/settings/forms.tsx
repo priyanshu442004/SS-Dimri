@@ -203,7 +203,7 @@ export function ListItemForm({ action, withSeniority }: { action: Act; withSenio
 export function PreferencesForm({ action, basis, graceDays, penalty }: { action: Act; basis: string; graceDays: string; penalty: string }) {
   return (
     <ActionForm action={action}>
-      <TextField label="Timesheet penalty per breach (₹)" name="timesheetPenaltyRupees" type="number" min={0} max={100000} required defaultValue={penalty} hint="Shown for a late review (not reviewed within 36 hours), as in the Team Timesheet. EOD fines are set in the Leave & timing policy. Enter 0 to switch it off." />
+      <TextField label="Timesheet penalty per breach (₹)" name="timesheetPenaltyRupees" type="number" min={0} max={100000} required defaultValue={penalty} hint="Used for the estimate of days without a timesheet in the reports. EOD fines are set in the Leave & timing policy. Enter 0 to switch it off." />
       <SelectField
         label="Count pending days on"
         name="pendingDaysBasis"

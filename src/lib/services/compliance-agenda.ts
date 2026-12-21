@@ -187,14 +187,14 @@ async function billItems(ctx: AppContext, from: Date, to: Date, today: Date): Pr
       key: `u-${c.billId}-${toIsoDate(c.dueDate)}`, kind: "utility", due: toIsoDate(c.dueDate), internalDue: toIsoDate(internal), taskDate: null, itemId: null,
       title: c.name, form: b?.accountNumber ?? null, period: null, department: "Office", clientId: null, client: null,
       status: !c.current ? "upcoming" : c.dueDate < today ? "overdue" : internal <= today ? "open" : "upcoming",
-      maker: b?.maker ? `${b.maker.firstName} ${b.maker.lastName ?? ""}`.trim() : null, taskId: null, step: null, unallocated: false, href: `/app/utility-bills/${c.billId}`,
+      maker: b?.maker ? `${b.maker.firstName} ${b.maker.lastName ?? ""}`.trim() : null, taskId: null, step: null, unallocated: false, href: `/app/trackers/utility-bills/${c.billId}`,
     };
   });
   for (const p of paid) {
     out.push({
       key: `up-${p.id}`, kind: "utility", due: toIsoDate(p.dueDate), internalDue: toIsoDate(addDays(p.dueDate, -p.bill.leadDays)), taskDate: null, itemId: null,
       title: p.bill.name, form: p.bill.accountNumber, period: null, department: "Office", clientId: null, client: null, status: "done",
-      maker: null, taskId: null, step: null, unallocated: false, href: `/app/utility-bills/${p.billId}#payments`,
+      maker: null, taskId: null, step: null, unallocated: false, href: `/app/trackers/utility-bills/${p.billId}#payments`,
     });
   }
   return out;

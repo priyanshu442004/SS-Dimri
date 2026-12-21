@@ -15,6 +15,10 @@ import { earliestDeductionMonth } from "@/lib/domain/advance";
 import { decideAdvanceRequestAction } from "../payroll/actions";
 import { DecideResignationForm } from "../resignation/forms";
 import { decideResignationAction } from "../resignation/actions";
+import { ESCALATION_STATUS, accepted, type EscalationStatus } from "@/lib/domain/task-escalation";
+import { taskEmployeeOptions } from "@/lib/services/lookups";
+import { withdrawEscalationAction } from "../tasks/actions";
+import { EscalationDecision } from "../tasks/escalation";
 
 const nameOf = (e: { firstName: string; lastName: string | null }) => `${e.firstName} ${e.lastName ?? ""}`.trim();
 const inr = (n: number) => `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
@@ -48,12 +52,20 @@ export async function RequestsTab({ ctx }: { ctx: AppContext }) {
   const late = inbox.attendance.filter((r) => r.kind === "LATE_ARRIVAL");
   const permissions = inbox.attendance.filter((r) => r.kind !== "LATE_ARRIVAL");
 
-  const mineCount = mine ? mine.att.length + mine.leave.length + mine.conv.length + mine.adv.length + mine.resign.length : 0;
+  const people = inbox.escalations.length ? await taskEmployeeOptions(ctx) : [];
+
+  const mineCount = mine ? mine.tasks.length + mine.att.length + mine.leave.length + mine.conv.length + mine.adv.length + mine.resign.length : 0;
   return (
     <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
       <div className="min-w-0 space-y-6">
         <h2 className="text-sm font-semibold text-ink">Waiting for your decision ({inbox.total})</h2>
-        {inbox.total === 0 && <EmptyState kind="inbox" title="Nothing waiting for you">Requests from your team (late / half-day, leave, weekly off, Sunday work, mark attendance, advance, resignation) appear here to approve or reject.</EmptyState>}
+        {inbox.total === 0 && <EmptyState kind="inbox" title="Nothing waiting for you">Requests from your team (late / half-day, leave, weekly off, Sunday work, mark attendance, advance, resignation) and tasks they can&apos;t do appear here to approve or reject.</EmptyState>}
+
+        <Section title="Tasks someone can't do" count={inbox.escalations.length} href="/app/tasks?scope=assigned">
+          {inbox.escalations.map((e) => (
+            <Item key={e.id}><EscalationDecision ctx={ctx} e={e} people={people} /></Item>
+          ))}
+        </Section>
 
         <Section title="Please mark attendance — today" count={inbox.marks.length} href="/app/attendance?tab=requests">
           {inbox.marks.map((r) => {
@@ -134,6 +146,12 @@ export async function RequestsTab({ ctx }: { ctx: AppContext }) {
           </div>
           {!mine || mineCount === 0 ? <p className="text-sm text-muted">No request in the last 45 days.</p> : (
             <ul className="divide-y divide-line text-sm">
+              {mine.tasks.map((e) => (
+                <li key={e.id} className="flex flex-wrap items-start justify-between gap-2 py-2">
+                  <span className="min-w-0"><span className="font-medium">Can&apos;t do a task</span> · <Link href={`/app/tasks/${e.taskId}`} className="hover:underline">{e.task.title}</Link><span className="block text-xs text-muted">{e.decidedBy && e.status !== "WITHDRAWN" ? `${e.decidedBy.name}${e.decisionNote ? `: ${e.decisionNote}` : ""}` : e.reason}</span></span>
+                  <span className="flex items-center gap-1"><Badge tone={e.status === "PENDING" ? "info" : accepted(e.status as EscalationStatus) ? "ok" : e.status === "KEPT" ? "warn" : "neutral"}>{ESCALATION_STATUS[e.status as EscalationStatus]}</Badge>{e.status === "PENDING" && <ActionButton variant="ghost" action={withdrawEscalationAction.bind(null, e.id)} confirm="Take this back and do the task yourself?">Take back</ActionButton>}</span>
+                </li>
+              ))}
               {mine.leave.map((l) => (
                 <li key={l.id} className="flex flex-wrap items-start justify-between gap-2 py-2">
                   <span className="min-w-0"><span className="font-medium">Leave</span> · {range(l.fromDate, l.toDate)}{l.cancelStatus === "PENDING" && <> · <Badge tone="info">Cancellation waiting</Badge></>}<span className="block text-xs text-muted">{l.decidedBy ? `${l.decidedBy.name}${l.decisionNote ? `: ${l.decisionNote}` : ""}` : l.reason ?? ""}</span></span>

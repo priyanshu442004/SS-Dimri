@@ -378,7 +378,7 @@ test("201 · the checker approves or sends back on the row itself", async () => 
 
 test("202 · a bill payment is verified on its row", async () => {
   const page = pages.lead;
-  await page.goto("/app/utility-bills?tab=payments");
+  await page.goto("/app/trackers?tab=utility&sub=payments");
   await shot(page, "17-payments");
   const v = page.getByRole("button", { name: "Verify" }).first();
   if (await v.isVisible().catch(() => false)) await v.click();

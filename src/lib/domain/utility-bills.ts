@@ -272,3 +272,21 @@ export function readBillRow(cells: unknown[], map: Record<string, number>, row: 
 
 /** Same bill = same name and account number (case and spaces ignored). */
 export const billKey = (name: string, account: string | null) => `${name.toLowerCase().replace(/\s+/g, " ").trim()}|${(account ?? "").toLowerCase().replace(/\s+/g, "")}`;
+
+// The utility bills live inside Trackers (client, 21 Dec 2026): Trackers → Utility bills → Bills / Payment log / Add.
+export const BILL_SECTIONS = ["bills", "payments", "add"] as const;
+export type BillSection = (typeof BILL_SECTIONS)[number];
+export function billsHref(o: { sub?: BillSection; show?: string; q?: string } = {}): string {
+  const p = new URLSearchParams({ tab: "utility" });
+  if (o.sub && o.sub !== "bills") p.set("sub", o.sub);
+  if (o.show) p.set("show", o.show);
+  if (o.q) p.set("q", o.q);
+  return `/app/trackers?${p.toString()}`;
+}
+export const billHref = (id: string) => `/app/trackers/utility-bills/${id}`;
+/** Where an address of the old Utility bills page (saved links, old notifications) goes now. */
+export function oldBillsHref(sp: Record<string, string | string[] | undefined>): string {
+  const s = (k: string) => (typeof sp[k] === "string" && sp[k] ? (sp[k] as string) : undefined);
+  const sub = BILL_SECTIONS.find((x) => x === s("tab"));
+  return billsHref({ sub, show: s("show"), q: s("q") });
+}

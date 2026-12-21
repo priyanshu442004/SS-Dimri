@@ -10,8 +10,7 @@ import {
 import type { SheetPreview, SheetPreviewResult, SheetRunResult } from "@/components/sheet-import";
 
 const refresh = (id?: string) => {
-  revalidatePath("/app/utility-bills");
-  if (id) revalidatePath(`/app/utility-bills/${id}`);
+  if (id) revalidatePath(`/app/trackers/utility-bills/${id}`);
   revalidatePath("/app/timesheet");
   revalidatePath("/app/trackers");
   revalidatePath("/app");

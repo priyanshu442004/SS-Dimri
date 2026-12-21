@@ -12,18 +12,26 @@ import { TASK_ACTION_LABELS } from "@/lib/domain/task-workflow";
 import { loadTaskForCtx, mayEditTask, taskActionsFor } from "@/lib/services/tasks";
 import { taskEmployeeOptions, visibleClientOptions } from "@/lib/services/lookups";
 import { Badge, Card, DetailList, humanize, PageHeader, StatusBadge } from "@/components/ui";
-import { addReminderAction, addRemarkAction, editTaskAction, cancelReminderAction, setAssigneesAction, setClientSharingAction, setTaskStageAction, taskTransitionAction } from "../actions";
+import { escalateTaskAction, addReminderAction, addRemarkAction, editTaskAction, cancelReminderAction, setAssigneesAction, setClientSharingAction, setTaskStageAction, taskTransitionAction } from "../actions";
 import { ActionButton } from "@/components/action-button";
 import { DeleteButton } from "@/components/delete-dialog";
 import { VoicePlayer } from "@/components/voice-note";
 import { canDelete } from "@/lib/services/deletions";
 import { CalendarClock, FileText, Image as ImageIcon, Mic } from "lucide-react";
+import { escalationsOfTask, mayDecide, mayEscalate } from "@/lib/services/task-escalations";
+import { mayOrder, taskRanks } from "@/lib/services/task-order";
+import { ESCALATION_STATUS, type EscalationStatus } from "@/lib/domain/task-escalation";
+import { EscalationDecision } from "../escalation";
+import { EscalateForm } from "../escalation-forms";
+import { PBadge } from "../p-badge";
+import { withdrawEscalationAction } from "../actions";
 import { AssignForm, EditTaskForm, ReminderForm, RemarkForm, SharingForm, StageForm, TransitionForm } from "./forms";
 
 export default async function TaskDetailPage({ params, searchParams }: PageProps<"/app/tasks/[id]">) {
   const ctx = await requireCapability("tasks.use");
   const { id } = await params;
-  const openEdit = (await searchParams).edit === "1";
+  const query = await searchParams;
+  const openEdit = query.edit === "1";
   const scoped = await loadTaskForCtx(ctx, id);
   if (!scoped) notFound();
 
@@ -62,6 +70,18 @@ export default async function TaskDetailPage({ params, searchParams }: PageProps
   const open = !["COMPLETED", "CANCELLED"].includes(t.status);
   const canStage = open && (can(ctx, "tasks.review") || (!!me && (t.assignments.some((a) => a.employee.id === me) || [t.makerEmployeeId, t.checkerEmployeeId, t.reviewerEmployeeId].includes(me))));
 
+  // Order of work and "I can't do this task" (client, 21 Dec 2026).
+  const [ranks, escalations] = await Promise.all([taskRanks(ctx.organization.id, t.assignments.map((a) => a.employeeId)), escalationsOfTask(t.id)]);
+  const rankOf = (employeeId: string) => ranks.get(`${employeeId}|${t.id}`);
+  const orderFor = (await Promise.all(t.assignments.map(async (a) => ((await mayOrder(ctx, a.employeeId)) ? a.employeeId : null)))).find(Boolean) ?? null;
+  const waiting = open ? escalations.filter((e) => e.status === "PENDING") : [];
+  const mineWaiting = waiting.find((e) => e.employeeId === me);
+  const toDecide = (await Promise.all(waiting.map(async (e) => ((await mayDecide(ctx, e)) ? e : null)))).filter((e) => !!e);
+  const canEscalate = mayEscalate(ctx, scoped);
+  const colleagues = (canEscalate && !mineWaiting) || toDecide.length ? (employees.length ? employees : await taskEmployeeOptions(ctx)) : [];
+  const giver = scoped.assignments.find((a) => a.employeeId === me)?.assignedById ?? t.createdById;
+  const giverName = canEscalate && giver && giver !== ctx.user.id ? (await prisma.organizationMembership.findFirst({ where: { organizationId: ctx.organization.id, userId: giver, status: "ACTIVE", viewOnly: false }, select: { user: { select: { name: true } } } }))?.user.name ?? null : null;
+
   return (
     <>
       <PageHeader
@@ -75,13 +95,18 @@ export default async function TaskDetailPage({ params, searchParams }: PageProps
         }
         description={
           <span className="flex flex-wrap items-center gap-2">
+            {(rankOf(me ?? "") || t.assignments.length === 1) && <PBadge n={rankOf(me ?? "") ?? rankOf(t.assignments[0]?.employeeId ?? "")} />}
             <StatusBadge status={t.status} />
+            {waiting.length > 0 && <Badge tone="warn">Escalated</Badge>}
             {t.isAsap && <Badge tone="danger">ASAP</Badge>}
             <StatusBadge status={t.priority} label={`${humanize(t.priority)} priority`} />
             {isTaskOverdue(t) && <StatusBadge status="OVERDUE" />}
           </span>
         }
       />
+      {toDecide.map((e) => (
+        <div key={e.id} className="mb-6 max-w-3xl"><Card title="Decide: this task was sent back"><EscalationDecision ctx={ctx} e={e} people={colleagues} onTask /></Card></div>
+      ))}
       <div className="grid gap-6 lg:grid-cols-[2fr_1fr]">
         <div className="space-y-6">
           <Card title="Details">
@@ -92,7 +117,12 @@ export default async function TaskDetailPage({ params, searchParams }: PageProps
                 ["Service", t.clientService?.service.name],
                 ["Client contact", t.client?.contacts[0] ? `${t.client.contacts[0].name} ${t.client.contacts[0].mobile ?? ""}` : null],
                 ["Timeline", `${formatDateTime(t.startAt)} → ${formatDateTime(t.dueAt)}`],
-                ["Assigned to", t.assignments.map((a) => person(a.employee)).join(", ") || "Unassigned"],
+                ["Assigned to", t.assignments.length ? (
+                  <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    {t.assignments.map((a) => <span key={a.employee.id} className="inline-flex items-center gap-1">{person(a.employee)} <PBadge n={rankOf(a.employee.id)} who={a.employee.firstName} /></span>)}
+                    {orderFor && open && <Link href={`/app/tasks?scope=order&person=${orderFor}`} className="text-xs font-medium text-brand-700 hover:underline">Change order of work</Link>}
+                  </span>
+                ) : "Unassigned"],
                 ["Maker", `${person(t.maker)} · ${humanize(t.makerStatus)}`],
                 ["Checker", `${person(t.checker)} · ${humanize(t.checkerStatus)}`],
                 ...(t.reviewer ? [["Final reviewer (HOD)", person(t.reviewer)] as [string, string]] : []),
@@ -215,6 +245,33 @@ export default async function TaskDetailPage({ params, searchParams }: PageProps
               </>
             )}
           </Card>
+          {canEscalate && (
+            <div id="escalate" className="scroll-mt-20">
+              <Card title="Can't do this task?">
+                {mineWaiting ? (
+                  <div className="space-y-2 text-sm">
+                    <p>Sent {formatDateTime(mineWaiting.createdAt)} to <strong>{mineWaiting.sentTo?.name ?? "your Team Lead"}</strong>; waiting for a decision.</p>
+                    <p className="rounded-md bg-subtle px-3 py-2">{mineWaiting.reason}</p>
+                    <ActionButton action={withdrawEscalationAction.bind(null, mineWaiting.id)} confirm="Take this back and do the task yourself?">Take it back, I will do it</ActionButton>
+                  </div>
+                ) : (
+                  <details open={query.escalate === "1"}>
+                    <summary className="cursor-pointer text-sm text-muted">Too much work, on leave, or not your area? Escalate it to {giverName ?? "your Team Lead"} with the reason.</summary>
+                    <div className="mt-3"><EscalateForm action={escalateTaskAction.bind(null, t.id)} people={colleagues.filter((p) => p.value !== me)} to={giverName ?? "your Team Lead"} /></div>
+                  </details>
+                )}
+              </Card>
+            </div>
+          )}
+          {escalations.some((e) => e.status !== "PENDING") && (
+            <Card title="Earlier escalations">
+              <ul className="space-y-2 text-sm">
+                {escalations.filter((e) => e.status !== "PENDING").map((e) => (
+                  <li key={e.id}><Badge tone={e.status === "KEPT" ? "warn" : e.status === "WITHDRAWN" ? "neutral" : "ok"}>{ESCALATION_STATUS[e.status as EscalationStatus]}</Badge> <span className="text-muted">{person(e.employee)} · {formatDateTime(e.createdAt)}</span><p className="mt-0.5">{e.reason}</p>{e.decisionNote && <p className="text-xs text-muted">{e.decidedBy?.name ? `${e.decidedBy.name}: ` : ""}{e.decisionNote}</p>}</li>
+                ))}
+              </ul>
+            </Card>
+          )}
           {t.reviews.length > 0 && (
             <Card title="Checker reviews">
               <ul className="space-y-2 text-sm">

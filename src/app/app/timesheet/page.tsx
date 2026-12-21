@@ -1,3 +1,5 @@
+import { MiddayTab } from "./midday-tab";
+import { travelByDay } from "@/lib/services/travel";
 import Link from "next/link";
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
@@ -5,7 +7,7 @@ import { timesheetWho } from "@/lib/services/worklog";
 import { can } from "@/lib/permissions";
 import { requireCapability } from "@/lib/session";
 import { addDays, dateOnly, formatDate, formatDateTime, isoDateInTz, minutesToHhmm, toIsoDate } from "@/lib/dates";
-import { assessmentYears, isLateReview, isLateSubmission, OVERDUE_HOURS, sessionsText, slaOf, type Sla } from "@/lib/domain/timesheet";
+import { assessmentYears, isLateSubmission, OVERDUE_HOURS, sessionsText, slaOf, type Sla } from "@/lib/domain/timesheet";
 import { timesheetExportHref, timesheetReviewers } from "@/lib/services/timesheet-report";
 import { DeleteButton } from "@/components/delete-dialog";
 import { canDelete } from "@/lib/services/deletions";
@@ -61,30 +63,31 @@ export default async function TimesheetPage({ searchParams }: PageProps<"/app/ti
   // Older tab names are kept so existing links still work.
   const ownPlan = plansApplyTo(ctx);
   const teamLead = can(ctx, "org.manage") || (await reporteeIds(ctx)).length > 0;
-  const LEAD_TABS = ["tracker", "dashboard", "report", "log", "hours", "reviews", "daily", "mine", "plan", "team-plans"];
+  const LEAD_TABS = ["tracker", "dashboard", "report", "log", "hours", "reviews", "daily", "mine", "plan", "team-plans", "midday"];
   // A Team Lead without the "see the team's timesheets" right still sees the daily log of their line
   // (client feedback, 26 Nov 2026).
-  const STAFF_TABS = ["plan", "daily", "mine", ...(teamLead ? ["team-plans", "log"] : [])];
+  const STAFF_TABS = ["plan", "daily", "mine", ...(teamLead ? ["team-plans", "midday", "log"] : [])];
   // The Day Report repeated the Daily Log and the EOD report (S.No. 193): its links open those.
   const legacy: Record<string, string> = { collective: "log", pending: "reviews", day: "daily" };
   const requested = typeof sp.tab === "string" ? (legacy[sp.tab] ?? sp.tab) : "";
   const tab = viewAll
-    ? (LEAD_TABS.includes(requested) && (ctx.employee || !["daily", "mine", "plan"].includes(requested)) && (requested !== "team-plans" || teamLead) ? requested : teamLead ? "team-plans" : "log")
+    ? (LEAD_TABS.includes(requested) && (ctx.employee || !["daily", "mine", "plan"].includes(requested)) && (!["team-plans", "midday"].includes(requested) || teamLead) ? requested : "dashboard")
     : (STAFF_TABS.includes(requested) ? requested : ownPlan ? "plan" : "daily");
 
   return (
     <>
       <PageHeader icon={<Clock />}
         title="Timesheet"
-        description={tab === "plan" ? "Your morning plan (by 10:30) and your EOD report — the timesheet the office rules ask for every working day." : tab === "team-plans" ? "Your team's morning plans and EOD reports: approve or edit plans, and escalate a missing EOD the next day." : viewAll ? "Accounting Workflow Tracker: work given to the team, what they log against it, and what is pending with clients." : "Your Team Daily Work Log: record each piece of work and what is pending."}
+        description={tab === "plan" ? "Your morning plan (by 10:30) and your EOD report — the timesheet the office rules ask for every working day." : tab === "midday" ? "After lunch: what your team was given and did in the first half of the day. Say if each person is on track." : tab === "team-plans" ? "Your team's morning plans and EOD reports: approve or edit plans, and escalate a missing EOD the next day." : viewAll ? "Accounting Workflow Tracker: work given to the team, what they log against it, and what is pending with clients." : "Your Team Daily Work Log: record each piece of work and what is pending."}
         actions={viewAll && (tab === "log" || tab === "hours") && <DownloadButton href={timesheetExportHref({ from: typeof sp.from === "string" ? sp.from : undefined, to: typeof sp.to === "string" ? sp.to : undefined, date, employeeId, clientId, tab: tab === "hours" ? "dashboard" : "tracker" })}>Export to Excel</DownloadButton>}
       />
       <TabNav
         current={tab === "reviews" ? "log" : tab}
         tabs={viewAll ? [
-          ...(teamLead ? [{ key: "team-plans", label: "Team plans & EOD", href: "/app/timesheet?tab=team-plans" }] : []),
-          ...(ownPlan ? [{ key: "plan", label: "My plan & EOD", href: "/app/timesheet?tab=plan" }] : []),
           { key: "dashboard", label: "Dashboard", href: "/app/timesheet?tab=dashboard" },
+          ...(teamLead ? [{ key: "team-plans", label: "Team plans & EOD", href: "/app/timesheet?tab=team-plans" }] : []),
+          ...(teamLead ? [{ key: "midday", label: "Post-lunch review", href: "/app/timesheet?tab=midday" }] : []),
+          ...(ownPlan ? [{ key: "plan", label: "My plan & EOD", href: "/app/timesheet?tab=plan" }] : []),
           { key: "report", label: "Client Pending Report", href: "/app/timesheet?tab=report" },
           { key: "log", label: "Team daily log", href: "/app/timesheet?tab=log" },
           { key: "hours", label: "Hours & reviews", href: "/app/timesheet?tab=hours" },
@@ -92,6 +95,7 @@ export default async function TimesheetPage({ searchParams }: PageProps<"/app/ti
         ] : [
           ...(ownPlan ? [{ key: "plan", label: "Plan & EOD report", href: "/app/timesheet?tab=plan" }] : []),
           ...(teamLead ? [{ key: "team-plans", label: "Team plans & EOD", href: "/app/timesheet?tab=team-plans" }] : []),
+          ...(teamLead ? [{ key: "midday", label: "Post-lunch review", href: "/app/timesheet?tab=midday" }] : []),
           ...(teamLead ? [{ key: "log", label: "Team daily log", href: "/app/timesheet?tab=log" }] : []),
           { key: "daily", label: "Daily Log", href: `/app/timesheet?tab=daily&date=${date}` },
           { key: "mine", label: "Pending Tracker", href: "/app/timesheet?tab=mine" },
@@ -99,6 +103,7 @@ export default async function TimesheetPage({ searchParams }: PageProps<"/app/ti
       />
       {tab === "plan" && <MyPlanTab ctx={ctx} sp={sp} />}
       {tab === "team-plans" && <TeamPlansTab ctx={ctx} sp={sp} />}
+      {tab === "midday" && <MiddayTab ctx={ctx} sp={sp} />}
       {tab === "daily" && <Daily />}
       {tab === "mine" && <MyPendingTab ctx={ctx} sp={sp} viewAll={viewAll} />}
       {tab === "tracker" && <TrackerTab ctx={ctx} sp={sp} />}
@@ -130,11 +135,12 @@ export default async function TimesheetPage({ searchParams }: PageProps<"/app/ti
     for (const e of entries) if (e.clientId) loggedFor.set(e.clientId, (loggedFor.get(e.clientId) ?? 0) + (e.approxMinutes ?? 0));
     const total = entries.reduce((s, e) => s + (e.approxMinutes ?? 0), 0);
     // Available vs utilised (client, 8 Dec 2026): the working day by today's attendance, and what is logged.
-    const [dayRec, dayPolicy] = await Promise.all([
+    const [dayRec, dayPolicy, dayTravel] = await Promise.all([
       prisma.attendanceRecord.findFirst({ where: { employeeId: ctx.employee.id, attendanceDate: dateOnly(date) }, select: { status: true } }),
       getPolicy(ctx.organization.id),
+      travelByDay(ctx.organization, date, date, [ctx.employee.id]).then((m) => [...m.values()][0]?.minutes ?? 0),
     ]);
-    const myHours = utilisation(availableFor(dayRec?.status ?? "PRESENT", dayPolicy.row.requiredMinutes || 540), total);
+    const myHours = utilisation(availableFor(dayRec?.status ?? "PRESENT", dayPolicy.row.requiredMinutes || 540), total, dayTravel);
     const overdue = (xs: { dueBy: Date | null; status: string }[]) => xs.filter((p) => dueStateOf(p.dueBy, p.status, todayDate) === "OVERDUE").length;
     const dayHref = (d: string) => `/app/timesheet?tab=daily&date=${d}`;
     // "Log work on this" from the work given in the tracker fills the form with the line's columns.
@@ -159,7 +165,7 @@ export default async function TimesheetPage({ searchParams }: PageProps<"/app/ti
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
           <Stat label="Available hours" value={minutesToHhmm(myHours.available)} hint={dayRec?.status === "HALF_DAY" ? "Half day" : "Working day"} />
           <Stat label="Utilised hours" value={minutesToHhmm(myHours.utilised)} hint={`${entries.length} ${entries.length === 1 ? "entry" : "entries"} · ${myHours.percent}%`} tone={myHours.utilised ? "info" : "neutral"} />
-          <Stat label={myHours.over ? "Over the day by" : "Unutilised hours"} value={minutesToHhmm(myHours.over || myHours.remaining)} tone={myHours.over ? "info" : myHours.remaining ? "warn" : "ok"} />
+          <Stat label={myHours.over ? "Over the day by" : "Unutilised hours"} value={minutesToHhmm(myHours.over || myHours.remaining)} hint={myHours.travel ? `Without ${minutesToHhmm(myHours.travel)} of travel between clients` : undefined} tone={myHours.over ? "info" : myHours.remaining ? "warn" : "ok"} />
           <Stat label="Open with CLIENT" value={points.client.length} tone={points.client.length ? "warn" : "neutral"} href="/app/timesheet?tab=mine" />
           <Stat label="Open with ME" value={points.team.length} tone={points.team.length ? "info" : "neutral"} href="/app/timesheet?tab=mine" />
           <Stat label="OVERDUE with CLIENT" href="/app/timesheet?tab=mine" value={overdue(points.client)} tone={overdue(points.client) ? "danger" : "neutral"} />
@@ -321,7 +327,6 @@ export default async function TimesheetPage({ searchParams }: PageProps<"/app/ti
     });
     const now = new Date();
     const reviewers = await timesheetReviewers(ctx.organization.id, entries);
-    const penalty = (await prisma.organization.findUniqueOrThrow({ where: { id: ctx.organization.id }, select: { timesheetPenaltyRupees: true } })).timesheetPenaltyRupees;
     const mayDelete = canDelete(ctx, "timesheet");
     const exScope = await exceptionScope(ctx);
     return (
@@ -335,7 +340,7 @@ export default async function TimesheetPage({ searchParams }: PageProps<"/app/ti
         {entries.length === 0 ? <EmptyState kind="calendar" title="No entries for this period" /> : (
           <ReviewForm action={reviewTimesheetAction}>
             <Table minWidth={1640}>
-              <thead><tr>{canReview && <Th><span className="sr-only">Select</span></Th>}<Th>Date</Th><Th>Team member</Th><Th>Client</Th><Th>Resource type</Th><Th>Nature of work</Th><Th>AY</Th><Th>Location</Th><Th>Period</Th><Th>Start – end</Th><Th>Description</Th><Th>Submitted on</Th><Th>Reviewer (auto)</Th><Th>Review status</Th><Th>Reviewed by</Th><Th>SLA</Th><Th>Escalate to</Th><Th>Logged after the day</Th><Th>Late review</Th>{mayDelete && <Th />}</tr></thead>
+              <thead><tr>{canReview && <Th><span className="sr-only">Select</span></Th>}<Th>Date</Th><Th>Team member</Th><Th>Client</Th><Th>Resource type</Th><Th>Nature of work</Th><Th>AY</Th><Th>Location</Th><Th>Period</Th><Th>Start – end</Th><Th>Description</Th><Th>Submitted on</Th><Th>Reviewer (auto)</Th><Th>Review status</Th><Th>Reviewed by</Th><Th>SLA</Th><Th>Escalate to</Th><Th>Logged after the day</Th>{mayDelete && <Th />}</tr></thead>
               <tbody>
                 {entries.map((e) => (
                   <tr key={e.id}>
@@ -357,7 +362,6 @@ export default async function TimesheetPage({ searchParams }: PageProps<"/app/ti
                     <Td><SlaBadge sla={slaOf({ submittedAt: e.createdAt, status: e.status }, now)} /></Td>
                     <Td className="text-xs">{reviewers.get(e.id)?.escalateTo ?? "Not mapped"}</Td>
                     <Td className="text-xs">{isLateSubmission(isoDateInTz(e.createdAt, tz), toIsoDate(e.workDate)) ? <Badge tone="warn">Yes</Badge> : "—"}</Td>
-                    <Td className="text-xs">{isLateReview({ submittedAt: e.createdAt, reviewedAt: e.reviewedAt, status: e.status }, now) ? <Link href={penaltiesHref({ from, to, kind: "REVIEW" })} title="See every late review"><Badge tone="danger">{inr(penalty)}</Badge></Link> : "—"}</Td>
                     {mayDelete && <Td><DeleteButton entity="timesheet" id={e.id} variant="ghost" /></Td>}
                   </tr>
                 ))}
@@ -383,11 +387,11 @@ export default async function TimesheetPage({ searchParams }: PageProps<"/app/ti
     return (
       <Card title={`Hours: available, utilised & unutilised (${rows.length} ${multiDay ? "person-days" : rows.length === 1 ? "person" : "people"})`} padded={false}>
         <p className="border-b border-line px-4 py-2 text-xs text-muted">
-          Each person has {minutesToHhmm(dayMinutes)} available on a day marked present (half on a half day); utilised = time logged in the timesheet that day.
-          Total: <strong className="text-ink">{minutesToHhmm(t.available)}</strong> available · <strong className="text-ink">{minutesToHhmm(t.utilised)}</strong> utilised · <strong className="text-ink">{minutesToHhmm(t.remaining)}</strong> unutilised.
+          Each person has {minutesToHhmm(dayMinutes)} available on a day marked present (half on a half day); utilised = time logged in the timesheet that day; travel = moving between clients, so it is not counted as unutilised.
+          Total: <strong className="text-ink">{minutesToHhmm(t.available)}</strong> available · <strong className="text-ink">{minutesToHhmm(t.utilised)}</strong> utilised · <strong className="text-ink">{minutesToHhmm(t.travel)}</strong> travel · <strong className="text-ink">{minutesToHhmm(t.remaining)}</strong> unutilised.
         </p>
         <Table minWidth={760}>
-          <thead><tr>{multiDay && <Th>Date</Th>}<Th>Team member</Th><Th>Attendance</Th><Th>Available</Th><Th>Utilised</Th><Th>Unutilised</Th><Th>Entries</Th><Th>Use</Th></tr></thead>
+          <thead><tr>{multiDay && <Th>Date</Th>}<Th>Team member</Th><Th>Attendance</Th><Th>Available</Th><Th>Utilised</Th><Th>Travel</Th><Th>Unutilised</Th><Th>Entries</Th><Th>Use</Th></tr></thead>
           <tbody>
             {rows.map((r) => (
               <tr key={`${r.employeeId}|${r.date}`}>
@@ -396,6 +400,7 @@ export default async function TimesheetPage({ searchParams }: PageProps<"/app/ti
                 <Td className="text-xs">{r.attendance === "PRESENT" ? "Present" : r.attendance === "HALF_DAY" ? "Half day" : <span className="text-muted">Not marked present</span>}</Td>
                 <Td className="tabular-nums">{minutesToHhmm(r.available)}</Td>
                 <Td className="tabular-nums font-medium">{minutesToHhmm(r.utilised)}</Td>
+                <Td className="tabular-nums">{r.travel ? minutesToHhmm(r.travel) : "—"}</Td>
                 <Td className="tabular-nums">{r.over ? <Badge tone="info">+{minutesToHhmm(r.over)} over</Badge> : r.remaining ? <span className={r.remaining >= r.available / 2 ? "font-medium text-danger" : "text-warn"}>{minutesToHhmm(r.remaining)}</span> : <Badge tone="ok">Full</Badge>}</Td>
                 <Td className="tabular-nums">{r.entries}</Td>
                 <Td><div className="flex items-center gap-2">{bar(r)}<span className="text-xs text-muted">{r.percent}%</span></div></Td>
@@ -570,25 +575,23 @@ export default async function TimesheetPage({ searchParams }: PageProps<"/app/ti
     const byPlace = sumBy((e) => e.placeOfWork ?? "Not given");
     const byYear = sumBy((e) => e.assessmentYear ?? "Not given");
     const byResource = sumBy((e) => e.resourceType ?? "Not given");
-    const penalty = (await prisma.organization.findUniqueOrThrow({ where: { id: ctx.organization.id }, select: { timesheetPenaltyRupees: true } })).timesheetPenaltyRupees;
     // Office rule 2: ₹100 per EOD report not filed by the next day's reporting time, ₹200 to a Team Lead who did not escalate it.
     const [policy, fines] = await Promise.all([getPolicy(ctx.organization.id), penaltyRows(ctx, { from, to, employees: employeeId ? [employeeId] : [] })]);
     const eodMissed = new Map<string, number>();
     const leadMissed = new Map<string, number>();
-    for (const f of fines) if (f.employeeId && f.kind !== "REVIEW") {
+    for (const f of fines) if (f.employeeId) {
       const m = f.kind === "EOD" ? eodMissed : leadMissed;
       m.set(f.employeeId, (m.get(f.employeeId) ?? 0) + 1);
     }
     const eodTotal = fines.filter((f) => f.kind === "EOD").length;
     const leadTotal = fines.filter((f) => f.kind === "LEAD").length;
-    const lateReviews = fines.filter((f) => f.kind === "REVIEW").length;
-    const fineHref = (kind?: "EOD" | "LEAD" | "REVIEW", employee = employeeId) => penaltiesHref({ from, to, employee: employee || undefined, kind });
+    const fineHref = (kind?: "EOD" | "LEAD", employee = employeeId) => penaltiesHref({ from, to, employee: employee || undefined, kind });
 
-    // Reviewer performance: entries reviewed by each person, what is still with them, and late reviews.
+    // Reviewer performance: entries reviewed by each person, and what is still with them.
     const assigned = await timesheetReviewers(ctx.organization.id, entries);
-    const perReviewer = new Map<string, { reviewed: number; pending: number; overdue: number; lateReviews: number }>();
+    const perReviewer = new Map<string, { reviewed: number; pending: number; overdue: number }>();
     const reviewerRow = (name: string) => {
-      if (!perReviewer.has(name)) perReviewer.set(name, { reviewed: 0, pending: 0, overdue: 0, lateReviews: 0 });
+      if (!perReviewer.has(name)) perReviewer.set(name, { reviewed: 0, pending: 0, overdue: 0 });
       return perReviewer.get(name)!;
     };
     for (const e of entries) {
@@ -596,11 +599,9 @@ export default async function TimesheetPage({ searchParams }: PageProps<"/app/ti
       if (e.status === "SUBMITTED") {
         const row = reviewerRow(responsible);
         row.pending++;
-        if (slaOf({ submittedAt: e.createdAt, status: e.status }, now) === "OVERDUE") { row.overdue++; row.lateReviews++; }
+        if (slaOf({ submittedAt: e.createdAt, status: e.status }, now) === "OVERDUE") row.overdue++;
       } else if (e.reviewedBy) {
-        const row = reviewerRow(e.reviewedBy.name);
-        row.reviewed++;
-        if (isLateReview({ submittedAt: e.createdAt, reviewedAt: e.reviewedAt, status: e.status }, now)) row.lateReviews++;
+        reviewerRow(e.reviewedBy.name).reviewed++;
       }
     }
     const reviewerStats = [...perReviewer.entries()].map(([name, r]) => ({ name, ...r })).sort((a, b) => b.overdue - a.overdue || b.reviewed - a.reviewed);
@@ -640,11 +641,10 @@ export default async function TimesheetPage({ searchParams }: PageProps<"/app/ti
           <Stat label="EOD reports not filed" value={eodTotal} hint="Within 1 h of the next morning's mark-in" icon={<CircleAlert />} tone={eodTotal ? "danger" : "neutral"} href={fineHref("EOD")} />
         </div>
         <Card title="Penalty summary" icon={<IndianRupee />}>
-          <p className="mb-3 text-xs text-muted">Office rules: {inr(policy.row.eodPenaltyRupees)} for each EOD report (timesheet) not filed by the next day&apos;s reporting time, and {inr(policy.row.leadPenaltyRupees)} to the Team Lead who did not escalate it that day. These are deducted in Payroll. A late review means a timesheet entry its reviewer did not check within {OVERDUE_HOURS} hours ({inr(penalty)} each in SSDA&apos;s Team Timesheet workbook); it is shown for information and not deducted. Click a figure to see who, when and why.</p>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+          <p className="mb-3 text-xs text-muted">Office rules: {inr(policy.row.eodPenaltyRupees)} for each EOD report (timesheet) not filed by the next day&apos;s reporting time, and {inr(policy.row.leadPenaltyRupees)} to the Team Lead who did not escalate it that day. These are deducted in Payroll. Click a figure to see who, when and why.</p>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <Stat label="EOD not filed" value={inr(eodTotal * policy.row.eodPenaltyRupees)} hint={`${eodTotal} day(s)`} tone={eodTotal ? "danger" : "neutral"} href={fineHref("EOD")} />
             <Stat label="Team Leads not escalating" value={inr(leadTotal * policy.row.leadPenaltyRupees)} hint={`${leadTotal} case(s)`} tone={leadTotal ? "danger" : "neutral"} href={fineHref("LEAD")} />
-            <Stat label="Late timesheet review" value={inr(lateReviews * penalty)} hint={`${lateReviews} not reviewed within ${OVERDUE_HOURS} h · for information`} tone={lateReviews ? "warn" : "neutral"} href={fineHref("REVIEW")} />
             <Stat label="Fines deducted in Payroll" value={inr(eodTotal * policy.row.eodPenaltyRupees + leadTotal * policy.row.leadPenaltyRupees)} hint="All penalties, person by person" href={fineHref()} />
           </div>
         </Card>
@@ -683,7 +683,7 @@ export default async function TimesheetPage({ searchParams }: PageProps<"/app/ti
         <Card title="Reviewer performance" padded={false}>
           {reviewerStats.length === 0 ? <p className="p-4 text-sm text-muted">No reviews in this period.</p> : (
             <Table minWidth={680}>
-              <thead><tr><Th>Reviewer</Th><Th>Entries reviewed</Th><Th>Still pending</Th><Th>Currently overdue</Th><Th>Late reviews</Th><Th>Penalty</Th></tr></thead>
+              <thead><tr><Th>Reviewer</Th><Th>Entries reviewed</Th><Th>Still pending</Th><Th>Currently overdue</Th></tr></thead>
               <tbody>
                 {reviewerStats.map((r) => (
                   <tr key={r.name}>
@@ -691,8 +691,6 @@ export default async function TimesheetPage({ searchParams }: PageProps<"/app/ti
                     <Td>{r.reviewed}</Td>
                     <Td>{r.pending}</Td>
                     <Td>{r.overdue ? <Badge tone="danger">{r.overdue}</Badge> : 0}</Td>
-                    <Td>{r.lateReviews ? <Link href={fineHref("REVIEW", "")} className="text-brand-700 hover:underline">{r.lateReviews}</Link> : 0}</Td>
-                    <Td>{r.lateReviews ? inr(r.lateReviews * penalty) : "—"}</Td>
                   </tr>
                 ))}
               </tbody>
