@@ -91,7 +91,7 @@ export default async function EmployeeDetailPage({ params, searchParams }: PageP
           current={tab}
           tabs={[
             { key: "profile", label: "Profile & approval", href: `/app/employees/${e.id}` },
-            { key: "edit", label: "Edit details", href: `/app/employees/${e.id}?tab=edit` },
+            ...(ctx.viewOnly ? [] : [{ key: "edit", label: "Edit details", href: `/app/employees/${e.id}?tab=edit` }]),
             { key: "letters", label: "Letters & memos", href: `/app/employees/${e.id}?tab=letters` },
           ]}
         />
