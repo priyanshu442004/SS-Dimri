@@ -125,7 +125,7 @@ export async function RequestsTab({ ctx }: { ctx: AppContext }) {
 
       <div className="min-w-0 space-y-6">
         <Card title="My requests (last 45 days)">
-          <div className="mb-3 flex flex-wrap gap-2 text-xs">
+          <div hidden={ctx.viewOnly} className={ctx.viewOnly ? "hidden" : "mb-3 flex flex-wrap gap-2 text-xs"}>
             <Link href="/app/attendance?tab=requests" className="rounded-md border border-line px-2 py-1 font-medium hover:bg-subtle">+ Late / half day, leave early, overtime, weekly off, Sunday work</Link>
             <Link href="/app/attendance?tab=leave" className="rounded-md border border-line px-2 py-1 font-medium hover:bg-subtle">+ Leave</Link>
             <Link href="/app/payroll?tab=conveyance" className="rounded-md border border-line px-2 py-1 font-medium hover:bg-subtle">+ Conveyance</Link>
