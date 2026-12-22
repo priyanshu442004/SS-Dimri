@@ -21,28 +21,43 @@ import { navFor } from "./nav";
 import { AppShell } from "./shell";
 import { exceptionScope } from "@/lib/services/exception-reports";
 
+/** Last time each firm's due reminders were turned into notifications by a page load (per server process). */
+const remindersRunAt = new Map<string, number>();
+const REMINDER_INTERVAL_MS = 20_000;
+function remindersDue(orgId: string) {
+  const now = Date.now();
+  if (now - (remindersRunAt.get(orgId) ?? 0) <= REMINDER_INTERVAL_MS) return false;
+  remindersRunAt.set(orgId, now);
+  return true;
+}
+
 export default async function AppLayout({ children }: LayoutProps<"/app">) {
   const ctx = await requireContext();
-  // Turn due task reminders into notifications (no scheduler needed).
-  await deliverDueReminders(ctx.organization.id).catch(() => undefined);
-  const unread = await prisma.notification.count({ where: { userId: ctx.user.id, organizationId: ctx.organization.id, readAt: null } });
+  // Turn due task reminders into notifications (no scheduler needed). After the page is sent and at most every
+  // 20 s per firm: it took 3+ database round trips (~42 ms each) before every page could start (22 Dec 2026).
+  const orgId = ctx.organization.id;
+  if (remindersDue(orgId)) {
+    after(() => deliverDueReminders(orgId).then(() => undefined, () => undefined));
+  }
   const awaiting = isAwaitingApproval(ctx);
   // Careers: any page load also reads candidates' replies (at most once a minute, after the page is sent).
   after(() => syncCareersMailbox({ minIntervalSeconds: 60 }).then(() => undefined, () => undefined));
   // Compliance tasks whose date has come: also without the cron (at most once a minute, after the page is sent).
-  after(() => generateIfDue(ctx.organization.id, 60).then(() => undefined, () => undefined));
-  const badges: Record<string, number> = awaiting ? {} : await navBadges(ctx);
-  const bills = !awaiting && ctx.role !== "CLIENT" && (await hasBillAccess(ctx).catch(() => false));
-  if (bills && ctx.employee) {
-    const mine = await myBillsToday(ctx).catch(() => ({ toPay: [], toVerify: [] }));
-    badges["/app/trackers"] = mine.toPay.length + mine.toVerify.length;
-  }
+  after(() => generateIfDue(orgId, 60).then(() => undefined, () => undefined));
 
-  // Exception reports in the menu for Team Leads and administrators (8 Dec 2026).
-  const lead = !awaiting && ctx.role !== "CLIENT" && !!(await exceptionScope(ctx).catch(() => null));
-
-  // Administrators get a birthday pop-up once a day when someone's birthday is today (client, 4 Dec 2026).
-  const birthdays = !awaiting && !ctx.viewOnly && can(ctx, "org.manage") ? await birthdaysToday(ctx).catch(() => []) : [];
+  // Everything the menu needs, read at the same time rather than one after another (each read is a round trip).
+  const staffSide = !awaiting && ctx.role !== "CLIENT";
+  const [unread, badges, bills, mine, lead, birthdays] = await Promise.all([
+    prisma.notification.count({ where: { userId: ctx.user.id, organizationId: orgId, readAt: null } }),
+    awaiting ? ({} as Record<string, number>) : navBadges(ctx),
+    staffSide ? hasBillAccess(ctx).catch(() => false) : false,
+    staffSide && ctx.employee ? myBillsToday(ctx).catch(() => ({ toPay: [], toVerify: [] })) : null,
+    // Exception reports in the menu for Team Leads and administrators (8 Dec 2026).
+    staffSide ? exceptionScope(ctx).then((s) => !!s, () => false) : false,
+    // Administrators get a birthday pop-up once a day when someone's birthday is today (client, 4 Dec 2026).
+    !awaiting && !ctx.viewOnly && can(ctx, "org.manage") ? birthdaysToday(ctx).catch(() => []) : [],
+  ]);
+  if (bills && mine) badges["/app/trackers"] = mine.toPay.length + mine.toVerify.length;
 
   return (
     <AppShell

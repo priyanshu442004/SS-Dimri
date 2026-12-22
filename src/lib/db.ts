@@ -42,7 +42,10 @@ function withProperNames(client: PrismaClient): PrismaClient {
 
 function createPrismaClient() {
   applyLocalNeonProxy();
-  const adapter = new PrismaNeon({ connectionString: serverEnv().DATABASE_URL });
+  // The database is in Singapore and the server in Bangalore: a query costs ~42 ms, opening a connection
+  // ~200-270 ms (measured 22 Dec 2026). The pool's default closed idle connections after 10 s, so most page
+  // loads paid to reopen them; keep them for 10 minutes, and allow more at once for the parallel page queries.
+  const adapter = new PrismaNeon({ connectionString: serverEnv().DATABASE_URL, max: 20, idleTimeoutMillis: 600_000 });
   return withProperNames(new PrismaClient({
     adapter,
     // Some transactions hash a password or touch many rows: 5 s (Prisma's default) is too tight on a busy server.

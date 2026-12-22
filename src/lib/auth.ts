@@ -41,6 +41,8 @@ export const auth = betterAuth({
     database: {
       // Primary keys are PostgreSQL uuid columns.
       generateId: "uuid",
+      // Session + user in one query (Prisma relationJoins) instead of two: every request checks the session.
+      joins: true,
     },
   },
   // Staff log in with the ID the admin created for them ("Create ID & Pass").
