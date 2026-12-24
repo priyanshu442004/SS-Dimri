@@ -316,6 +316,7 @@ test("196 · a client's compliance joins the morning plan of everyone on its tea
   await expect(pages.ravi.getByRole("heading", { name: t.title }).first()).toBeVisible();
   // Finished from the task page by the maker: the line is Done for all three.
   await pages.sita.goto(`/app/tasks/${t.id}`);
+  await expect(pages.sita.getByRole("heading", { name: t.title }).first()).toBeVisible(); // the page, not its loading picture
   const start = pages.sita.getByRole("button", { name: /^Start/ });
   if (await start.first().isVisible().catch(() => false)) { await start.first().click(); await pages.sita.waitForTimeout(4000); }
   await shot(pages.sita, "12-task");
@@ -342,7 +343,7 @@ test("197 · EOD 'Pending with: Client' and a task waiting for the client fill t
     const li = s.locator("li").filter({ has: s.locator(`input[value="${item}"]`) }).last();
     await li.getByText("Pending", { exact: true }).first().click();
     await li.getByLabel(/^Pending with/).selectOption({ label: "Client" });
-    await li.getByLabel("Reason it is not done").fill("Client to send November statement");
+    await li.getByPlaceholder(/waiting for bank statement/).fill("Client to send November statement");
     const others = s.locator("li").filter({ has: s.locator("fieldset") });
     for (let i = 0; i < await others.count(); i++) {
       const o = others.nth(i);
