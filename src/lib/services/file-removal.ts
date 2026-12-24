@@ -50,6 +50,7 @@ export async function deleteStoredFile(ctx: AppContext, fileId: string): Promise
     await tx.clientReport.updateMany({ where: { exportFileId: f.id }, data: { exportFileId: null } });
     await tx.followUp.updateMany({ where: { fileId: f.id }, data: { fileId: null } });
     await tx.conveyanceClaim.updateMany({ where: { billFileId: f.id }, data: { billFileId: null } });
+    await tx.clientDue.updateMany({ where: { invoiceFileId: f.id }, data: { invoiceFileId: null } });
     // Rows that exist only to hold the file.
     await tx.clientDocument.deleteMany({ where: { fileId: f.id } });
     await tx.employeeDocument.deleteMany({ where: { fileId: f.id } });

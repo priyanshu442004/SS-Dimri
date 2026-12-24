@@ -202,6 +202,8 @@ export async function sweepAllFirms() {
     // Office rules: absent at the cut-off, then the morning-plan / EOD flags to Team Leads.
     absent += (await sweepAutoAbsent(o.id, o.timezone).catch((e) => (console.error("auto-absent failed", e instanceof Error ? e.message : e), { marked: 0 }))).marked;
     flags += await sweepPlanFlags(o.id, o.timezone).then((r) => r.plans + r.eods, (e) => (console.error("plan flags failed", e instanceof Error ? e.message : e), 0));
+    // The two plan checks of the day, 10:00 and 2 pm: reminders to the member and the Team Lead (23 Dec 2026).
+    await import("./plan-checks").then((m) => m.sweepPlanChecks(o.id, o.timezone)).catch((e) => console.error("plan checks failed", e instanceof Error ? e.message : e));
     const m = await sweepAttendanceReminders(o.id, { force: true }).catch(() => [] as Mail[]);
     await sendReminderMails(m);
     mails += m.length;
@@ -214,6 +216,8 @@ export async function sweepAllFirms() {
     await import("./utility-bills").then((m) => m.sweepBillReminders(o.id, o.timezone)).catch((e) => console.error("utility bill reminders failed", e instanceof Error ? e.message : e));
     // Yesterday's Exception reports, summed up once a day for administrators and Team Leads (12 Dec 2026).
     await import("./exception-digest").then((m) => m.sendExceptionDigest(o.id, o.timezone)).catch((e) => console.error("exception digest failed", e instanceof Error ? e.message : e));
+    // Debtors (23 Dec 2026): today's follow-ups, missed promises, approved reminders to clients; before the lists are filled.
+    await import("./debtors").then((m) => m.sweepDebtors(o.id, o.timezone)).catch((e) => console.error("debtor sweep failed", e instanceof Error ? e.message : e));
     // To-do lists of everyone at work: new tasks, bills to pay and the last day's unfinished lines (12 Dec 2026).
     await import("./plan-timer").then((m) => m.syncTodosOfFirm(o.id, o.timezone)).catch((e) => console.error("to-do sync failed", e instanceof Error ? e.message : e));
     // Post-lunch review (21 Dec 2026): when lunch ends, once a day, to each Team Lead with people at work (after the lists are filled).

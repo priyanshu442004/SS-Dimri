@@ -8,7 +8,7 @@ import { lineState, REVIEW_LABEL, type LineState, type ReviewOutcome } from "@/l
 import { byRank } from "@/lib/domain/task-order";
 import { middayOpensAt, middayRows, type MiddayRow } from "@/lib/services/midday-review";
 import { reporteeIds } from "@/lib/services/office-rules";
-import { taskRanks } from "@/lib/services/task-order";
+import { rankOfLine, taskRanks } from "@/lib/services/task-order";
 import { ActionButton } from "@/components/action-button";
 import { Badge, Card, EmptyState, Notice, Stat } from "@/components/ui";
 import { PBadge } from "../tasks/p-badge";
@@ -93,7 +93,7 @@ export async function MiddayTab({ ctx, sp }: { ctx: AppContext; sp: SP }) {
 
   function PersonCard({ r }: { r: MiddayRow }) {
     const e = r.person.employee;
-    const items = byRank(sortByPriority(r.person.plan?.items ?? []), (i) => (i.taskId ? ranks.get(`${e.id}|${i.taskId}`) : undefined));
+    const items = byRank(sortByPriority(r.person.plan?.items ?? []), (i) => rankOfLine(ranks, e.id, i));
     const all = r.half.done + r.half.working + r.half.waiting + r.half.open;
     return (
       <Card title={nameOf(e)} actions={r.review ? <Badge tone={r.review.outcome === "ATTENTION" ? "warn" : "ok"}>{REVIEW_LABEL[r.review.outcome as ReviewOutcome]}</Badge> : open ? <Badge tone="info">To review</Badge> : null}>
@@ -102,6 +102,7 @@ export async function MiddayTab({ ctx, sp }: { ctx: AppContext; sp: SP }) {
           {!r.person.plan?.planSubmittedAt && <> · <span className="text-warn">morning plan not sent</span></>}
           {r.escalated > 0 && <> · <Link href="/app/notifications?tab=requests" className="font-medium text-warn hover:underline">{r.escalated} task{r.escalated === 1 ? "" : "s"} escalated</Link></>}
         </p>
+        {r.person.plan?.progressAt ? <p className="mt-1 text-sm text-muted">Own update at {formatTime(r.person.plan.progressAt, tz)}{r.person.plan.progressNote && <>: <span className="text-ink">{r.person.plan.progressNote}</span></>}</p> : null}
         {all === 0 ? <p className="mt-2 text-sm text-muted">No work is listed for the day.</p> : (
           <div className="mt-2 flex h-2 overflow-hidden rounded-full bg-subtle" aria-hidden>
             <span className="bg-ok" style={{ width: `${(r.half.done / all) * 100}%` }} /><span className="bg-info" style={{ width: `${(r.half.working / all) * 100}%` }} /><span className="bg-warn" style={{ width: `${(r.half.waiting / all) * 100}%` }} />
@@ -118,7 +119,7 @@ export async function MiddayTab({ ctx, sp }: { ctx: AppContext; sp: SP }) {
                 <ul className="mt-1.5 space-y-1 pl-1 text-sm">
                   {lines.slice(0, 15).map((l) => (
                     <li key={l.key} className="flex flex-wrap items-baseline gap-x-1.5">
-                      <PBadge n={l.items[0].taskId ? ranks.get(`${e.id}|${l.items[0].taskId}`) : undefined} who={e.firstName} />
+                      <PBadge n={rankOfLine(ranks, e.id, l.items[0])} who={e.firstName} />
                       {l.items.length > 1 ? <span>{l.items[0].task} <span className="text-xs text-muted">· {l.items.length} clients</span></span> : (
                         <span>{l.items[0].taskId ? <Link href={`/app/tasks/${l.items[0].taskId}`} className="hover:underline">{l.items[0].task}</Link> : l.items[0].task} <span className="text-xs text-muted">· {l.items[0].clientName ?? "Internal"}{l.items[0].workedMinutes > 0 && ` · ${minutesToHhmm(l.items[0].workedMinutes)}`}{l.items[0].reason && ` · ${l.items[0].reason}`}</span></span>
                       )}
@@ -139,10 +140,10 @@ export async function MiddayTab({ ctx, sp }: { ctx: AppContext; sp: SP }) {
         {open && r.person.worked && !ctx.viewOnly && (
           <div className="mt-4 space-y-2 border-t border-line pt-3">
             {r.review ? <details><summary className="cursor-pointer text-sm text-brand-700">Change the review</summary><div className="pt-3"><MiddayForm action={saveMiddayAction.bind(null, e.id)} name={e.firstName} again /></div></details> : <MiddayForm action={saveMiddayAction.bind(null, e.id)} name={e.firstName} again={false} />}
-            {can(ctx, "tasks.review") && (
+            {can(ctx, "tasks.use") && (
               <p className="flex flex-wrap gap-x-4 gap-y-1 text-xs font-medium text-brand-700">
                 <Link href={`/app/tasks?scope=order&person=${e.id}`} className="hover:underline">Change order of work</Link>
-                <Link href={`/app/tasks/new?person=${e.id}`} className="hover:underline">Give a task</Link>
+                {can(ctx, "tasks.create") && <Link href={`/app/tasks/new?person=${e.id}`} className="hover:underline">Give a task</Link>}
               </p>
             )}
           </div>

@@ -4,7 +4,8 @@ import { canUseModule } from "@/lib/permissions";
 import { dateOnly, isoDateInTz } from "@/lib/dates";
 import { isUuid, listParam, queryRecord } from "@/lib/list-params";
 import { xlsxResponse } from "@/lib/xlsx";
-import { EOD_EXCEPTION_LABEL, eodExceptions, exceptionScope, locationExceptions, parseExceptionFilters, pendingFor, pendingPlanApprovals } from "@/lib/services/exception-reports";
+import { EOD_EXCEPTION_LABEL, eodExceptions, exceptionScope, locationExceptions, parseExceptionFilters, pendingFor, pendingPlanApprovals, pendingReasons, planCheckExceptions } from "@/lib/services/exception-reports";
+import { CHECK_LABEL } from "@/lib/domain/plan-checks";
 import { mapLink } from "@/lib/domain/geofence";
 import { hoursUtilisation } from "@/lib/services/hours-utilisation";
 
@@ -20,11 +21,25 @@ export async function GET(request: Request) {
   const local = (d: Date | null) => (d ? `${isoDateInTz(d, tz)} ${new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: tz }).format(d)}` : "");
   const firm = ctx.organization.tradeName;
   const period = `${f.from} to ${f.to}`;
+  const reasonSheet = (rows: Awaited<ReturnType<typeof pendingReasons>>) => ({
+    name: "Pending work & reasons", title: `${firm} · Pending and carried-forward work with reasons · ${period}`,
+    rows: [["Date", "Employee", "Team leader", "Team", "Task", "Clients", "Client names", "Status", "Pending with", "Reason"],
+      ...rows.map((r) => [dateOnly(r.date), r.employee, r.teamLeader ?? "", r.department ?? "", r.task, r.clients.length, r.clients.join(", "), r.status === "PENDING" ? "Pending" : "Carried forward", r.pendingWith === "CLIENT" ? "Client" : r.pendingWith === "TEAM" ? "Our team" : "", r.reason])],
+  });
+  const checkSheet = (rows: Awaited<ReturnType<typeof planCheckExceptions>>) => ({
+    name: "Morning & 2 pm updates", title: `${firm} · Morning plan and 2 pm progress update, late or not sent · ${period}`,
+    rows: [["Date", "Employee", "Team leader", "Team", "Morning plan", "Sent at", "2 pm update", "Sent at", "What they wrote"],
+      ...rows.map((r) => [dateOnly(r.date), r.name, r.teamLeader ?? "", r.department ?? "", CHECK_LABEL[r.morning], local(r.planAt), CHECK_LABEL[r.progress], local(r.progressAt), r.note ?? ""])],
+  });
+  if (sp.tab === "reasons") return xlsxResponse(`pending-work-reasons-${f.from}-to-${f.to}.xlsx`, [reasonSheet((await pendingReasons(ctx, scope, f)).filter((r) => sp.later === "1" || !r.notDue))]);
+  if (sp.tab === "checks") return xlsxResponse(`daily-updates-${f.from}-to-${f.to}.xlsx`, [checkSheet(await planCheckExceptions(ctx, scope, f))]);
   // "Exception report" button of Timesheet → Team daily log (client, 8 Dec 2026): every exception in one file.
   if (sp.tab === "all") {
-    const [eod, plans, loc, hours] = await Promise.all([
+    const [eod, plans, loc, hours, allReasons, checks] = await Promise.all([
       eodExceptions(ctx, scope, f), pendingPlanApprovals(ctx, scope, f), locationExceptions(ctx, scope, f), hoursUtilisation(ctx, f.from, f.to, f.employees.length === 1 ? f.employees[0] : undefined),
+      pendingReasons(ctx, scope, f), planCheckExceptions(ctx, scope, f),
     ]);
+    const reasons = allReasons.filter((r) => !r.notDue);
     const inScope = (id: string) => scope === "ALL" || scope.includes(id);
     const unused = hours.rows.filter((r) => r.remaining > 0 && r.available > 0 && inScope(r.employeeId));
     const h = (m: number) => Math.round((m / 60) * 100) / 100;
@@ -36,6 +51,9 @@ export async function GET(request: Request) {
           ["EOD report filed late (after the window)", eod.filter((r) => r.kind === "FILED_LATE").length],
           ["EOD report filed after check-out (within the window)", eod.filter((r) => r.kind === "AFTER_CHECKOUT").length],
           ["EOD report not filed yet (window open)", eod.filter((r) => r.kind === "DUE").length],
+          ["Pending / carried-forward work, with reasons", reasons.length],
+          ["Morning plan not sent or late", checks.filter((r) => r.morning === "MISSING" || r.morning === "LATE").length],
+          ["2 pm progress update not sent or late", checks.filter((r) => r.progress === "MISSING" || r.progress === "LATE").length],
           ["Morning plans waiting for approval", plans.length],
           ["Attendance / client check-in outside the location range", loc.length],
           ["Person-days with unutilised hours", unused.length]],
@@ -45,6 +63,8 @@ export async function GET(request: Request) {
         rows: [["Date", "Employee", "Team leader", "Team", "Exception", "Marked out", "EOD filed", "Due by", "Fine – employee (Rs)", "Fine – Team Lead (Rs)", "Penalty status"],
           ...eod.map((r) => [dateOnly(r.date), r.employee, r.teamLeader ?? "", r.department ?? "", EOD_EXCEPTION_LABEL[r.kind], local(r.markOut), local(r.filedAt), local(r.fileBy), r.personPenalty, r.leadPenalty, r.penaltyStatus])],
       },
+      reasonSheet(reasons),
+      checkSheet(checks),
       {
         name: "Plan approval", title: `${firm} · Morning plans pending approval · ${period}`,
         rows: [["Date", "Employee", "Team", "Approver", "Submitted at", "Pending for", "Tasks", "Reminder sent"],

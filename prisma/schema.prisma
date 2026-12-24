@@ -19,8 +19,8 @@
 // =============================================================================
 
 generator client {
-  provider = "prisma-client"
-  output   = "../src/generated/prisma"
+  provider        = "prisma-client"
+  output          = "../src/generated/prisma"
   // One SQL query (with joins) per findMany/findFirst instead of one more query per relation in include/select.
   // Each round trip to the database costs ~42 ms from the server, so this made every page faster (22 Dec 2026).
   previewFeatures = ["relationJoins"]
@@ -570,6 +570,9 @@ model User {
   taskEscalationsReceived   TaskEscalation[]         @relation("TaskEscalationTo")
   taskEscalationsDecided    TaskEscalation[]         @relation("TaskEscalationDecider")
   middayReviewsGiven        MiddayReview[]
+  duePaymentsEntered        ClientDuePayment[]
+  debtorFollowUps           DebtorFollowUp[]
+  debtorSettingsApproved    DebtorSettings[]
 
   @@map("users")
 }
@@ -795,6 +798,10 @@ model Organization {
   visitTravels           VisitTravel[]
   taskEscalations        TaskEscalation[]
   middayReviews          MiddayReview[]
+  duePayments            ClientDuePayment[]
+  debtors                Debtor[]
+  debtorFollowUps        DebtorFollowUp[]
+  debtorSettings         DebtorSettings?
 
   @@index([pan])
   @@index([gstin])
@@ -953,6 +960,7 @@ model StoredFile {
   conveyanceBill             ConveyanceClaim?            @relation("ConveyanceBill")
   resumeSubmission           ResumeSubmission?           @relation("ResumeFile")
   jobOpeningJd               JobOpening?                 @relation("JobOpeningJd")
+  clientDueInvoice           ClientDue?                  @relation("ClientDueInvoice")
 
   @@index([organizationId])
   @@map("stored_files")
@@ -1088,6 +1096,7 @@ model Client {
   compliances                ClientCompliance[]
   trackerLines               TrackerLine[]
   visitTravels               VisitTravel[]
+  debtor                     Debtor?
 
   @@unique([organizationId, clientCode])
   @@index([organizationId, status])
@@ -1517,6 +1526,7 @@ model Employee {
   taskEscalations          TaskEscalation[] @relation("TaskEscalationBy")
   taskEscalationsSuggested TaskEscalation[] @relation("TaskEscalationSuggested")
   middayReviews            MiddayReview[]
+  debtorsOwned             Debtor[]         @relation("DebtorOwner")
 
   @@unique([organizationId, temporaryEmployeeCode])
   @@unique([organizationId, permanentEmployeeCode])
@@ -2475,9 +2485,122 @@ model ClientDue {
   createdBy     User?          @relation(fields: [createdById], references: [id], onDelete: SetNull)
   followUps     FollowUp[]
 
+  /// Debtors (tracker S.No. 206): `amount` is the invoice amount and `referenceNumber` the invoice no. Received and
+  /// TDS are the sums of the payments; balance = amount - received - TDS.
+  invoiceDate    DateTime?          @map("invoice_date") @db.Date
+  receivedAmount Decimal            @default(0) @map("received_amount") @db.Decimal(14, 2)
+  tdsAmount      Decimal            @default(0) @map("tds_amount") @db.Decimal(14, 2)
+  /// Copy of the invoice, sent with payment reminders.
+  invoiceFileId  String?            @unique @map("invoice_file_id") @db.Uuid
+  invoiceFile    StoredFile?        @relation("ClientDueInvoice", fields: [invoiceFileId], references: [id], onDelete: SetNull)
+  payments       ClientDuePayment[]
+
   @@index([clientId, status])
   @@index([organizationId, status, dueDate])
   @@map("client_dues")
+}
+
+/// Money received against one invoice (part payments and TDS; tracker S.No. 206).
+model ClientDuePayment {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  clientDueId    String   @map("client_due_id") @db.Uuid
+  paidOn         DateTime @map("paid_on") @db.Date
+  amount         Decimal  @db.Decimal(14, 2)
+  tds            Decimal  @default(0) @db.Decimal(14, 2)
+  /// NEFT, RTGS, IMPS, UPI, CHEQUE, CASH, CARD or OTHER; TDS when only TDS is entered.
+  mode           String   @db.VarChar(10)
+  /// UTR / cheque no.
+  reference      String?
+  /// The firm's account the money came into.
+  receivedIn     String?  @map("received_in")
+  note           String?  @db.Text
+  createdById    String?  @map("created_by_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  clientDue    ClientDue    @relation(fields: [clientDueId], references: [id], onDelete: Cascade)
+  createdBy    User?        @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([clientDueId])
+  @@index([organizationId, paidOn])
+  @@map("client_due_payments")
+}
+
+/// One client who owes the firm money: who follows up and when (tracker S.No. 206).
+model Debtor {
+  id                   String    @id @default(uuid(7)) @db.Uuid
+  organizationId       String    @map("organization_id") @db.Uuid
+  clientId             String    @unique @map("client_id") @db.Uuid
+  /// Follow-up owner; null = the administrators.
+  ownerEmployeeId      String?   @map("owner_employee_id") @db.Uuid
+  nextFollowUpOn       DateTime? @map("next_follow_up_on") @db.Date
+  /// Payment date the client promised; cleared when everything is paid or a new follow-up replaces it.
+  promisedOn           DateTime? @map("promised_on") @db.Date
+  promiseEscalatedAt   DateTime? @map("promise_escalated_at") @db.Timestamptz(3)
+  /// The follow-up day the owner was last notified for.
+  followUpNotifiedOn   DateTime? @map("follow_up_notified_on") @db.Date
+  /// Automatic payment reminders may go to this client.
+  autoRemind           Boolean   @default(true) @map("auto_remind")
+  lastClientReminderOn DateTime? @map("last_client_reminder_on") @db.Date
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  client       Client           @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  owner        Employee?        @relation("DebtorOwner", fields: [ownerEmployeeId], references: [id], onDelete: SetNull)
+  followUps    DebtorFollowUp[]
+  planItems    DailyPlanItem[]
+
+  @@index([organizationId, nextFollowUpOn])
+  @@index([ownerEmployeeId])
+  @@map("debtors")
+}
+
+/// Follow-up log of a debtor.
+model DebtorFollowUp {
+  id             String    @id @default(uuid(7)) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  debtorId       String    @map("debtor_id") @db.Uuid
+  followedOn     DateTime  @map("followed_on") @db.Date
+  /// CALL, WHATSAPP, EMAIL or VISIT; SYSTEM for what the ERP did itself.
+  mode           String    @db.VarChar(10)
+  response       String?   @db.Text
+  promisedOn     DateTime? @map("promised_on") @db.Date
+  remark         String?   @db.Text
+  nextFollowUpOn DateTime? @map("next_follow_up_on") @db.Date
+  actorUserId    String?   @map("actor_user_id") @db.Uuid
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  debtor       Debtor       @relation(fields: [debtorId], references: [id], onDelete: Cascade)
+  actor        User?        @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([debtorId, followedOn])
+  @@map("debtor_follow_ups")
+}
+
+/// Payment reminders to clients: the approved wording, how often, and the firm's accounts.
+model DebtorSettings {
+  organizationId   String    @id @map("organization_id") @db.Uuid
+  /// Off until an administrator approves the wording.
+  autoRemind       Boolean   @default(false) @map("auto_remind")
+  remindEveryDays  Int       @default(7) @map("remind_every_days")
+  emailSubject     String?   @map("email_subject")
+  emailBody        String?   @map("email_body") @db.Text
+  /// Approved WhatsApp template (Meta): {{1}} client, {{2}} amount, {{3}} invoices, {{4}} firm.
+  whatsappTemplate String?   @map("whatsapp_template")
+  whatsappLanguage String    @default("en") @map("whatsapp_language") @db.VarChar(10)
+  /// Accounts a payment can be received in.
+  accounts         String[]
+  approvedById     String?   @map("approved_by_id") @db.Uuid
+  approvedAt       DateTime? @map("approved_at") @db.Timestamptz(3)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  approvedBy   User?        @relation(fields: [approvedById], references: [id], onDelete: SetNull)
+
+  @@map("debtor_settings")
 }
 
 // =============================================================================
@@ -2837,6 +2960,9 @@ model AttendancePolicy {
   geofenceUnknown             String       @default("ALLOW") @map("geofence_unknown") @db.VarChar(8)
   /// Morning plans still not approved at this time are reminded to the approver (tracker S.No. 175).
   planApprovalRemindAt        String       @default("11:00") @map("plan_approval_remind_at") @db.VarChar(5)
+  /// The plan is checked twice a day (tracker S.No. 208): at these times the person and the Team Lead are reminded.
+  planCheckAt                 String       @default("10:00") @map("plan_check_at") @db.VarChar(5)
+  progressCheckAt             String       @default("14:00") @map("progress_check_at") @db.VarChar(5)
   /// Advance policy (tracker S.No. 142): checked before a request goes for approval. 0 / null = no limit.
   advanceMinServiceMonths     Int          @default(3) @map("advance_min_service_months")
   advanceMaxTimesSalary       Decimal?     @default(1) @map("advance_max_times_salary") @db.Decimal(5, 2)
@@ -3287,6 +3413,12 @@ model DailyPlan {
   approvalRemindedAt DateTime? @map("approval_reminded_at") @db.Timestamptz(3)
   /// When the last working day's unfinished lines were added to this plan (once; a removed line stays away).
   carriedAt          DateTime? @map("carried_at") @db.Timestamptz(3)
+  /// Morning check (10:00): the person was reminded that the plan is not sent yet (tracker S.No. 208).
+  planRemindedAt     DateTime? @map("plan_reminded_at") @db.Timestamptz(3)
+  /// Afternoon check (2 pm): the person's own progress update, and the one-time reminder for it.
+  progressAt         DateTime? @map("progress_at") @db.Timestamptz(3)
+  progressNote       String?   @map("progress_note") @db.Text
+  progressRemindedAt DateTime? @map("progress_reminded_at") @db.Timestamptz(3)
   createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -3332,6 +3464,10 @@ model DailyPlanItem {
   /// Pending line of the EOD report (tracker S.No. 197): CLIENT = waiting for the client (documents, data,
   /// payment, approval), TEAM = with our own team. Feeds the Client pending report.
   pendingWith   String?         @map("pending_with") @db.VarChar(8)
+  /// Payment follow-up of a debtor, added to the follow-up owner's plan on the follow-up date (S.No. 206).
+  debtorId      String?         @map("debtor_id") @db.Uuid
+  /// Place in the person's order of work, shared with their tasks (S.No. 207); null = placed by priority.
+  sequence      Int?
   createdAt     DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt     DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -3339,7 +3475,9 @@ model DailyPlanItem {
   client      Client?      @relation(fields: [clientId], references: [id], onDelete: SetNull)
   linkedTask  Task?        @relation(fields: [taskId], references: [id], onDelete: SetNull)
   utilityBill UtilityBill? @relation(fields: [utilityBillId], references: [id], onDelete: SetNull)
+  debtor      Debtor?      @relation(fields: [debtorId], references: [id], onDelete: SetNull)
 
+  @@index([debtorId])
   @@index([planId])
   @@index([taskId])
   @@index([clientId])

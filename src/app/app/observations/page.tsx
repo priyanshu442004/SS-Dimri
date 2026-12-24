@@ -6,7 +6,8 @@ import { requireCapability } from "@/lib/session";
 import { formatDate, isoDateInTz } from "@/lib/dates";
 import { observationScope } from "@/lib/services/observations";
 import { lineEmployeeOptions, visibleClientOptions } from "@/lib/services/lookups";
-import { Badge, Card, EmptyState, PageHeader, StatusBadge, TabNav } from "@/components/ui";
+import { Badge, Card, EmptyState, LinkButton, PageHeader, StatusBadge, TabNav } from "@/components/ui";
+import { ObservationReport } from "./report";
 import { createObservationAction } from "./actions";
 import { ObservationCreateForm } from "./forms";
 import { MessageSquareWarning } from "lucide-react";
@@ -17,9 +18,12 @@ const UUID = /^[0-9a-f-]{36}$/i;
 export default async function ObservationsPage({ searchParams }: PageProps<"/app/observations">) {
   const ctx = await requireCapability("observations.use");
   const sp = await searchParams;
+  const tab = sp.tab === "report" ? "report" : "register";
   const state = sp.state === "closed" ? "closed" : sp.state === "all" ? "all" : "open";
   const clientId = typeof sp.client === "string" && UUID.test(sp.client) ? sp.client : "";
   const manager = can(ctx, "observations.manage");
+
+  if (tab === "report") return <ObservationReport ctx={ctx} sp={sp} />;
 
   const where: Prisma.ClientObservationWhereInput = {
     AND: [
@@ -50,6 +54,7 @@ export default async function ObservationsPage({ searchParams }: PageProps<"/app
     <>
       <PageHeader icon={<MessageSquareWarning />}
         title="Client observations"
+        actions={<LinkButton href="/app/observations?tab=report" variant="secondary">Observation report</LinkButton>}
         description={manager ? "Observations raised by clients or logged by the team, with their resolution history." : "Observations assigned to you."}
       />
       <TabNav current={state} tabs={[{ key: "open", label: "Open", href: qs("open") }, { key: "closed", label: "Resolved & closed", href: qs("closed") }, { key: "all", label: "All", href: qs("all") }]} />

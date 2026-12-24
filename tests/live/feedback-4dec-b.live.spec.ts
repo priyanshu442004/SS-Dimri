@@ -123,7 +123,7 @@ test("2 · Sidebar: every word starts with a capital (owner and staff)", async (
   for (const n of ["Compliance Due Dates", "Fees & Dues", "Team Allocation", "Bulk Allocate / Transfer", "Office Rules", "Services & Departments", "My Profile"]) {
     await expect(nav.getByRole("link", { name: n, exact: true })).toBeVisible();
   }
-  await expect(nav.getByRole("link", { name: "Fees & dues", exact: true })).toHaveCount(0);
+  await expect(nav.getByRole("link", { name: "Debtors & fees", exact: true })).toHaveCount(0);
   await shot(page, "2-sidebar-owner");
   pages.sita = await signedIn(browser, "sita", mail("sita"), owner.password);
   await pages.sita.goto("/app/attendance");

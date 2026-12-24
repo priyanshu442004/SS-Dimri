@@ -9,7 +9,7 @@ import { observationScope } from "@/lib/services/observations";
 import { lineEmployeeOptions } from "@/lib/services/lookups";
 import { DeleteButton } from "@/components/delete-dialog";
 import { canDelete } from "@/lib/services/deletions";
-import { Card, DetailList, humanize, PageHeader, StatusBadge } from "@/components/ui";
+import { Card, DetailList, humanize, LinkButton, PageHeader, StatusBadge } from "@/components/ui";
 import { updateObservationAction } from "../actions";
 import { ObservationUpdateForm } from "../forms";
 
@@ -39,7 +39,10 @@ export default async function ObservationDetail({ params }: PageProps<"/app/obse
       <PageHeader
         title={`Observation — ${o.client.tradeName}`}
         back={{ href: "/app/observations", label: "Client observations" }}
-        actions={canDelete(ctx, "observation") && <DeleteButton entity="observation" id={o.id} redirectTo="/app/observations" />}
+        actions={<>
+          {!o.task && ["OPEN", "IN_PROGRESS"].includes(o.status) && can(ctx, "tasks.create") && !ctx.viewOnly && <LinkButton href={`/app/tasks/new?${new URLSearchParams({ client: o.client.id, title: `Client observation: ${o.details}`.replace(/\s+/g, " ").slice(0, 160), details: o.details.slice(0, 1500), observation: o.id })}`}>Create task</LinkButton>}
+          {canDelete(ctx, "observation") && <DeleteButton entity="observation" id={o.id} redirectTo="/app/observations" />}
+        </>}
         description={<span className="flex items-center gap-2">{formatDate(o.observedOn)} <StatusBadge status={o.status} /></span>}
       />
       <div className="grid gap-6 lg:grid-cols-[2fr_1fr]">

@@ -1,5 +1,6 @@
 import "server-only";
 import { prisma } from "@/lib/db";
+import { dueSum } from "@/lib/domain/debtors";
 import { dateOnly, isoDateInTz } from "@/lib/dates";
 import { daysPending } from "@/lib/domain/derived";
 import { OPEN_STATUSES } from "@/lib/domain/task-workflow";
@@ -64,7 +65,7 @@ export async function firmAnalytics(ctx: AppContext) {
     prisma.task.findMany({ where: { organizationId: org, completedAt: { gte: from30 } }, select: { completedAt: true } }),
     prisma.pendingItem.findMany({ where: { organizationId: org, status: { not: "CLOSED" } }, select: { requestedOn: true, closedAt: true, pendingWith: true } }),
     prisma.timesheetEntry.groupBy({ by: ["clientId"], where: { organizationId: org, workDate: { gte: dateOnly(d30[0]) }, clientId: { not: null } }, _sum: { approxMinutes: true } }),
-    prisma.clientDue.groupBy({ by: ["clientId"], where: { organizationId: org, status: "OPEN" }, _sum: { amount: true } }),
+    prisma.clientDue.groupBy({ by: ["clientId"], where: { organizationId: org, status: "OPEN" }, _sum: { amount: true, receivedAmount: true, tdsAmount: true } }),
     openTasksPerPerson(ctx),
   ]);
 
@@ -119,7 +120,7 @@ export async function firmAnalytics(ctx: AppContext) {
       .map((r) => ({ label: clientNames.get(r.clientId!) ?? "—", value: r._sum.approxMinutes ?? 0, href: `/app/reports/clients/${r.clientId}` }))
       .sort((a, b) => b.value - a.value).slice(0, 8),
     duesByClient: dues
-      .map((d) => ({ label: clientNames.get(d.clientId) ?? "—", value: Number(d._sum.amount ?? 0), href: `/app/reports/clients/${d.clientId}?tab=dues` }))
+      .map((d) => ({ label: clientNames.get(d.clientId) ?? "—", value: dueSum(d._sum), href: `/app/dues/${d.clientId}` }))
       .sort((a, b) => b.value - a.value).slice(0, 8),
     openTasksPerPerson: people.slice(0, 10),
   };

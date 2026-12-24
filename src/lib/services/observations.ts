@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { BusinessRuleError, zIsoDate } from "@/lib/actions";
-import { dateOnly } from "@/lib/dates";
+import { dateOnly, isoDateInTz, todayDateOnly } from "@/lib/dates";
 import { NO_EMPLOYEE } from "@/lib/ids";
 import { can } from "@/lib/permissions";
 import type { AppContext } from "@/lib/session";
@@ -120,5 +120,51 @@ export async function createClientObservationFromTask(
       organizationId, clientId: task.clientId, taskId: task.id, responsibleEmployeeId: task.makerEmployeeId,
       observedOn: dateOnly(observedOnIso), details, source: "CLIENT", createdById: userId,
     },
+  });
+}
+
+/** A task was created from an observation: linked to it, and the observation moves to "in progress". */
+export async function linkObservationTask(ctx: AppContext, id: string, taskId: string) {
+  const o = await prisma.clientObservation.findFirst({ where: { AND: [{ id }, observationScope(ctx)] }, select: { id: true, clientId: true, status: true } });
+  const task = o && (await prisma.task.findFirst({ where: { id: taskId, organizationId: ctx.organization.id, clientId: o.clientId }, select: { id: true, title: true } }));
+  if (!o || !task) return; // the client was changed on the form: the task stands on its own
+  await prisma.$transaction(async (tx) => {
+    await tx.clientObservation.update({ where: { id: o.id }, data: { taskId: task.id, ...(o.status === "OPEN" ? { status: "IN_PROGRESS" } : {}) } });
+    await tx.followUp.create({ data: { organizationId: ctx.organization.id, observationId: o.id, note: `Task created: ${task.title}`, actorUserId: ctx.user.id } });
+    await audit(tx, ctx, "observation.task_created", "client_observation", o.id, { taskId: task.id });
+  });
+}
+
+export type ObservationReportFilters = { from: string; to: string; state: "open" | "closed" | "all"; clients: string[]; people: string[] };
+
+/**
+ * Client Observation report (tracker S.No. 210): what clients said about our work, who answers it, how long it has
+ * been open and what came of it. Same people see it as the register: administrators all, a Team Lead the clients of
+ * their line, others the observations given to them.
+ */
+export async function observationReport(ctx: AppContext, f: ObservationReportFilters) {
+  const today = todayDateOnly(ctx.organization.timezone);
+  const rows = await prisma.clientObservation.findMany({
+    where: {
+      AND: [
+        observationScope(ctx), { observedOn: { gte: dateOnly(f.from), lte: dateOnly(f.to) } },
+        f.state === "open" ? { status: { in: ["OPEN", "IN_PROGRESS"] } } : f.state === "closed" ? { status: { in: ["RESOLVED", "CLOSED"] } } : {},
+        f.clients.length ? { clientId: { in: f.clients } } : {}, f.people.length ? { responsibleEmployeeId: { in: f.people } } : {},
+      ],
+    },
+    orderBy: [{ observedOn: "asc" }, { createdAt: "asc" }], take: 5000,
+    include: {
+      client: { select: { id: true, tradeName: true } }, task: { select: { id: true, title: true, status: true, dueAt: true } }, clientService: { select: { service: { select: { name: true } } } },
+      responsible: { select: { firstName: true, lastName: true } }, createdBy: { select: { name: true } }, followUps: { orderBy: { createdAt: "desc" }, take: 1, select: { note: true, createdAt: true } },
+    },
+  });
+  return rows.map((o) => {
+    const open = o.status === "OPEN" || o.status === "IN_PROGRESS";
+    const end = open ? today : dateOnly(isoDateInTz(o.closedAt ?? o.followUps[0]?.createdAt ?? o.updatedAt, ctx.organization.timezone));
+    return {
+      id: o.id, clientId: o.client.id, client: o.client.tradeName, observedOn: o.observedOn, details: o.details, fromClient: o.source === "CLIENT", service: o.clientService?.service.name ?? null, status: o.status, open,
+      responsible: o.responsible ? `${o.responsible.firstName} ${o.responsible.lastName ?? ""}`.trim() : null, days: Math.max(0, Math.round((end.getTime() - o.observedOn.getTime()) / 86_400_000)),
+      task: o.task, latest: o.followUps[0] ?? null, resolution: o.resolution, by: o.createdBy?.name ?? null,
+    };
   });
 }

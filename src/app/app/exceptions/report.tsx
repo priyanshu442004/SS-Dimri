@@ -5,13 +5,14 @@ import { isUuid, listParam } from "@/lib/list-params";
 import { MultiSelect } from "@/components/multi-select";
 import { Badge, DownloadButton, EmptyState, Stat, TabNav, Table, Td, Th } from "@/components/ui";
 import {
-  EOD_EXCEPTION_LABEL, eodExceptions, exceptionFilterOptions, locationExceptions, parseExceptionFilters, pendingFor, pendingPlanApprovals,
+  EOD_EXCEPTION_LABEL, eodExceptions, exceptionFilterOptions, locationExceptions, parseExceptionFilters, pendingFor, pendingPlanApprovals, pendingReasons, planCheckExceptions,
   type EodException, type ExceptionFilters,
 } from "@/lib/services/exception-reports";
+import { CHECK_LABEL, type CheckState } from "@/lib/domain/plan-checks";
 import { penaltiesHref } from "@/lib/domain/penalties";
 import { distanceText, mapLink } from "@/lib/domain/geofence";
 
-const TABS = ["eod", "plans", "location"] as const;
+const TABS = ["eod", "reasons", "checks", "plans", "location"] as const;
 type Tab = (typeof TABS)[number];
 type Params = Record<string, string | string[] | undefined>;
 
@@ -41,7 +42,7 @@ export async function ExceptionReport({ ctx, scope, sp, embedded = false }: { ct
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-muted">{scope === "ALL" ? "Everyone in the firm" : "The people in your line"} · {formatDate(dateOnly(f.from))} to {formatDate(dateOnly(f.to))}</p>
         <span className="flex flex-wrap gap-2">
-          <DownloadButton href={`/app/exceptions/export?${query(tab, f)}`}>This tab (Excel)</DownloadButton>
+          <DownloadButton href={`/app/exceptions/export?${query(tab, f)}${tab === "reasons" && sp.later === "1" ? "&later=1" : ""}`}>This tab (Excel)</DownloadButton>
           <DownloadButton href={`/app/exceptions/export?${query(tab, f).replace(/^tab=[a-z]+/, "tab=all")}`}>Full report (Excel)</DownloadButton>
         </span>
       </div>
@@ -49,6 +50,8 @@ export async function ExceptionReport({ ctx, scope, sp, embedded = false }: { ct
         current={tab}
         tabs={[
           { key: "eod", label: "EOD report", href: href("eod") },
+          { key: "reasons", label: "Pending work & reasons", href: href("reasons") },
+          { key: "checks", label: "Morning & 2 pm updates", href: href("checks") },
           { key: "plans", label: "Morning plan approval", href: href("plans") },
           { key: "location", label: "Attendance location", href: href("location") },
         ]}
@@ -64,6 +67,8 @@ export async function ExceptionReport({ ctx, scope, sp, embedded = false }: { ct
         <button className="h-10 rounded-md border border-line bg-surface px-4 text-sm hover:bg-subtle">Show</button>
       </form>
       {tab === "eod" && <Eod />}
+      {tab === "reasons" && <Reasons />}
+      {tab === "checks" && <Checks />}
       {tab === "plans" && <Plans />}
       {tab === "location" && <Location />}
     </section>
@@ -101,6 +106,81 @@ export async function ExceptionReport({ ctx, scope, sp, embedded = false }: { ct
                   <Td className="whitespace-nowrap text-xs">{r.filedAt ? formatDateTime(r.filedAt, tz) : "—"}</Td>
                   <Td className="whitespace-nowrap text-xs">{formatDateTime(r.fileBy, tz)}</Td>
                   <Td className="text-xs">{r.personPenalty ? <span className="font-medium text-danger">{r.penaltyStatus}</span> : r.penaltyStatus}</Td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        )}
+      </div>
+    );
+  }
+
+  /** Every line left pending or carried forward in an EOD report, with its reason (tracker S.No. 209). */
+  async function Reasons() {
+    const all = await pendingReasons(ctx, scope, f);
+    const later = sp.later === "1";
+    const kind = sp.kind === "PENDING" || sp.kind === "CARRIED_FORWARD" ? sp.kind : null;
+    const shown = all.filter((r) => later || !r.notDue);
+    const rows = shown.filter((r) => !kind || r.status === kind);
+    const here = (k: string | null, l = later) => `${href("reasons")}${k ? `&kind=${k}` : ""}${l ? "&later=1" : ""}`;
+    const notDue = all.filter((r) => r.notDue).length;
+    return (
+      <div className="space-y-4">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <Stat label="Pending" value={shown.filter((r) => r.status === "PENDING").length} href={here(kind === "PENDING" ? null : "PENDING")} active={kind === "PENDING"} />
+          <Stat label="Carried forward" value={shown.filter((r) => r.status === "CARRIED_FORWARD").length} href={here(kind === "CARRIED_FORWARD" ? null : "CARRIED_FORWARD")} active={kind === "CARRIED_FORWARD"} />
+          <Stat label="Waiting for the client" value={shown.filter((r) => r.pendingWith === "CLIENT").length} hint="Also in the Client Pending Report" href="/app/timesheet?tab=report" />
+          <Stat label="Not due yet" value={notDue} hint={later ? "Shown below · click to hide" : "Hidden · click to show"} href={here(kind, !later)} active={later} />
+        </div>
+        {rows.length === 0 ? <EmptyState kind="done" title="No pending work in this period">Work left over in an EOD report is listed here with the reason the person gave. An EOD report cannot be filed without it.</EmptyState> : (
+          <Table minWidth={1050}>
+            <thead><tr><Th>Date</Th><Th>Employee</Th><Th>Team leader</Th><Th>Task</Th><Th>Client</Th><Th>Status</Th><Th>Reason</Th></tr></thead>
+            <tbody>
+              {rows.slice(0, 500).map((r) => (
+                <tr key={r.key}>
+                  <Td className="whitespace-nowrap">{formatDate(dateOnly(r.date))}</Td>
+                  <Td className="font-medium"><Link href={`/app/timesheet?tab=team-plans&date=${r.date}`} className="text-brand-700 hover:underline">{r.employee}</Link></Td>
+                  <Td className="text-xs">{r.teamLeader ?? <span className="text-muted">Not set</span>}</Td>
+                  <Td className="max-w-sm">{r.taskId ? <Link href={`/app/tasks/${r.taskId}`} className="hover:underline">{r.task}</Link> : r.task}</Td>
+                  <Td className="max-w-48 text-xs">{r.clients.length > 2 ? <details><summary className="cursor-pointer">{r.clients.length} clients</summary>{r.clients.join(", ")}</details> : r.clients.join(", ") || "—"}</Td>
+                  <Td><Badge tone={r.status === "PENDING" ? "warn" : "info"}>{r.status === "PENDING" ? "Pending" : "Carried forward"}</Badge>{r.pendingWith && <div className="mt-1 text-xs text-muted">with {r.pendingWith === "CLIENT" ? "the client" : "our team"}</div>}</Td>
+                  <Td className="max-w-sm whitespace-pre-line">{r.reason || <span className="text-muted">None (before the reason was compulsory)</span>}</Td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        )}
+        {rows.length > 500 && <p className="text-sm text-muted">The first 500 of {rows.length} rows are shown. The Excel file has all of them; or choose a shorter period.</p>}
+      </div>
+    );
+  }
+
+  /** Who did not send the morning plan by 10:00 or the 2 pm progress update (tracker S.No. 208). */
+  async function Checks() {
+    const rows = await planCheckExceptions(ctx, scope, f);
+    const n = (which: "morning" | "progress", s: CheckState) => rows.filter((r) => r[which] === s).length;
+    const tone = (s: CheckState) => (s === "MISSING" ? "danger" : s === "LATE" ? "warn" : s === "SENT" ? "ok" : "neutral");
+    return (
+      <div className="space-y-4">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <Stat label="Morning plan not sent" value={n("morning", "MISSING")} tone={n("morning", "MISSING") ? "danger" : "neutral"} />
+          <Stat label="Morning plan sent late" value={n("morning", "LATE")} tone={n("morning", "LATE") ? "warn" : "neutral"} />
+          <Stat label="2 pm update not sent" value={n("progress", "MISSING")} tone={n("progress", "MISSING") ? "danger" : "neutral"} />
+          <Stat label="2 pm update sent late" value={n("progress", "LATE")} tone={n("progress", "LATE") ? "warn" : "neutral"} />
+        </div>
+        {rows.length === 0 ? <EmptyState kind="calendar" title="Everyone updated in time in this period">People at work who send the morning plan or the 2 pm progress update late, or not at all, are listed here. Checked from 24 Dec 2026.</EmptyState> : (
+          <Table minWidth={900}>
+            <thead><tr><Th>Date</Th><Th>Employee</Th><Th>Team leader</Th><Th>Team</Th><Th>Morning plan</Th><Th>2 pm update</Th><Th>What they wrote</Th></tr></thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={`${r.employeeId}|${r.date}`}>
+                  <Td className="whitespace-nowrap">{formatDate(dateOnly(r.date))}</Td>
+                  <Td className="font-medium"><Link href={`/app/timesheet?tab=team-plans&date=${r.date}`} className="text-brand-700 hover:underline">{r.name}</Link></Td>
+                  <Td className="text-xs">{r.teamLeader ?? <span className="text-muted">Not set</span>}</Td>
+                  <Td className="text-xs">{r.department ?? "—"}</Td>
+                  <Td><Badge tone={tone(r.morning)}>{CHECK_LABEL[r.morning]}</Badge>{r.planAt && <div className="mt-1 text-xs text-muted">{formatDateTime(r.planAt, tz)}</div>}</Td>
+                  <Td><Badge tone={tone(r.progress)}>{CHECK_LABEL[r.progress]}</Badge>{r.progressAt && <div className="mt-1 text-xs text-muted">{formatDateTime(r.progressAt, tz)}</div>}</Td>
+                  <Td className="max-w-sm text-xs">{r.note ?? "—"}</Td>
                 </tr>
               ))}
             </tbody>

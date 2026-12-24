@@ -9,6 +9,7 @@ import type { DeletionEntity, DeletionPreview } from "@/lib/deletion-types";
 import type { AppContext } from "@/lib/session";
 import { s3 } from "@/lib/storage/s3";
 import { audit } from "./audit";
+import { closeIfClear } from "./debtors";
 
 // Deleting is a right on its own (employees.delete, clients.delete, tasks.delete,
 // records.delete): held by the owner and administrators, and grantable person by person.
@@ -105,12 +106,13 @@ async function deleteClient(ctx: AppContext, id: string) {
       documents: { select: { fileId: true } },
       constitutionMembers: { select: { profilePictureFileId: true } },
       reports: { select: { exportFileId: true } },
+      dues: { select: { invoiceFileId: true } },
     },
   });
   if (!c) throw new BusinessRuleError("Client not found.");
   const files: (string | null | undefined)[] = [
     c.profilePictureFileId, c.msmeCertificateFileId, c.esiCertificateFileId, c.pfCertificateFileId,
-    ...c.documents.map((d) => d.fileId), ...c.constitutionMembers.map((m) => m.profilePictureFileId), ...c.reports.map((r) => r.exportFileId),
+    ...c.documents.map((d) => d.fileId), ...c.constitutionMembers.map((m) => m.profilePictureFileId), ...c.reports.map((r) => r.exportFileId), ...c.dues.map((d) => d.invoiceFileId),
   ];
   await prisma.$transaction(async (tx) => {
     for (const m of await tx.organizationMembership.findMany({ where: { clientId: id, organizationId }, select: { id: true, userId: true } })) {
@@ -304,9 +306,9 @@ async function simpleEntry(ctx: AppContext, entity: DeletionEntity, id: string):
       return { title: "Delete this client observation?", lines: [o.details.slice(0, 160), "Its follow-up history is deleted."], remove: (tx) => tx.clientObservation.delete({ where: { id } }) };
     }
     case "due": {
-      const d = await prisma.clientDue.findFirst({ where: { id, organizationId }, select: { description: true } });
+      const d = await prisma.clientDue.findFirst({ where: { id, organizationId }, select: { description: true, clientId: true } });
       if (!d) break;
-      return { title: `Delete the due “${d.description}”?`, lines: ["Its follow-up history is deleted."], remove: (tx) => tx.clientDue.delete({ where: { id } }) };
+      return { title: `Delete the due “${d.description}”?`, lines: ["Its payments and history are deleted."], remove: async (tx) => { await tx.clientDue.delete({ where: { id } }); await closeIfClear(tx, d.clientId); } };
     }
     case "dayreport": {
       const d = await prisma.dayReport.findFirst({ where: { id, organizationId }, select: { reportingEmployee: { select: { firstName: true, lastName: true } } } });

@@ -5,6 +5,7 @@ import { ArrowDownUp, Plus, Trash2 } from "lucide-react";
 import { ActionForm, inputCls, SubmitButton, type FormState } from "@/components/form";
 import { SuggestInput } from "@/components/suggest-input";
 import { Badge } from "@/components/ui";
+import { PBadge } from "../tasks/p-badge";
 import { AutoLines, PendingWith } from "./plan-auto-lines";
 
 type Act = (p: FormState, fd: FormData) => Promise<FormState>;
@@ -30,6 +31,8 @@ export type EditorLine = {
   note?: string | null;
   /** A task or bill that joined the plan by itself: shown grouped, not edited here. */
   auto?: boolean;
+  /** Shown only: P1, P2 … in the order of work. */
+  rank?: number;
 };
 
 const PRIORITY: { value: string; label: string; cls: string }[] = [
@@ -67,7 +70,9 @@ export function PlanEditor({ action, mode, lines: initial, clients, today, submi
 }) {
   const [lines, setLines] = useState(() => initial.map((l) => ({ ...l, _k: key() })));
   // When the saved lines change on the server (the plan was sent, the Team Lead edited it), show them.
-  const signature = JSON.stringify(initial);
+  // A new priority number alone does not touch what is being typed.
+  const signature = JSON.stringify(initial.map(({ rank: _rank, ...l }) => l));
+  const rankOf = new Map(initial.map((l) => [l.id, l.rank]));
   const [seen, setSeen] = useState(signature);
   if (signature !== seen) {
     setSeen(signature);
@@ -84,7 +89,7 @@ export function PlanEditor({ action, mode, lines: initial, clients, today, submi
   // Urgent first, then High, Medium, Low; then the nearest expected date (also done on save).
   const sortLines = () => setLines((ls) => ls.map((l, i) => ({ l, i })).sort((a, b) => (RANK[a.l.priority ?? "MEDIUM"] ?? 2) - (RANK[b.l.priority ?? "MEDIUM"] ?? 2) || (a.l.expectedBy || "9999").localeCompare(b.l.expectedBy || "9999") || a.i - b.i).map((x) => x.l));
   const payload = JSON.stringify(
-    lines.filter((l) => l.task.trim()).map(({ _k: _key, note: _note, auto: _auto, ...l }) => {
+    lines.filter((l) => l.task.trim()).map(({ _k: _key, note: _note, auto: _auto, rank: _r, ...l }) => {
       const id = byLabel.get((l.clientName ?? "").trim().toLowerCase());
       return { ...l, clientId: id ?? null, clientName: l.clientName?.trim() || null, expectedBy: l.expectedBy || null, priority: l.priority || null };
     }),
@@ -93,19 +98,20 @@ export function PlanEditor({ action, mode, lines: initial, clients, today, submi
   return (
     <ActionForm action={action}>
       <input type="hidden" name="items" value={payload} />
-      <AutoLines lines={autoLines} eod={eod} update={updateMany} />
+      <AutoLines lines={autoLines.map((l) => ({ ...l, rank: rankOf.get(l.id) }))} eod={eod} update={updateMany} />
       {typed.length === 0 && autoLines.length === 0 && <p className="rounded-lg border border-dashed border-line p-4 text-center text-sm text-muted">{eod ? "No lines yet. Add the work you did today." : "No tasks yet. Add what you will work on today."}</p>}
       <ol className="space-y-3">
         {typed.map((l, i) => (
           <li key={l._k} className="rounded-lg border border-line bg-surface p-3">
             <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
-              <span className="font-mono text-muted">{i + 1}.</span>
+              {l.id && rankOf.get(l.id) ? <PBadge n={rankOf.get(l.id)} /> : <span className="font-mono text-muted" title="Gets its priority number when the plan is saved">{i + 1}.</span>}
               {l.origin === "CARRIED" && <Badge tone="info">Old work</Badge>}
               {l.origin === "NEW" && <Badge tone="brand">New work</Badge>}
               {l.note && <span className="text-muted">{l.note}</span>}
-              <button type="button" onClick={() => setLines((ls) => ls.filter((x) => x._k !== l._k))} className="ml-auto inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-muted hover:bg-subtle hover:text-danger" aria-label={`Remove line ${i + 1}`}>
+              {/* The EOD report answers for every line of the plan: only work added here can be taken out again. */}
+              {(!eod || (l.origin === "NEW" && !l.carriedFromId)) && <button type="button" onClick={() => setLines((ls) => ls.filter((x) => x._k !== l._k))} className="ml-auto inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-muted hover:bg-subtle hover:text-danger" aria-label={`Remove line ${i + 1}`}>
                 <Trash2 className="size-3.5" aria-hidden /> Remove
-              </button>
+              </button>}
             </div>
             <div className="grid gap-2 sm:grid-cols-[1fr_2fr_10rem_8rem]">
               <label className="text-xs font-medium">Client
@@ -139,7 +145,7 @@ export function PlanEditor({ action, mode, lines: initial, clients, today, submi
                 {l.status && l.status !== "DONE" && (
                   <div className="flex flex-wrap items-end gap-2">
                   <PendingWith value={l.pendingWith} onChange={(v) => update(l._k, { pendingWith: v })} label={`Pending with, line ${i + 1}`} />
-                  <label className="min-w-48 flex-1 text-xs font-medium">Reason it is not done
+                  <label className="min-w-48 flex-1 text-xs font-medium">Why it is not done (required)
                     <input value={l.reason ?? ""} onChange={(e) => update(l._k, { reason: e.target.value })} placeholder="e.g. waiting for bank statement from client" className={`${inputCls} mt-1`} required />
                   </label>
                   </div>

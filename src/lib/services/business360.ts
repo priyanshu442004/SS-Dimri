@@ -1,6 +1,7 @@
 import "server-only";
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
+import { balanceOf } from "@/lib/domain/debtors";
 import { addDays, dateOnly, hhmmToMinutes, isoDateInTz, toIsoDate, zonedDateTime } from "@/lib/dates";
 import { upcomingDeadlines } from "@/lib/deadlines";
 import { ROLE_LABELS, type Role } from "@/lib/permissions";
@@ -245,7 +246,7 @@ export async function business360(ctx: AppContext, f: BizFilters, range?: { cur:
   });
   const duesP = prisma.clientDue.findMany({
     where: { organizationId: org, createdAt: { lte: asOf } },
-    select: { clientId: true, amount: true, status: true, settledAt: true, createdAt: true, clientServiceId: true, clientService: { select: { serviceId: true } } },
+    select: { clientId: true, amount: true, status: true, settledAt: true, createdAt: true, payments: { select: { amount: true, tds: true, paidOn: true } }, clientServiceId: true, clientService: { select: { serviceId: true } } },
   });
   const tasksP = prisma.task.findMany({
     where: { organizationId: org, createdAt: { lte: asOf } },
@@ -487,9 +488,11 @@ export async function business360(ctx: AppContext, f: BizFilters, range?: { cur:
   const duesAt = (at: Date) => dues.filter((d) => inClients(d.clientId) && (!staffClients || staffClients.has(d.clientId)) && (!f.service || d.clientService?.serviceId === f.service || svcClients?.has(d.clientId)) && d.createdAt <= at && (d.status === "OPEN" || (!!d.settledAt && d.settledAt > at)));
   const duesNow = duesAt(asOf);
   const duesPrev = duesAt(prevAsOf);
-  const duesSum = (l: typeof dues) => l.reduce((s, d) => s + Number(d.amount), 0);
+  // What was still owed on that day: the payments made since then are not taken off.
+  const owedAt = (d: (typeof dues)[number], at: Date) => balanceOf({ amount: Number(d.amount), received: d.payments.filter((p) => p.paidOn <= at).reduce((s, p) => s + Number(p.amount), 0), tds: d.payments.filter((p) => p.paidOn <= at).reduce((s, p) => s + Number(p.tds), 0) });
+  const duesSum = (l: typeof dues, at: Date) => l.reduce((s, d) => s + owedAt(d, at), 0);
   const duesByClient = new Map<string, number>();
-  for (const d of duesNow) duesByClient.set(d.clientId, (duesByClient.get(d.clientId) ?? 0) + Number(d.amount));
+  for (const d of duesNow) duesByClient.set(d.clientId, (duesByClient.get(d.clientId) ?? 0) + owedAt(d, asOf));
   const topDue = [...duesByClient.entries()].sort((a, b) => b[1] - a[1])[0];
 
   // ------------------------------------------------ attendance
@@ -683,7 +686,7 @@ export async function business360(ctx: AppContext, f: BizFilters, range?: { cur:
       hint: util !== null ? `Utilisation ${util}% (${Math.round(fin.billableMin / 60)} of ${Math.round(fin.totalMin / 60)} h on clients)` : "No time logged", emptyText: "No data" }),
     kpi({ key: "clients", label: "Active clients", value: activeNow, prev: activeBefore, fmt: (n) => n.toLocaleString("en-IN"), better: "up", unit: "count", tone: "ink",
       hint: `${pct(byStatus("ACTIVE"), Math.max(1, byStatus("ACTIVE") + byStatus("ON_HOLD") + byStatus("INACTIVE")))}% active · ${byStatus("ON_HOLD")} hold · ${byStatus("INACTIVE")} discontinued`, href: "/app/clients?status=ACTIVE" }),
-    kpi({ key: "dues", label: "Outstanding dues", value: duesSum(duesNow), prev: duesSum(duesPrev), fmt: inrShort, better: "down", unit: "money", tone: "ink",
+    kpi({ key: "dues", label: "Outstanding dues", value: duesSum(duesNow, asOf), prev: duesSum(duesPrev, prevAsOf), fmt: inrShort, better: "down", unit: "money", tone: "ink",
       hint: duesNow.length ? `${duesNow.length} open · most: ${clientById.get(topDue![0])?.tradeName ?? "—"}` : "0 open · no dues by client", href: "/app/dues" }),
     kpi({ key: "ontime", label: "On-time attendance", value: onTimePct, prev: onTimePrev, fmt: (n) => `${n}%`, better: "up", unit: "pt", tone: "warn",
       hint: `${aCur.late} late · ${aCur.leave} leave day${aCur.leave === 1 ? "" : "s"}${aCur.absent ? ` · ${aCur.absent} absent` : ""}`, href: "/app/attendance?tab=team", emptyText: "No data" }),

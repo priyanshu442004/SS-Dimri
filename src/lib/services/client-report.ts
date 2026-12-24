@@ -1,17 +1,18 @@
 import "server-only";
-import { z } from "zod";
 import { prisma } from "@/lib/db";
-import { BusinessRuleError, zIsoDate, zMoney, zOptionalText } from "@/lib/actions";
+import { balanceOf } from "@/lib/domain/debtors";
+import { BusinessRuleError } from "@/lib/actions";
 import { dateOnly } from "@/lib/dates";
 import { daysPending, isTaskOverdue } from "@/lib/domain/derived";
 import type { AppContext } from "@/lib/session";
-import { clientScope } from "./clients";
 import { audit } from "./audit";
 
 /**
  * Builds the client report (13A) from source records — never from
  * client-supplied totals. The same object is stored as a snapshot.
  */
+const dueBalance = (d: { amount: unknown; receivedAmount: unknown; tdsAmount: unknown }) => balanceOf({ amount: Number(d.amount), received: Number(d.receivedAmount), tds: Number(d.tdsAmount) });
+
 export async function buildClientReport(organizationId: string, clientId: string, fromIso: string, toIso: string) {
   const from = dateOnly(fromIso);
   const to = dateOnly(toIso);
@@ -132,11 +133,15 @@ export async function buildClientReport(organizationId: string, clientId: string
       service: d.clientService?.service.name ?? null,
       reference: d.referenceNumber,
       amount: Number(d.amount),
+      received: Number(d.receivedAmount),
+      tds: Number(d.tdsAmount),
+      balance: d.status === "OPEN" ? dueBalance(d) : 0,
+      invoiceDate: d.invoiceDate?.toISOString().slice(0, 10) ?? null,
       dueDate: d.dueDate?.toISOString().slice(0, 10) ?? null,
       status: d.status,
       followUps: d.followUps.map((f) => ({ at: f.createdAt.toISOString(), note: f.note })),
     })),
-    duesOutstanding: openDues.reduce((s, d) => s + Number(d.amount), 0),
+    duesOutstanding: openDues.reduce((s, d) => s + dueBalance(d), 0),
     commitments: commitments.map((c) => ({ employee: name(c.employee), description: c.description, targetDate: c.targetDate?.toISOString().slice(0, 10) ?? null, status: c.status })),
   };
 }
@@ -161,47 +166,5 @@ export async function saveSnapshot(ctx: AppContext, clientId: string, fromIso: s
     });
     await audit(tx, ctx, "client_report.snapshot", "client_report", r.id);
     return r;
-  });
-}
-
-export const dueSchema = z.object({
-  description: z.string().min(2, "Required").max(300),
-  amount: zMoney,
-  dueDate: zIsoDate.optional(),
-  referenceNumber: zOptionalText(80),
-  clientServiceId: z.uuid().optional(),
-  notes: zOptionalText(1000),
-});
-
-export async function addDue(ctx: AppContext, clientId: string, v: z.infer<typeof dueSchema>) {
-  const client = await prisma.client.findFirst({ where: { id: clientId, organizationId: ctx.organization.id }, select: { id: true } });
-  if (!client) throw new BusinessRuleError("Client not found.");
-  await prisma.$transaction(async (tx) => {
-    const d = await tx.clientDue.create({
-      data: {
-        organizationId: ctx.organization.id,
-        clientId,
-        clientServiceId: v.clientServiceId,
-        description: v.description,
-        amount: v.amount,
-        dueDate: v.dueDate ? dateOnly(v.dueDate) : null,
-        referenceNumber: v.referenceNumber,
-        notes: v.notes,
-        createdById: ctx.user.id,
-      },
-    });
-    await audit(tx, ctx, "client_due.created", "client_due", d.id, { amount: v.amount });
-  });
-}
-
-export async function updateDue(ctx: AppContext, dueId: string, status: "OPEN" | "SETTLED" | "WRITTEN_OFF", note?: string) {
-  const due = await prisma.clientDue.findFirst({ where: { id: dueId, organizationId: ctx.organization.id, client: clientScope(ctx) } });
-  if (!due) throw new BusinessRuleError("Due not found.");
-  await prisma.$transaction(async (tx) => {
-    await tx.clientDue.update({ where: { id: due.id }, data: { status, settledAt: status === "SETTLED" ? new Date() : null } });
-    await tx.followUp.create({
-      data: { organizationId: ctx.organization.id, clientDueId: due.id, note: note ?? `Marked ${status.toLowerCase().replace("_", " ")}`, actorUserId: ctx.user.id },
-    });
-    await audit(tx, ctx, `client_due.${status.toLowerCase()}`, "client_due", due.id);
   });
 }

@@ -15,7 +15,7 @@ const ITEMS: (NavItem & { cap?: Capability })[] = [
   { href: "/app/clients", label: "Clients", icon: "building", section: "Clients", cap: "clients.use" },
   { href: "/app/observations", label: "Client observations", icon: "message", section: "Clients", cap: "observations.use" },
   { href: "/app/reports/clients", label: "Client reports", icon: "chart", section: "Clients", cap: "reports.client" },
-  { href: "/app/dues", label: "Fees & dues", icon: "wallet", section: "Clients", cap: "dues.manage" },
+  { href: "/app/dues", label: "Debtors & fees", icon: "wallet", section: "Clients", cap: "dues.manage" },
   // Trackers menu (tracker S.No. 133): returns & compliances step by step, and the utility bills (inside it since 21 Dec 2026).
   { href: "/app/trackers", label: "Trackers", icon: "list", section: "Trackers", cap: "tasks.use" },
   { href: "/app/allocations", label: "Team allocation", icon: "users", section: "Work", cap: "allocations.use" },
@@ -43,14 +43,14 @@ const ITEMS: (NavItem & { cap?: Capability })[] = [
 /** Sidebar words start with a capital (client, 4 Dec 2026): "Fees & dues" → "Fees & Dues". "AI", "GST" stay as they are. */
 export const titleWords = (s: string) => s.replace(/(^|[\s/(-])(\p{Ll})/gu, (_, p: string, c: string) => p + c.toUpperCase());
 
-export function navFor(member: Member, awaitingApproval: boolean, hasEmployee: boolean, extra: { bills?: boolean; lead?: boolean } = {}): NavItem[] {
+export function navFor(member: Member, awaitingApproval: boolean, hasEmployee: boolean, extra: { bills?: boolean; lead?: boolean; debtors?: boolean } = {}): NavItem[] {
   return navItems(member, awaitingApproval, hasEmployee, extra).map((i) => ({ ...i, label: titleWords(i.label), section: titleWords(i.section) }));
 }
 
-function navItems(member: Member, awaitingApproval: boolean, hasEmployee: boolean, extra: { bills?: boolean; lead?: boolean }): NavItem[] {
+function navItems(member: Member, awaitingApproval: boolean, hasEmployee: boolean, extra: { bills?: boolean; lead?: boolean; debtors?: boolean }): NavItem[] {
   if (awaitingApproval) return [{ href: "/app/onboarding", label: "My onboarding", icon: "id", section: "Getting started" }];
-  // Trackers holds the utility bills: also for anyone who is Maker, Checker or Owner of a bill.
-  const items = ITEMS.filter((i) => (i.href !== "/app/exceptions" || extra.lead) && (!i.cap || can(member, i.cap) || (i.href === "/app/trackers" && extra.bills)));
+  // Debtors: also for anyone who follows up a client's payment. Trackers holds the utility bills: also for anyone who is Maker, Checker or Owner of a bill.
+  const items = ITEMS.filter((i) => (i.href !== "/app/exceptions" || extra.lead) && (!i.cap || can(member, i.cap) || (i.href === "/app/trackers" && extra.bills) || (i.href === "/app/dues" && extra.debtors)));
   const after = items.findIndex((i) => i.href === "/app/notifications") + 1;
   items.splice(after, 0, { href: "/app/profile", label: "My profile", icon: "id", section: "Overview" });
   if (hasEmployee) items.splice(after + 1, 0, { href: "/app/onboarding", label: "My employee record", icon: "file", section: "Overview" });

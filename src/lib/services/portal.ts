@@ -45,7 +45,7 @@ export async function portalOverview(ctx: ClientCtx) {
       take: 10,
       select: { id: true, title: true, completedAt: true, clientObservationStatus: true },
     }),
-    prisma.clientDue.findMany({ where: { clientId, status: "OPEN" }, orderBy: { dueDate: "asc" }, select: { id: true, description: true, amount: true, dueDate: true, referenceNumber: true } }),
+    prisma.clientDue.findMany({ where: { clientId, status: "OPEN" }, orderBy: { dueDate: "asc" }, select: { id: true, description: true, amount: true, receivedAmount: true, tdsAmount: true, invoiceDate: true, invoiceFileId: true, dueDate: true, referenceNumber: true } }),
     prisma.teamAllocation.findMany({
       where: { clientId, status: "ACTIVE" },
       select: { id: true, employee: { select: { firstName: true, lastName: true, designation: { select: { name: true } } } } },

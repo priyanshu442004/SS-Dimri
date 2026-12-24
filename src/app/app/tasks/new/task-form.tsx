@@ -36,7 +36,12 @@ function useStart(initialNow: string, timezone: string) {
   return { now, start, tooEarly, change: (v: string) => { setStart(v); setEdited(true); } };
 }
 
-export function TaskForm({ employees, clients, defaultClient, now: initialNow, timezone = "Asia/Kolkata", canShare = true, standardTasks = [], defaultPerson = "", load = {} }: {
+export function TaskForm({ employees, clients, defaultClient, now: initialNow, timezone = "Asia/Kolkata", canShare = true, standardTasks = [], defaultPerson = "", load = {}, defaultTitle = "", defaultDetails = "", observation = "" }: {
+  /** Filled in when the task is made from an observation or a pending item. */
+  defaultTitle?: string;
+  defaultDetails?: string;
+  /** The client observation this task answers: it is linked to it. */
+  observation?: string;
   /** Given to this person from the start (from their order of work or the post-lunch review). */
   defaultPerson?: string;
   /** Open tasks of each person, in order (leads only). */
@@ -59,7 +64,7 @@ export function TaskForm({ employees, clients, defaultClient, now: initialNow, t
   const [makerEdited, setMakerEdited] = useState(false);
   const onAssignees = useCallback((v: string[]) => setAssignees(v), []);
   const shownMaker = makerEdited ? maker : assignees.length === 1 ? assignees[0] : "";
-  const [title, setTitle] = useState("");
+  const [title, setTitle] = useState(defaultTitle);
 
   return (
     // Capture phase: a start in the past stops the submission before it reaches the server.
@@ -82,6 +87,7 @@ export function TaskForm({ employees, clients, defaultClient, now: initialNow, t
       }}
     >
       <ActionForm action={createTaskAction}>
+        {observation && <input type="hidden" name="observationId" value={observation} />}
         <div className="grid gap-4 sm:grid-cols-2">
           {standardTasks.length > 0 && (
             <label className="block sm:col-span-2">
@@ -119,7 +125,7 @@ export function TaskForm({ employees, clients, defaultClient, now: initialNow, t
             {start.tooEarly && <p role="alert" className="app-rise mt-1 text-xs text-danger">The start cannot be earlier than now ({start.now.replace("T", " ")}).</p>}
           </div>
           <TextField label="Due by" name="dueAt" type="datetime-local" />
-          <TextArea voice label="Details / written work" name="description" rows={4} className="sm:col-span-2" />
+          <TextArea voice label="Details / written work" name="description" rows={4} defaultValue={defaultDetails} className="sm:col-span-2" />
         </div>
 
         <PeoplePicker label="Assign to (one or more)" name="assigneeIds[]" options={employees} defaultValue={defaultPeople} onChange={onAssignees} hint="Type part of a name, then press Enter or click" />

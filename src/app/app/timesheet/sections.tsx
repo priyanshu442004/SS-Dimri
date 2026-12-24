@@ -7,6 +7,7 @@ import {
   daysAllowed, daysOpen, dueStateOf, STATUS_OF_WORK_LABEL, timelineFlagOf, trackerDashboard, workStatusOf,
   TIMELINE_FLAGS, WORK_STATUSES, type DueState, type TimelineFlag, type WorkStatusLabel,
 } from "@/lib/domain/tracker";
+import { can } from "@/lib/permissions";
 import type { AppContext } from "@/lib/session";
 import { lineEmployeeOptions, visibleClientOptions } from "@/lib/services/lookups";
 import { employeeScope } from "@/lib/hierarchy";
@@ -260,6 +261,7 @@ export async function ClientPendingReportTab({ ctx, sp }: { ctx: AppContext; sp:
   const client = names.includes(str(sp.client)) ? str(sp.client) : "";
   const rows = byClient.get(client) ?? [];
   const letterHref = (n: string) => `/app/timesheet?${new URLSearchParams({ tab: "report", client: n, ason: asOnIso })}`;
+  const canTask = can(ctx, "tasks.create") && !ctx.viewOnly;
   const late = (r: ClientPendingRow) => !!r.dueBy && r.dueBy < asOn;
   const overdue = open.filter(late).length;
   return (
@@ -282,6 +284,7 @@ export async function ClientPendingReportTab({ ctx, sp }: { ctx: AppContext; sp:
           <li><strong className="text-ink">EOD report</strong>: a line not done and marked &ldquo;Pending with: Client&rdquo;. It leaves the report when a later EOD marks it done.</li>
           <li><strong className="text-ink">Tasks</strong>: a task put on &ldquo;Waiting for client&rdquo;. It leaves when the task goes on.</li>
           <li><strong className="text-ink"><Link href="/app/pending?with=CLIENT" className="underline">Pending tracker</Link></strong>: an open item pending with the client. Use it to add a request straight away.</li>
+          {can(ctx, "observations.use") && <li>What the client says about our work is in the <Link href="/app/observations?tab=report" className="underline">Client observation report</Link>.</li>}
           <li><strong className="text-ink">Daily log and workflow tracker</strong>: &ldquo;Pending with client&rdquo; filled in an entry or a line, until its status is Cleared.</li>
         </ul>
       </details>
@@ -295,7 +298,7 @@ export async function ClientPendingReportTab({ ctx, sp }: { ctx: AppContext; sp:
           {names.map((n) => (
             <Card key={n} title={`${n} (${byClient.get(n)!.length})`} padded={false} actions={<Link href={letterHref(n)} className="text-xs font-medium text-brand-700 hover:underline">Letter to the client</Link>}>
               <Table minWidth={820}>
-                <thead><tr><Th>Information / document needed</Th><Th>Asked on</Th><Th>Days</Th><Th>Needed by</Th><Th>Recorded by</Th><Th>From</Th></tr></thead>
+                <thead><tr><Th>Information / document needed</Th><Th>Asked on</Th><Th>Days</Th><Th>Needed by</Th><Th>Recorded by</Th><Th>From</Th>{canTask && <Th>Task</Th>}</tr></thead>
                 <tbody>
                   {byClient.get(n)!.map((r) => (
                     <tr key={r.key}>
@@ -305,6 +308,7 @@ export async function ClientPendingReportTab({ ctx, sp }: { ctx: AppContext; sp:
                       <Td className="whitespace-nowrap text-xs">{r.dueBy ? <span className={late(r) ? "font-semibold text-danger" : ""}>{fmt(r.dueBy)}</span> : "—"}</Td>
                       <Td className="text-xs">{r.by ?? "—"}</Td>
                       <Td className="text-xs"><Link href={r.href} className="font-medium text-brand-700 hover:underline">{CLIENT_PENDING_SOURCES[r.source]}</Link></Td>
+                      {canTask && <Td className="whitespace-nowrap text-xs">{r.href.startsWith("/app/tasks/") ? <Link href={r.href} className="text-brand-700 hover:underline">Open task</Link> : <Link href={`/app/tasks/new?${new URLSearchParams({ clientName: r.client, title: `Get from client: ${r.item}`.replace(/\s+/g, " ").slice(0, 160) })}`} className="font-medium text-brand-700 hover:underline">Create task</Link>}</Td>}
                     </tr>
                   ))}
                 </tbody>

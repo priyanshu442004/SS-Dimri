@@ -2,12 +2,13 @@ import Link from "next/link";
 import { clientScope } from "@/lib/services/clients";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/db";
+import { can } from "@/lib/permissions";
 import { requireCapability } from "@/lib/session";
 import { formatDate, formatDateTime, isoDateInTz, minutesToHhmm } from "@/lib/dates";
 import { buildClientReport } from "@/lib/services/client-report";
-import { Card, DetailList, EmptyState, humanize, Notice, PageHeader, Stat, StatusBadge, TabNav, Table, Td, Th } from "@/components/ui";
-import { addDueAction, saveSnapshotAction, setObservationAction, updateDueAction } from "../actions";
-import { DueForm, DueUpdateForm, ObservationForm, PrintButton, SnapshotForm } from "./forms";
+import { Card, DetailList, EmptyState, humanize, PageHeader, Stat, StatusBadge, TabNav, Table, Td, Th } from "@/components/ui";
+import { saveSnapshotAction, setObservationAction } from "../actions";
+import { ObservationForm, PrintButton, SnapshotForm } from "./forms";
 import { BarList, ChartCard, TrendLine } from "@/components/charts";
 
 const inr = (n: number) => `₹ ${n.toLocaleString("en-IN", { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
@@ -25,7 +26,6 @@ export default async function ClientReportPage({ params, searchParams }: PagePro
   if (!exists) notFound();
   const r = await buildClientReport(ctx.organization.id, id, from, to);
   const base = `/app/reports/clients/${id}?from=${from}&to=${to}`;
-  const services = await prisma.clientService.findMany({ where: { clientId: id }, include: { service: { select: { name: true } } } });
 
   return (
     <>
@@ -178,27 +178,25 @@ export default async function ClientReportPage({ params, searchParams }: PagePro
       )}
 
       {tab === "dues" && (
-        <div className="grid gap-6 lg:grid-cols-[2fr_1fr]">
-          <div className="space-y-3">
-            <Notice tone="info">Dues are recorded manually until the fee, invoice and payment process is confirmed. This is not an accounting ledger.</Notice>
-            {r.dues.length === 0 ? <EmptyState kind="chart" title="No dues recorded" /> : r.dues.map((d) => (
-              <article key={d.id} className="rounded-lg border border-line bg-surface p-4 text-sm">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div>
-                    <p className="font-medium">{d.description}</p>
-                    <p className="text-xs text-muted">{[d.service, d.reference && `Ref ${d.reference}`, d.dueDate && `due ${formatDate(new Date(d.dueDate))}`].filter(Boolean).join(" · ")}</p>
-                  </div>
-                  <div className="text-right"><p className="font-semibold">{inr(d.amount)}</p><StatusBadge status={d.status} /></div>
-                </div>
-                {d.followUps.length > 0 && <ul className="mt-2 space-y-0.5 text-xs text-muted">{d.followUps.map((f, i) => <li key={i}>{formatDateTime(new Date(f.at))}: {f.note}</li>)}</ul>}
-                <div className="mt-3 border-t border-line pt-3"><DueUpdateForm action={updateDueAction.bind(null, id, d.id)} status={d.status} /></div>
-              </article>
-            ))}
-          </div>
-          <Card title="Record a due" className="h-fit">
-            <DueForm action={addDueAction.bind(null, id)} services={services.map((s) => ({ value: s.id, label: s.service.name }))} />
-          </Card>
-        </div>
+        <Card title={`Outstanding: ${inr(r.duesOutstanding)}`} padded={false} actions={can(ctx, "dues.manage") && <Link href={`/app/dues/${id}`} className="text-sm font-medium text-brand-700 hover:underline print:hidden">Invoices, payments & follow-up</Link>}>
+          {r.dues.length === 0 ? <div className="p-4"><EmptyState kind="chart" title="No invoice recorded" /></div> : (
+            <Table minWidth={820}>
+              <thead><tr><Th>Invoice</Th><Th>Date</Th><Th>Due</Th><Th>Amount</Th><Th>Received</Th><Th>TDS</Th><Th>Balance</Th><Th>Status</Th></tr></thead>
+              <tbody>
+                {r.dues.map((d) => (
+                  <tr key={d.id}>
+                    <Td><span className="font-medium">{d.reference ?? d.description}</span><div className="text-xs text-muted">{[d.reference && d.description, d.service].filter(Boolean).join(" · ")}</div></Td>
+                    <Td className="whitespace-nowrap">{d.invoiceDate ? formatDate(new Date(d.invoiceDate)) : "—"}</Td>
+                    <Td className="whitespace-nowrap">{d.dueDate ? formatDate(new Date(d.dueDate)) : "—"}</Td>
+                    <Td className="tabular-nums">{inr(d.amount)}</Td><Td className="tabular-nums">{d.received ? inr(d.received) : "—"}</Td><Td className="tabular-nums">{d.tds ? inr(d.tds) : "—"}</Td>
+                    <Td className="font-semibold tabular-nums">{d.balance ? inr(d.balance) : "—"}</Td>
+                    <Td>{d.status === "OPEN" ? (d.received + d.tds > 0 ? "Part paid" : "Unpaid") : d.status === "SETTLED" ? "Paid" : "Written off"}</Td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          )}
+        </Card>
       )}
 
       {tab === "history" && <History clientId={id} />}

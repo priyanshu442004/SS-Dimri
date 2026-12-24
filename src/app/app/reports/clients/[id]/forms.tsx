@@ -1,6 +1,6 @@
 "use client";
 
-import { ActionForm, SelectField, SubmitButton, TextArea, TextField, type FormState } from "@/components/form";
+import { ActionForm, SubmitButton, TextArea, type FormState } from "@/components/form";
 
 type Act = (p: FormState, fd: FormData) => Promise<FormState>;
 
@@ -28,34 +28,6 @@ export function SnapshotForm({ action, from, to }: { action: Act; from: string; 
       <input type="hidden" name="to" value={to} />
       <TextArea label="Summary / details for the period" name="notes" rows={3} />
       <SubmitButton>Save snapshot</SubmitButton>
-    </ActionForm>
-  );
-}
-
-export function DueForm({ action, services }: { action: Act; services: { value: string; label: string }[] }) {
-  return (
-    <ActionForm action={action} resetOnSuccess>
-      <TextField label="Description" name="description" required placeholder="e.g. Retainer fee — September" />
-      <TextField label="Amount (₹)" name="amount" type="number" min={0} step="0.01" required inputMode="decimal" />
-      <TextField label="Due date" name="dueDate" type="date" />
-      <TextField label="Reference (invoice no.)" name="referenceNumber" />
-      <SelectField label="Service" name="clientServiceId" options={services} />
-      <TextArea label="Notes" name="notes" rows={2} />
-      <SubmitButton>Record due</SubmitButton>
-    </ActionForm>
-  );
-}
-
-export function DueUpdateForm({ action, status }: { action: Act; status: string }) {
-  return (
-    <ActionForm action={action} resetOnSuccess>
-      <div className="grid gap-2 sm:grid-cols-[10rem_1fr_auto] sm:items-end">
-        <SelectField label="Status" name="status" placeholder={null} defaultValue={status} options={[
-          { value: "OPEN", label: "Open" }, { value: "SETTLED", label: "Settled" }, { value: "WRITTEN_OFF", label: "Written off" },
-        ]} />
-        <TextField label="Follow-up note" name="note" />
-        <SubmitButton size="sm" variant="secondary">Save</SubmitButton>
-      </div>
     </ActionForm>
   );
 }

@@ -4,6 +4,7 @@ import { myPlanStatus } from "./daily-plans";
 import { getPolicy, hasAcceptedRules } from "./office-rules";
 import { NO_EMPLOYEE } from "@/lib/ids";
 import { prisma } from "@/lib/db";
+import { dueSum } from "@/lib/domain/debtors";
 import { byRank } from "@/lib/domain/task-order";
 import { taskRanks } from "./task-order";
 import { addDays, dateOnly, isoDateInTz } from "@/lib/dates";
@@ -28,7 +29,7 @@ export async function orgOverview(ctx: AppContext) {
     prisma.attendanceRecord.count({ where: { organizationId: org, attendanceDate: today, status: { in: ["PRESENT", "HALF_DAY"] } } }),
     prisma.leaveRequest.count({ where: { organizationId: org, status: "APPROVED", fromDate: { lte: today }, toDate: { gte: today } } }),
     prisma.pendingItem.groupBy({ by: ["pendingWith"], where: { organizationId: org, status: { not: "CLOSED" } }, _count: true }),
-    prisma.clientDue.aggregate({ where: { organizationId: org, status: "OPEN" }, _sum: { amount: true }, _count: true }),
+    prisma.clientDue.aggregate({ where: { organizationId: org, status: "OPEN" }, _sum: { amount: true, receivedAmount: true, tdsAmount: true }, _count: true }),
     prisma.timesheetEntry.aggregate({ where: { organizationId: org, workDate: today }, _sum: { approxMinutes: true }, _count: true }),
     prisma.auditLog.findMany({ where: { organizationId: org }, orderBy: { createdAt: "desc" }, take: 8, include: { actor: { select: { name: true } } } }),
     prisma.teamAllocation.count({ where: { organizationId: org, status: "ACTIVE" } }),
@@ -46,7 +47,7 @@ export async function orgOverview(ctx: AppContext) {
     leaveToday,
     pendingClient: pendingByWith.find((p) => p.pendingWith === "CLIENT")?._count ?? 0,
     pendingTeam: pendingByWith.find((p) => p.pendingWith === "TEAM_MEMBER")?._count ?? 0,
-    duesAmount: Number(duesOpen._sum.amount ?? 0),
+    duesAmount: dueSum(duesOpen._sum),
     duesCount: duesOpen._count,
     timesheetMinutesToday: timesheetToday._sum.approxMinutes ?? 0,
     timesheetEntriesToday: timesheetToday._count,

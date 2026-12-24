@@ -103,13 +103,13 @@ export async function sendMail(m: {
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
-function layout(firm: string, body: string) {
+function layout(firm: string, body: string, footer = `This is an automated message from the ${firm} practice portal. Do not share your password with anyone.`) {
   return `<!doctype html><html><body style="margin:0;background:#f5f4f0;font-family:Arial,Helvetica,sans-serif;color:#1b1f24">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:24px 12px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border:1px solid #dedbd3;border-radius:8px">
 <tr><td style="padding:20px 24px;border-bottom:1px solid #dedbd3;font-weight:bold">${esc(firm)}</td></tr>
 <tr><td style="padding:24px;font-size:15px;line-height:1.55">${body}</td></tr>
-<tr><td style="padding:16px 24px;border-top:1px solid #dedbd3;font-size:12px;color:#5d6470">This is an automated message from the ${esc(firm)} practice portal. Do not share your password with anyone.</td></tr>
+<tr><td style="padding:16px 24px;border-top:1px solid #dedbd3;font-size:12px;color:#5d6470">${esc(footer)}</td></tr>
 </table></td></tr></table></body></html>`;
 }
 
@@ -158,6 +158,12 @@ You can also read it in the portal and ${v.action}: ${v.url}`;
   const html = layout(v.firm, `<p>Hello ${esc(v.name)},</p><p>${esc(v.firm)} has issued you a <strong>${esc(v.title.toLowerCase())}</strong>. It is attached to this email.</p>
 <p>You can also read it in the portal and ${esc(v.action)}.</p>${button(v.url, `Open ${v.title.toLowerCase()}`)}`);
   return { subject, text, html };
+}
+
+/** A plain letter to a client (payment reminder): the approved wording, paragraph by paragraph. */
+export function textEmail(v: { firm: string; subject: string; text: string }) {
+  const html = layout(v.firm, v.text.split(/\n{2,}/).map((p) => `<p>${esc(p).replace(/\n/g, "<br>")}</p>`).join(""), `Sent by ${v.firm}. Reply to this email for any question about these invoices.`);
+  return { subject: v.subject, text: v.text, html };
 }
 
 /** An ERP notice (task assigned, leave decided, …) sent by email for the events the firm chose. */

@@ -8,6 +8,7 @@ import { addDays, formatTime, minutesToHhmm, todayDateOnly, toIsoDate, zonedDate
 import { OPEN_STATUSES } from "@/lib/domain/task-workflow";
 import type { AppContext } from "@/lib/session";
 import { BillsToday } from "./utility-bills/bills-today";
+import { DebtorTiles } from "./dues/debtor-tiles";
 
 /**
  * The three "my day" tiles every dashboard opens with (client, 3 Dec 2026: "for every person there should
@@ -16,7 +17,7 @@ import { BillsToday } from "./utility-bills/bills-today";
  * figures, whatever their role.
  */
 export async function MyStrip({ ctx, children }: { ctx: AppContext; children?: React.ReactNode }) {
-  if (!ctx.employee) return <>{children && <div className="mb-6 flex justify-end">{children}</div>}<BirthdaysThisWeek ctx={ctx} /></>;
+  if (!ctx.employee) return <>{children && <div className="mb-6 flex justify-end">{children}</div>}<BirthdaysThisWeek ctx={ctx} /><DebtorTiles ctx={ctx} /></>;
   const me = ctx.employee.id;
   const tz = ctx.organization.timezone;
   const today = todayDateOnly(tz);
@@ -83,6 +84,7 @@ export async function MyStrip({ ctx, children }: { ctx: AppContext; children?: R
       </div>
       {children && <div className="flex items-center">{children}</div>}
     </div>
+    <DebtorTiles ctx={ctx} />
     {/* Utility bills to pay / verify today (Maker, Checker, Owner): nothing when there are none. */}
     <div className="mb-6 empty:hidden"><BillsToday ctx={ctx} compact /></div>
     </>

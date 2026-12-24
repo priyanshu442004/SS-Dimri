@@ -109,7 +109,9 @@ export function PolicyForm({ action, d }: { action: Act; d: D }) {
       </fieldset>
       <fieldset className="grid gap-3 sm:grid-cols-3">
         <legend className="mb-2 text-sm font-semibold">Morning plan and EOD report (rule 2)</legend>
-        {t("Morning plan due by", "morningPlanBy")}
+        {t("First check of the day: morning plan", "planCheckAt", "Member and Team Lead are reminded at this time")}
+        {t("Second check: progress update after lunch", "progressCheckAt", "Member and Team Lead are reminded at this time")}
+        {t("Morning plan is late after", "morningPlanBy")}
         {n("Fine for an EOD not filed (₹)", "eodPenaltyRupees", "Filed the same day, or next morning within 1 hour of marking in = no fine")}
         {n("Fine for a Team Lead not escalating (₹)", "leadPenaltyRupees")}
         {t("Remind the approver of plans not approved by", "planApprovalRemindAt", "Once a day; listed in Exception reports → Morning plan approval")}

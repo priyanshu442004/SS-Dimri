@@ -31,6 +31,7 @@ const OBSERVATION_TYPES = new Set([
   "compliance.escalated",
   "employee.memo",
   "utility.overdue",
+  "debtor.promise_missed",
 ]);
 
 export type NotificationTab = "notifications" | "observations" | "exceptions";

@@ -38,6 +38,7 @@ export async function GET(req: Request, { params }: RouteContext<"/api/files/[id
       clientEsiCertificate: { select: { id: true } },
       clientPfCertificate: { select: { id: true } },
       followUp: { select: { clientVisible: true, pendingItem: { select: { clientId: true, clientVisible: true } } } },
+      clientDueInvoice: { select: { clientId: true, client: { select: { debtor: { select: { ownerEmployeeId: true } } } } } },
       conveyanceBill: { select: { employeeId: true } },
       resumeSubmission: { select: { uploadedById: true } },
       jobOpeningJd: { select: { status: true } },
@@ -54,7 +55,7 @@ export async function GET(req: Request, { params }: RouteContext<"/api/files/[id
 
   const clientOwner =
     file.clientDocument?.clientId ?? file.clientProfilePicture?.id ?? file.clientMsmeCertificate?.id ?? file.clientEsiCertificate?.id ??
-    file.clientPfCertificate?.id ?? (file.followUp?.clientVisible && file.followUp.pendingItem?.clientVisible ? file.followUp.pendingItem.clientId : null);
+    file.clientPfCertificate?.id ?? file.clientDueInvoice?.clientId ?? (file.followUp?.clientVisible && file.followUp.pendingItem?.clientVisible ? file.followUp.pendingItem.clientId : null);
 
   let allowed: boolean;
   if (ctx.access.state === "locked") {
@@ -83,6 +84,10 @@ export async function GET(req: Request, { params }: RouteContext<"/api/files/[id
   } else if (file.conveyanceBill) {
     // A conveyance bill: the person who claimed it and those who approve claims.
     allowed = file.conveyanceBill.employeeId === me || can(ctx, "payroll.manage");
+  } else if (file.clientDueInvoice) {
+    // An invoice copy: those with the Fees & dues right for the clients they see, and whoever follows up the payment.
+    allowed = (!!me && file.clientDueInvoice.client.debtor?.ownerEmployeeId === me) ||
+      (can(ctx, "dues.manage") && !!(await prisma.client.findFirst({ where: { AND: [clientScope(ctx), { id: file.clientDueInvoice.clientId }] }, select: { id: true } })));
   } else if (file.taskAttachment) {
     const task = file.taskAttachment.task;
     allowed = (can(ctx, "tasks.view_all") && !!(await prisma.task.findFirst({ where: { AND: [taskScope(ctx), { id: task.id }] }, select: { id: true } }))) || task.createdById === ctx.user.id || task.makerEmployeeId === me || task.checkerEmployeeId === me || task.assignments.some((a) => a.employeeId === me);

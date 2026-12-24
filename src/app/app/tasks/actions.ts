@@ -20,7 +20,9 @@ import {
   taskEditSchema,
 } from "@/lib/services/tasks";
 import { decideEscalation, decideEscalationSchema, escalateSchema, escalateTask, withdrawEscalation } from "@/lib/services/task-escalations";
+import { LAST } from "@/lib/domain/task-order";
 import { moveTask } from "@/lib/services/task-order";
+import { linkObservationTask } from "@/lib/services/observations";
 import { hasFile } from "@/lib/services/files";
 import { setFlash } from "@/lib/flash";
 
@@ -48,17 +50,19 @@ export async function createTaskAction(_p: ActionState, fd: FormData): Promise<A
   const more = moreTasks(fd);
   if (!more) return { ok: false, message: "Check the additional tasks: each needs a name (up to 200 letters), at most 20 at a time." };
   // Order of work: P1, P2 … chosen by a lead for the first task; the next ones follow it.
-  const order = /^\d{1,2}$/.test(String(fd.get("order") ?? "")) ? Number(fd.get("order")) || null : null;
+  const order = /^\d{1,4}$/.test(String(fd.get("order") ?? "")) ? Number(fd.get("order")) || null : null;
   const ids: string[] = [];
   const clients = [...new Set([...parsed.data["clientIds[]"], ...(parsed.data.clientId ? [parsed.data.clientId] : [])])];
+  const observation = /^[0-9a-f-]{36}$/i.test(String(fd.get("observationId") ?? "")) ? String(fd.get("observationId")) : null;
   const r = await safeAction(async () => {
     const ctx = await actionContext("tasks.create");
     // One task per client, each with the same details, people, reminders and attachments, so each
     // client's work, portal and timesheet stay separate.
-    const place = () => (order === null ? null : order + ids.length);
+    const place = () => (order === null ? null : order >= LAST ? LAST : order + ids.length);
     for (const clientId of clients.length ? clients : [undefined]) {
       ids.push((await createTask(ctx, { ...parsed.data, clientId, ...(clients.length > 1 ? { clientServiceId: undefined } : {}) }, fd, place())).id);
     }
+    if (observation) await linkObservationTask(ctx, observation, ids[0]);
     // The additional tasks share the people, clients, maker and checker; notes and files belong to the first.
     for (const t of more) {
       for (const clientId of clients.length ? clients : [undefined]) {
@@ -214,10 +218,10 @@ function refreshWork(taskId?: string) {
 /** Move a task to a place in the person's order of work (1 = do first). */
 export async function moveTaskAction(employeeId: string, taskId: string, to: number): Promise<ActionState> {
   return safeAction(async () => {
-    const ctx = await actionContext("tasks.review");
-    const name = await moveTask(ctx, employeeId, taskId, Math.max(1, Math.trunc(Number(to)) || 1));
+    const ctx = await actionContext("tasks.use"); // a Team Lead for their line, an administrator for everyone: checked in the service
+    const r = await moveTask(ctx, employeeId, taskId, Math.max(1, Math.trunc(Number(to)) || 1));
     refreshWork();
-    return { ok: true, message: `Order of work of ${name} changed.` };
+    return { ok: true, message: `Now P${r.place} for ${r.name}.` };
   });
 }
 

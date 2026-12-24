@@ -9,6 +9,7 @@ import { deliverDueReminders } from "@/lib/services/tasks";
 import { formatDateTime } from "@/lib/dates";
 import { syncCareersMailbox } from "@/lib/careers/mailbox";
 import { generateIfDue } from "@/lib/services/compliance-autotasks";
+import { hasDebtorAccess } from "@/lib/services/debtors";
 import { hasBillAccess, myBillsToday } from "@/lib/services/utility-bills";
 import { AccessWatcher } from "@/components/access-watcher";
 import { ViewOnlyProvider } from "@/components/view-only";
@@ -47,7 +48,7 @@ export default async function AppLayout({ children }: LayoutProps<"/app">) {
 
   // Everything the menu needs, read at the same time rather than one after another (each read is a round trip).
   const staffSide = !awaiting && ctx.role !== "CLIENT";
-  const [unread, badges, bills, mine, lead, birthdays] = await Promise.all([
+  const [unread, badges, bills, mine, lead, birthdays, debtors] = await Promise.all([
     prisma.notification.count({ where: { userId: ctx.user.id, organizationId: orgId, readAt: null } }),
     awaiting ? ({} as Record<string, number>) : navBadges(ctx),
     staffSide ? hasBillAccess(ctx).catch(() => false) : false,
@@ -56,12 +57,13 @@ export default async function AppLayout({ children }: LayoutProps<"/app">) {
     staffSide ? exceptionScope(ctx).then((s) => !!s, () => false) : false,
     // Administrators get a birthday pop-up once a day when someone's birthday is today (client, 4 Dec 2026).
     !awaiting && !ctx.viewOnly && can(ctx, "org.manage") ? birthdaysToday(ctx).catch(() => []) : [],
+    staffSide ? hasDebtorAccess(ctx).catch(() => false) : false,
   ]);
   if (bills && mine) badges["/app/trackers"] = mine.toPay.length + mine.toVerify.length;
 
   return (
     <AppShell
-      nav={navFor(ctx, awaiting, !!ctx.employee, { bills, lead })}
+      nav={navFor(ctx, awaiting, !!ctx.employee, { bills, lead, debtors })}
       badges={badges}
       orgName={ctx.organization.tradeName}
       userName={ctx.employee ? `${ctx.employee.firstName} ${ctx.employee.lastName ?? ""}`.trim() : ctx.user.name}

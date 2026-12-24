@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { halfDay, lineState, remarkProblem } from "@/lib/domain/midday-review";
 import { accepted, decisionProblem, reasonProblem } from "@/lib/domain/task-escalation";
-import { autoIndex, byRank, inOrder, placeIn, ranks, type OrderItem } from "@/lib/domain/task-order";
+import { autoIndex, byRank, fullOrder, inOrder, moveTo, ranks, type OrderItem } from "@/lib/domain/task-order";
 import { dayLegs, travelMinutes, visitState } from "@/lib/domain/travel";
 import { utilisation } from "@/lib/domain/hours-utilisation";
 import { billHref, billsHref, oldBillsHref } from "@/lib/domain/utility-bills";
@@ -59,9 +59,13 @@ describe("order of work: P1, P2, P3", () => {
   });
   it("puts a new task by hand at the chosen place, or by its priority", () => {
     const l = [task("a", 1, { priority: "HIGH" }), task("b", 2), task("n", null, { priority: "HIGH" })];
-    expect(placeIn(l, "n", 1)).toEqual(["n", "a", "b"]);
-    expect(placeIn(l, "n", 99)).toEqual(["a", "b", "n"]);
-    expect(placeIn(l, "n", null)).toEqual(["a", "n", "b"]);
+    const after = (at: number | null) => {
+      const places = new Map(moveTo(l, "n", at).map((x) => [x.key, x.place]));
+      return fullOrder(l.map((t) => ({ ...t, sequence: places.get(t.taskId) ?? t.sequence }))).map((t) => t.taskId);
+    };
+    expect(after(1)).toEqual(["n", "a", "b"]);
+    expect(after(99)).toEqual(["a", "b", "n"]);
+    expect(after(null)).toEqual(["a", "n", "b"]);
     expect(autoIndex([task("a", 1)], { isAsap: true, priority: "LOW" })).toBe(0);
   });
   it("orders the lines of a day, leaving the others as they were", () => {

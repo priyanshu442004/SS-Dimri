@@ -10,11 +10,40 @@ export type OrderItem = {
   priority: string;
   dueAt: Date | null;
   assignedAt: Date;
+  /** Compliance work nobody has placed: it comes by the hundred, so it follows the other work (client, 23 Dec 2026). */
+  later?: boolean;
 };
 
 const RANK: Record<string, number> = { HIGH: 1, MEDIUM: 2, LOW: 3 };
 /** Urgent (ASAP) first, then High, Medium, Low. */
 export const urgency = (t: { isAsap: boolean; priority: string }) => (t.isAsap ? 0 : RANK[t.priority] ?? 2);
+
+/**
+ * Every piece of work of a person in one order (client, 23 Dec 2026: "priority S.No. 1, 2, 3 for every task"):
+ * placed work by its place; anything else slips in where its priority belongs; unplaced compliance work follows.
+ */
+export function fullOrder<T extends OrderItem>(items: readonly T[]): T[] {
+  const out = inOrder(items.filter((i) => i.sequence !== null));
+  for (const i of inOrder(items.filter((x) => x.sequence === null && !x.later))) out.splice(autoIndex(out, i), 0, i);
+  return [...out, ...inOrder(items.filter((i) => i.sequence === null && i.later))];
+}
+
+/**
+ * Put one piece of work at place `at` (1 = first; null = by its priority). Returns only the places that must be
+ * kept: everything up to the last placed or ordinary work; the compliance work after it keeps its natural order.
+ */
+export const LAST = 1000; // "Last": after all other work, before the compliance work nobody placed
+export function moveTo<T extends OrderItem>(items: readonly T[], key: string, at: number | null): { key: string; place: number }[] {
+  const moved = items.find((i) => i.taskId === key);
+  if (!moved || (at === null && moved.later && moved.sequence === null)) return [];
+  const rest = fullOrder(items.filter((i) => i.taskId !== key));
+  const known = rest.filter((i) => i.sequence !== null || !i.later);
+  const i = at === null ? autoIndex(known, moved) : at === LAST ? known.length : Math.min(Math.max(at, 1) - 1, rest.length);
+  const list = [...rest];
+  list.splice(i, 0, moved);
+  const last = Math.max(i, list.findLastIndex((x) => x.sequence !== null || !x.later));
+  return list.slice(0, last + 1).map((x, n) => ({ key: x.taskId, place: n + 1, was: x.sequence })).filter((x) => x.was !== x.place).map(({ key: k, place }) => ({ key: k, place }));
+}
 
 /** Placed tasks by their place, then the others by urgency, due date and the date they were given. */
 export function inOrder<T extends OrderItem>(items: readonly T[]): T[] {
@@ -36,17 +65,6 @@ export function autoIndex(ordered: readonly { isAsap: boolean; priority: string 
     return first === -1 ? ordered.length : first;
   }
   return ordered.findLastIndex((t) => urgency(t) <= u) + 1;
-}
-
-/** Put a task at place `at` (1 = do first; null = automatic) in the person's order. Returns all ids in order. */
-export function placeIn<T extends OrderItem>(items: readonly T[], taskId: string, at: number | null): string[] {
-  const task = items.find((t) => t.taskId === taskId);
-  const rest = inOrder(items.filter((t) => t.taskId !== taskId));
-  if (!task) return rest.map((t) => t.taskId);
-  const i = at === null ? autoIndex(rest, task) : Math.min(Math.max(at, 1) - 1, rest.length);
-  const ids = rest.map((t) => t.taskId);
-  ids.splice(i, 0, taskId);
-  return ids;
 }
 
 /** P1, P2 … for the ids in order. */

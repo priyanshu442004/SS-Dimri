@@ -4,6 +4,7 @@ import { addDays, dateOnly, hhmmToMinutes, toIsoDate, todayDateOnly } from "@/li
 import { eodDeadlines, eodRuleApplies, eodState, leadFined, nextWorkingDay, personFined, type EodState } from "@/lib/domain/daily-plan";
 import { lineIds, seesFirm } from "@/lib/hierarchy";
 import type { AppContext } from "@/lib/session";
+import { missedChecks } from "./plan-checks";
 import { getPolicy, holidaySet, leadsOf, ruleSubjects, scheduleOf } from "./office-rules";
 
 // Exception reports (client tracker S.No. 174–175, 8 Dec 2026): who did not file the EOD report or filed it
@@ -172,6 +173,54 @@ export async function exceptionFilterOptions(ctx: AppContext, scope: "ALL" | str
 export function defaultPeriod(tz: string) {
   const today = todayDateOnly(tz);
   return { from: toIsoDate(addDays(today, -7)), to: toIsoDate(today) };
+}
+
+const teamOf = (id: string, p: Awaited<ReturnType<typeof people>>) => (p.leads.get(id) ?? []).map((l) => p.leadNames.get(l)).filter(Boolean).join(", ") || null;
+const withLead = (p: Awaited<ReturnType<typeof people>>, f: ExceptionFilters) => (f.approvers.length ? p.rows.filter((e) => (p.leads.get(e.id) ?? []).some((l) => f.approvers.includes(l))) : p.rows);
+
+/** Morning plan (10:00) and 2 pm progress update sent late or not at all, by people at work that day (tracker S.No. 208). */
+export async function planCheckExceptions(ctx: Viewer, scope: "ALL" | string[], f: ExceptionFilters) {
+  const p = await people(ctx, scope, f);
+  const by = new Map(withLead(p, f).map((e) => [e.id, e]));
+  if (!by.size) return [];
+  const rows = await missedChecks(ctx.organization.id, ctx.organization.timezone, [...by.keys()], f.from, f.to);
+  return rows.map((r) => ({ ...r, department: by.get(r.employeeId)?.department?.name ?? null, teamLeader: teamOf(r.employeeId, p) }))
+    .sort((a, b) => b.date.localeCompare(a.date) || a.name.localeCompare(b.name));
+}
+
+export type PendingReasonRow = {
+  key: string; date: string; employeeId: string; employee: string; teamLeader: string | null; department: string | null;
+  task: string; reason: string; status: "PENDING" | "CARRIED_FORWARD"; pendingWith: string | null; clients: string[]; taskId: string | null; notDue: boolean;
+};
+
+/**
+ * Work left pending or carried forward in filed EOD reports, with the reason given (tracker S.No. 209). The same work
+ * for many clients with the same reason is one row that names the clients.
+ */
+export async function pendingReasons(ctx: Viewer, scope: "ALL" | string[], f: ExceptionFilters): Promise<PendingReasonRow[]> {
+  const p = await people(ctx, scope, f);
+  const by = new Map(withLead(p, f).map((e) => [e.id, e]));
+  if (!by.size) return [];
+  const items = await prisma.dailyPlanItem.findMany({
+    where: { status: { in: ["PENDING", "CARRIED_FORWARD"] }, plan: { employeeId: { in: [...by.keys()] }, planDate: { gte: dateOnly(f.from), lte: dateOnly(f.to) }, eodSubmittedAt: { not: null } } },
+    orderBy: [{ plan: { planDate: "desc" } }, { sortOrder: "asc" }], take: 50_000,
+    select: { task: true, reason: true, status: true, pendingWith: true, clientName: true, taskId: true, plan: { select: { planDate: true, employeeId: true } } },
+  });
+  const out = new Map<string, PendingReasonRow>();
+  for (const i of items) {
+    const e = by.get(i.plan.employeeId)!;
+    const date = toIsoDate(i.plan.planDate);
+    const reason = i.reason?.trim() ?? "";
+    const key = [date, e.id, i.task, reason, i.status, i.pendingWith].join("|");
+    const row = out.get(key);
+    if (row) {
+      if (i.clientName && !row.clients.includes(i.clientName)) row.clients.push(i.clientName);
+      row.taskId = null;
+    } else {
+      out.set(key, { key, date, employeeId: e.id, employee: nameOf(e), teamLeader: teamOf(e.id, p), department: e.department?.name ?? null, task: i.task, reason, status: i.status as PendingReasonRow["status"], pendingWith: i.pendingWith, clients: i.clientName ? [i.clientName] : [], taskId: i.taskId, notDue: reason.startsWith("Not due yet") });
+    }
+  }
+  return [...out.values()].sort((a, b) => b.date.localeCompare(a.date) || a.employee.localeCompare(b.employee));
 }
 
 export type LocationExceptionRow = {

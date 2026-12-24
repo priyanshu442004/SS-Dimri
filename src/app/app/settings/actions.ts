@@ -176,9 +176,13 @@ const policySchema = z.object({
   geofenceRadiusM: zInt(25, 5000).default(200),
   geofenceUnknown: z.enum(["ALLOW", "BLOCK"]).default("ALLOW"),
   planApprovalRemindAt: hhmm.default("11:00"),
+  planCheckAt: hhmm.default("10:00"),
+  progressCheckAt: hhmm.default("14:00"),
 })
   // The times must follow each other through the day, or every rule built on them misbehaves.
   .refine((v) => toMin(v.officeStart) < toMin(v.reportingGraceUntil) && toMin(v.reportingGraceUntil) < toMin(v.autoAbsentAt), { message: "Office start, grace and the absent time must be in that order", path: ["autoAbsentAt"] })
+  .refine((v) => toMin(v.planCheckAt) <= toMin(v.morningPlanBy), { message: "The first check comes before the plan is late", path: ["planCheckAt"] })
+  .refine((v) => toMin(v.progressCheckAt) >= toMin(v.lunchEnd) && toMin(v.progressCheckAt) < toMin(v.officeEnd), { message: "The second check comes after lunch and before the office closes", path: ["progressCheckAt"] })
   .refine((v) => toMin(v.lunchStart) < toMin(v.lunchEnd), { message: "Lunch must end after it starts", path: ["lunchEnd"] })
   .refine((v) => toMin(v.halfDayIfLeavingBefore) <= toMin(v.officeEnd) && toMin(v.officeEnd) <= toMin(v.leavingGraceUntil), { message: "Half-day time, office end and overtime start must be in that order", path: ["leavingGraceUntil"] });
 

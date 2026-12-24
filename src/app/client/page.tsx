@@ -1,3 +1,4 @@
+import { dueSum } from "@/lib/domain/debtors";
 import Link from "next/link";
 import { requireClientContext } from "@/lib/session";
 import { formatDate } from "@/lib/dates";
@@ -15,7 +16,7 @@ const CLIENT_STATUS: Record<string, string> = {
 export default async function ClientDashboard() {
   const ctx = await requireClientContext();
   const o = await portalOverview(ctx);
-  const duesTotal = o.dues.reduce((s, d) => s + Number(d.amount), 0);
+  const duesTotal = o.dues.reduce((s, d) => s + dueSum(d), 0);
   return (
     <>
       <div className="app-rise pub-night-grid relative mb-6 overflow-hidden rounded-2xl px-6 py-6 text-paper sm:px-8">
@@ -130,8 +131,8 @@ export default async function ClientDashboard() {
               <ul className="divide-y divide-line text-sm">
                 {o.dues.map((d) => (
                   <li key={d.id} className="flex justify-between gap-2 py-2">
-                    <span>{d.description}<span className="block text-xs text-muted">{[d.referenceNumber, d.dueDate && `due ${formatDate(d.dueDate)}`].filter(Boolean).join(" · ")}</span></span>
-                    <span className="font-medium">{inr(Number(d.amount))}</span>
+                    <span>{d.description}<span className="block text-xs text-muted">{[d.referenceNumber && `Invoice ${d.referenceNumber}`, d.invoiceDate && formatDate(d.invoiceDate), dueSum(d) < Number(d.amount) && `balance of ${inr(Number(d.amount))}`, d.dueDate && `due ${formatDate(d.dueDate)}`].filter(Boolean).join(" · ")}</span>{d.invoiceFileId && <a href={`/api/files/${d.invoiceFileId}?inline=1`} target="_blank" rel="noreferrer" className="text-xs font-medium text-brand-700 hover:underline">Open invoice</a>}</span>
+                    <span className="font-medium">{inr(dueSum(d))}</span>
                   </li>
                 ))}
               </ul>

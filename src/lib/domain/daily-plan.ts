@@ -92,6 +92,14 @@ export const planIsLate = (day: string, submittedAt: Date | null, dueBy: Date) =
 
 export type EodLine = { status: "DONE" | "PENDING" | "CARRIED_FORWARD" | null; reason: string | null; task: string };
 
+/** Words that say that a line is not done, not why (client, 23 Dec 2026: a real reason for every pending line). */
+const NO_REASON = new Set(["pending", "not done", "not completed", "not complete", "incomplete", "carried forward", "carry forward", "carried", "not finished", "none", "nothing", "same", "work pending", "task pending", "still pending", "no reason", "reason", "will do", "to do"]);
+/** Is this a reason: at least 4 letters, and not just "pending"? */
+export const givesReason = (reason: string | null | undefined) => {
+  const t = (reason ?? "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  return t.replace(/[^\p{L}]/gu, "").length >= 4 && !NO_REASON.has(t);
+};
+
 /** Problems that stop the EOD from being filed: every line needs a status, and a reason when not done. */
 export function eodProblems(lines: EodLine[]): string[] {
   const out: string[] = [];
@@ -99,6 +107,7 @@ export function eodProblems(lines: EodLine[]): string[] {
   for (const l of lines) {
     if (!l.status) out.push(`Choose Done, Pending or Carried Forward for "${short(l.task)}".`);
     else if (l.status !== "DONE" && !l.reason?.trim()) out.push(`Give the reason "${short(l.task)}" is not done.`);
+    else if (l.status !== "DONE" && !givesReason(l.reason)) out.push(`Say why "${short(l.task)}" is not done: "${short(l.reason!.trim())}" is not a reason.`);
   }
   return out;
 }

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { prisma } from "@/lib/db";
+import { dueSum } from "@/lib/domain/debtors";
 import { requireCapability } from "@/lib/session";
 import { clientScope } from "@/lib/services/clients";
 import { dateOnly, isoDateInTz, minutesToHhmm } from "@/lib/dates";
@@ -19,7 +20,7 @@ export default async function ClientReportsIndex() {
     prisma.client.findMany({ where: { AND: [clientScope(ctx), { status: { in: ["ACTIVE", "ON_HOLD"] } }] }, orderBy: { tradeName: "asc" }, select: { id: true, tradeName: true, clientCode: true } }),
     prisma.task.groupBy({ by: ["clientId"], where: { organizationId: org, status: { notIn: ["COMPLETED", "CANCELLED"] }, clientId: { not: null } }, _count: true }),
     prisma.pendingItem.groupBy({ by: ["clientId", "pendingWith"], where: { organizationId: org, status: { not: "CLOSED" }, clientId: { not: null } }, _count: true }),
-    prisma.clientDue.groupBy({ by: ["clientId"], where: { organizationId: org, status: "OPEN" }, _sum: { amount: true } }),
+    prisma.clientDue.groupBy({ by: ["clientId"], where: { organizationId: org, status: "OPEN" }, _sum: { amount: true, receivedAmount: true, tdsAmount: true } }),
     prisma.timesheetEntry.groupBy({ by: ["clientId"], where: { organizationId: org, workDate: { gte: monthStart }, clientId: { not: null } }, _sum: { approxMinutes: true } }),
   ]);
   const get = <T extends { clientId: string | null }>(rows: T[], id: string) => rows.find((r) => r.clientId === id);
@@ -34,7 +35,7 @@ export default async function ClientReportsIndex() {
             {clients.map((c) => {
               const ours = pending.find((p) => p.clientId === c.id && p.pendingWith === "TEAM_MEMBER")?._count ?? 0;
               const theirs = pending.find((p) => p.clientId === c.id && p.pendingWith === "CLIENT")?._count ?? 0;
-              const due = Number(get(dues, c.id)?._sum.amount ?? 0);
+              const due = dueSum(get(dues, c.id)?._sum);
               const mins = get(hours, c.id)?._sum.approxMinutes ?? 0;
               return (
                 <tr key={c.id} className="hover:bg-subtle/50">

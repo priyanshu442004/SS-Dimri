@@ -29,11 +29,17 @@ export default async function NewTaskPage({ searchParams }: PageProps<"/app/task
     return [e.value, { name: e.label.split(" — ")[0], count: list.length, tasks: list.slice(0, 4).map((t: { title: string }) => t.title) }];
   }));
   const person = typeof sp.person === "string" && employees.some((e) => e.value === sp.person) ? sp.person : "";
+  // A task made from a client observation or from a line of the Client Pending Report (tracker S.No. 210).
+  const text = (k: string, max: number) => (typeof sp[k] === "string" ? (sp[k] as string).trim().slice(0, max) : "");
+  const observation = text("observation", 36);
+  // The pending report knows the client by name only.
+  const clientName = text("clientName", 200).toLowerCase();
+  const client = text("client", 36) || (clientName ? clients.find((c) => c.label.split(" — ")[0].trim().toLowerCase() === clientName || c.label.trim().toLowerCase() === clientName)?.value ?? "" : "");
   return (
     <>
       <PageHeader icon={<ListPlus />} title="New task" back={{ href: "/app/tasks", label: "Tasks" }} description="Quick create: a title or a voice note, and an assignee, are enough. Add details, images or documents as needed." />
       <Card className="max-w-4xl">
-        <TaskForm employees={employees} clients={clients} defaultClient={typeof sp.client === "string" ? sp.client : ""} now={dateTimeLocalInTz(new Date(), ctx.organization.timezone)} timezone={ctx.organization.timezone} canShare={lead} defaultPerson={person} load={load} standardTasks={standardTasks} />
+        <TaskForm employees={employees} clients={clients} defaultClient={client} defaultTitle={text("title", 200)} defaultDetails={text("details", 2000)} observation={/^[0-9a-f-]{36}$/i.test(observation) ? observation : ""} now={dateTimeLocalInTz(new Date(), ctx.organization.timezone)} timezone={ctx.organization.timezone} canShare={lead} defaultPerson={person} load={load} standardTasks={standardTasks} />
       </Card>
     </>
   );

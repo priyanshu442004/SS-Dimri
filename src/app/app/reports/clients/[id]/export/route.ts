@@ -49,9 +49,9 @@ export async function GET(req: Request, { params }: RouteContext<"/app/reports/c
     ...r.pendingClientSide.map((p) => [p.what, p.requestedOn, p.dueBy, p.status, p.daysPending]),
     ["Items pending with our team", r.pendingOurSide.filter((p) => p.status !== "CLOSED").length],
     [],
-    ["Due", "Service", "Reference", "Amount (INR)", "Due date", "Status"],
-    ...r.dues.map((d) => [d.description, d.service, d.reference, d.amount, d.dueDate, d.status]),
-    ["Outstanding total", null, null, r.duesOutstanding],
+    ["Due", "Service", "Invoice no.", "Invoice date", "Amount (INR)", "Received (INR)", "TDS (INR)", "Balance (INR)", "Due date", "Status"],
+    ...r.dues.map((d) => [d.description, d.service, d.reference, d.invoiceDate, d.amount, d.received, d.tds, d.balance, d.dueDate, d.status]),
+    ["Outstanding total", null, null, null, null, null, null, r.duesOutstanding],
   ];
   await prisma.$transaction((tx) => audit(tx, ctx, "client_report.exported", "client", id, { from, to }));
 

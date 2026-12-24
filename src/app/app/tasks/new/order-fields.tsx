@@ -3,13 +3,14 @@
 import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { SelectField } from "@/components/form";
+import { LAST } from "@/lib/domain/task-order";
 
 export type WorkLoad = Record<string, { name: string; tasks: string[]; count: number }>;
 
 const PLACES = [
   { value: "1", label: "P1 – do this first" },
   ...Array.from({ length: 9 }, (_, i) => ({ value: String(i + 2), label: `P${i + 2}` })),
-  { value: "99", label: "Last, after all other tasks" },
+  { value: String(LAST), label: "Last, after all other tasks" },
 ];
 
 /** Where the new task goes in the order of work of the people it is given to (client, 21 Dec 2026). */

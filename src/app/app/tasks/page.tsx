@@ -17,7 +17,7 @@ import { Badge, EmptyState, LinkButton, PageHeader, Pagination, StatusBadge, Tab
 import { ListChecks, Mic } from "lucide-react";
 import { byRank } from "@/lib/domain/task-order";
 import { escalatedTaskIds } from "@/lib/services/task-escalations";
-import { taskRanks } from "@/lib/services/task-order";
+import { mayOrderSomeone, taskRanks } from "@/lib/services/task-order";
 import { OrderTab } from "./order-tab";
 import { PBadge } from "./p-badge";
 
@@ -45,15 +45,16 @@ export default async function TasksPage({ searchParams }: PageProps<"/app/tasks"
   const me = ctx.employee?.id ?? NO_EMPLOYEE;
   // Tasks open on "My tasks" for everyone (tracker S.No. 77). The other tabs show only to those who use them:
   // "Assigned by me" to people who have given tasks, "Awaiting my review" to reviewers, "All tasks" to leads.
-  const [givenCount, reviewCount] = await Promise.all([
+  const [givenCount, reviewCount, orders] = await Promise.all([
     prisma.task.count({ where: { AND: [taskScope(ctx), assignedByMe(ctx)] } }),
     prisma.task.count({ where: { AND: [taskScope(ctx), { status: "PENDING_REVIEW", checkerEmployeeId: me }] } }),
+    mayOrderSomeone(ctx),
   ]);
   const tabs = {
     assigned: givenCount > 0 || can(ctx, "tasks.view_all"),
     review: can(ctx, "tasks.review") || reviewCount > 0,
     all: can(ctx, "tasks.view_all"),
-    order: can(ctx, "tasks.review"),
+    order: orders,
   };
   const asked = typeof sp.scope === "string" ? sp.scope : "mine";
   const scope = asked === "mine" || (asked in tabs && tabs[asked as keyof typeof tabs]) ? asked : "mine";

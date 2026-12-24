@@ -20,7 +20,7 @@ export const HI_COMMON: Record<string, string> = {
   "Letterhead (salary slips)": "लेटरहेड (वेतन पर्ची)", "My advances": "मेरे एडवांस", "Request an advance": "एडवांस का अनुरोध करें", "Request advance": "एडवांस का अनुरोध करें",
   "Sort by priority": "प्राथमिकता से क्रम", Priority: "प्राथमिकता", Urgent: "अत्यावश्यक", "Add more services": "और सेवाएँ जोड़ें", "+ Add more services": "+ और सेवाएँ जोड़ें",
   "Withdraw": "वापस लें", "Hand over": "हैंडओवर करें", "End now": "अभी समाप्त करें",
-  "Fees & dues": "फ़ीस और बकाया", "Team allocation": "टीम आवंटन", Tasks: "टास्क", Timesheet: "टाइमशीट", "Day reports": "दैनिक रिपोर्ट", "Pending tracker": "लंबित ट्रैकर",
+  "Fees & dues": "फ़ीस और बकाया", "Debtors & fees": "बकायेदार और फ़ीस", "Team allocation": "टीम आवंटन", Tasks: "टास्क", Timesheet: "टाइमशीट", "Day reports": "दैनिक रिपोर्ट", "Pending tracker": "लंबित ट्रैकर",
   Attendance: "उपस्थिति", Payroll: "पेरोल", Employees: "कर्मचारी", "Services & departments": "सेवाएँ और विभाग", Compliance: "अनुपालन", Settings: "सेटिंग्स",
   "My onboarding": "मेरी ऑनबोर्डिंग", "My profile": "मेरी प्रोफ़ाइल", "My employee record": "मेरा कर्मचारी रिकॉर्ड", Overview: "सारांश", Work: "कार्य", People: "लोग", Setup: "सेटअप", "Getting started": "शुरुआत",
   Home: "होम", Approvals: "स्वीकृतियाँ", New: "नया", Reports: "रिपोर्ट", "No access": "पहुँच नहीं", Search: "खोजें", "Import from Excel": "Excel से आयात", Details: "विवरण",

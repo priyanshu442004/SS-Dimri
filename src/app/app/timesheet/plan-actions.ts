@@ -5,6 +5,7 @@ import { BusinessRuleError, parseForm, safeAction, type ActionState } from "@/li
 import { markAllOnTrack, middaySchema, saveMiddayReview } from "@/lib/services/midday-review";
 import { actionContext } from "@/lib/session";
 import { escalateEod, leadReviewPlan, parseLines, saveMyEod, saveMyPlan } from "@/lib/services/daily-plans";
+import { progressSchema, saveProgress } from "@/lib/services/plan-checks";
 import { finishTodos, startTodo, stopTodo } from "@/lib/services/plan-timer";
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
@@ -100,6 +101,18 @@ export async function finishTodosAction(itemIds: string[]): Promise<ActionState>
     revalidatePath("/app/tasks");
     if (!r.done) return { ok: false, message: "None of these lines could be finished. Open them one by one." };
     return { ok: true, message: `${r.done} line${r.done === 1 ? "" : "s"} marked done${r.failed ? `; ${r.failed} could not be (open them one by one)` : ""}. Tasks are sent for review.` };
+  });
+}
+
+/** The 2 pm progress update of the member's own day (client, 23 Dec 2026). */
+export async function progressAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  const parsed = parseForm(progressSchema, fd);
+  if (!parsed.success) return parsed.state;
+  return safeAction(async () => {
+    const ctx = await actionContext("timesheet.fill_own");
+    const message = await saveProgress(ctx, parsed.data.note);
+    revalidatePath("/app/timesheet");
+    return { ok: true, message };
   });
 }
 
