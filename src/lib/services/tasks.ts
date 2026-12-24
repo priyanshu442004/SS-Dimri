@@ -17,7 +17,7 @@ import { getPolicy } from "./office-rules";
 import { TIMER_WORK, taskWorkSegments } from "@/lib/domain/task-time";
 import { trackerStatus } from "@/lib/domain/trackers";
 import { workflowFor } from "@/lib/domain/compliance-workflows";
-import { dateOnly, todayDateOnly } from "@/lib/dates";
+import { dateOnly, formatDate, todayDateOnly } from "@/lib/dates";
 import { placeTask } from "./task-order";
 
 /** Tasks the caller may see. Team members see tasks they created, or where they are assignee, maker or checker. */
@@ -380,6 +380,25 @@ export async function setTaskStage(ctx: AppContext, taskId: string, stageNo: num
     } else if (others.length) {
       await notifyEmployees(tx, ctx.organization.id, [...new Set(others)], { type: "task.remark", title: `Step updated on: ${task.title}`, body: stage?.name, link: `/app/tasks/${task.id}` });
     }
+  });
+}
+
+/**
+ * ARN / acknowledgement number and the day filed, from the tracker (client video, 24 Dec 2026). Also on a closed
+ * task: the number often comes after the return was marked done. The step and the status stay as they are.
+ */
+export async function saveFilingReference(ctx: AppContext, taskId: string, reference: string, filedOn: string | null) {
+  const task = await loadTaskForCtx(ctx, taskId);
+  if (!task || task.status === "CANCELLED") throw new BusinessRuleError("Task not found.");
+  const me = ctx.employee?.id;
+  const onTask = !!me && (task.assignments.some((a) => a.employeeId === me) || [task.makerEmployeeId, task.checkerEmployeeId, task.reviewerEmployeeId].includes(me) || task.onClientTeam);
+  if (!onTask && !can(ctx, "tasks.review")) throw new BusinessRuleError("Only the people on this task can add its ARN.");
+  const day = filedOn ? dateOnly(filedOn) : null;
+  if (day && day > todayDateOnly(ctx.organization.timezone)) throw new BusinessRuleError("The filing date cannot be in the future.");
+  await prisma.$transaction(async (tx) => {
+    const r = await tx.complianceEntry.updateMany({ where: { taskId: task.id }, data: { filingReference: reference || null, filedOn: day } });
+    if (!r.count) throw new BusinessRuleError("This task is not a return, so it has no ARN.");
+    await tx.taskActivity.create({ data: { taskId: task.id, actorUserId: ctx.user.id, type: "UPDATED", note: `${reference ? `ARN / acknowledgement: ${reference}` : "ARN removed"}${day ? ` · filed on ${formatDate(day)}` : ""}` } });
   });
 }
 

@@ -7,7 +7,7 @@ import { employeeScope } from "@/lib/hierarchy";
 import { workflowFor } from "@/lib/domain/compliance-workflows";
 import { OPEN_STATUSES } from "@/lib/domain/task-workflow";
 import {
-  evidenceOf, stepCells, tabOf, trackerStatus, TRACKER_STATUS_ORDER, workflowsOfTab, type CellState, type TrackerStatus,
+  evidenceOf, monthDays, stepCells, tabOf, trackerStatus, TRACKER_STATUS_ORDER, workflowsOfTab, type CellState, type TrackerStatus,
 } from "@/lib/domain/trackers";
 import type { AppContext } from "@/lib/session";
 import { taskScope } from "./tasks";
@@ -31,6 +31,8 @@ export type TrackerRow = {
   returnName: string | null;
   title: string; clientId: string | null; client: string; gstin: string | null; period: string | null;
   due: Date | null; status: TrackerStatus; stageNo: number; open: boolean; cells: CellState[]; stepLabel: string; maker: string | null; filedOn: Date | null; evidence: string | null;
+  /** A return: its ARN and filing date can be typed in the tracker, also when its task is closed. */
+  canReference: boolean;
 };
 
 export function parseTrackerFilters(sp: Record<string, string | string[] | undefined>): Required<Pick<TrackerFilters, "tab">> & TrackerFilters {
@@ -61,6 +63,8 @@ export async function trackerView(ctx: AppContext, f: TrackerFilters) {
   const codes = wf ? [wf.code] : workflows.map((w) => w.code);
   const now = new Date();
   const nextMonth = (m: string) => { const [y, mo] = m.split("-").map(Number); return mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, "0")}`; };
+  // A return belongs to the month its own due date falls in. Its task may carry a later date: a task made after
+  // the due date is due the day it was made (client video, 24 Dec 2026: October returns showed under December).
   const monthRange = f.month ? { gte: zonedDateTime(`${f.month}-01`, 0, tz), lt: zonedDateTime(`${nextMonth(f.month)}-01`, 0, tz) } : null;
   const clientQ = f.q ? {
     OR: [
@@ -77,7 +81,7 @@ export async function trackerView(ctx: AppContext, f: TrackerFilters) {
       // The Compliance category: tasks that belong to a client's compliance (from the rules or a compliance row).
       tab.key === "compliance" ? { complianceEntry: { isNot: null } } : {},
       item ? { complianceEntry: { complianceItemId: item.itemId } } : {},
-      monthRange ? { dueAt: monthRange } : {},
+      monthRange ? { OR: [{ complianceEntry: { dueDate: monthDays(f.month!) } }, { complianceEntry: null, dueAt: monthRange }] } : {},
       f.owner ? { OR: [{ makerEmployeeId: f.owner }, { assignments: { some: { employeeId: f.owner, removedAt: null } } }] } : {},
       f.q && clientQ ? { OR: [{ title: { contains: f.q, mode: "insensitive" } }, { client: clientQ }] } : {},
     ],
@@ -90,7 +94,7 @@ export async function trackerView(ctx: AppContext, f: TrackerFilters) {
       id: true, title: true, workflowCode: true, stageNo: true, stageUpdatedAt: true, createdAt: true, status: true, dueAt: true, completedAt: true,
       client: { select: { id: true, tradeName: true, gstRegistrations: { orderBy: { createdAt: "asc" }, take: 1, select: { gstin: true } } } },
       maker: { select: { firstName: true, lastName: true } },
-      complianceEntry: { select: { complianceItemId: true, periodKey: true, periodLabel: true, internalDueDate: true, actionTakenOn: true, item: { select: { name: true } } } },
+      complianceEntry: { select: { complianceItemId: true, periodKey: true, periodLabel: true, dueDate: true, internalDueDate: true, actionTakenOn: true, filingReference: true, filedOn: true, item: { select: { name: true } } } },
       notice: { select: { reference: true } },
     },
   }) : [];
@@ -118,11 +122,11 @@ export async function trackerView(ctx: AppContext, f: TrackerFilters) {
     return {
       code: t.workflowCode!, key: t.id, taskId: t.id, pick: null, taskDate: null, returnName: t.complianceEntry?.item?.name ?? null,
       title: t.title, clientId: t.client?.id ?? null, client: t.client?.tradeName ?? "The firm", gstin: t.client?.gstRegistrations[0]?.gstin ?? null,
-      period: t.complianceEntry?.periodLabel ?? t.notice?.reference ?? null, due: t.dueAt, status: trackerStatus(input, now), cells: stepCells(input, now),
+      period: t.complianceEntry?.periodLabel ?? t.notice?.reference ?? null, due: t.complianceEntry?.dueDate ?? t.dueAt, status: trackerStatus(input, now), cells: stepCells(input, now),
       stageNo: n, open: OPEN_STATUSES.includes(t.status),
       stepLabel: t.status === "COMPLETED" ? "Closed" : n ? `Step ${n} of ${w.stages.length}: ${w.stages[n - 1].name}` : "Not started",
       maker: t.maker ? `${t.maker.firstName} ${t.maker.lastName ?? ""}`.trim() : null,
-      filedOn: filed.get(t.id)?.at ?? t.complianceEntry?.actionTakenOn ?? (t.status === "COMPLETED" ? t.completedAt : null), evidence: filed.get(t.id)?.evidence ?? null,
+      canReference: !!t.complianceEntry, filedOn: t.complianceEntry?.filedOn ?? filed.get(t.id)?.at ?? t.complianceEntry?.actionTakenOn ?? (t.status === "COMPLETED" ? t.completedAt : null), evidence: t.complianceEntry?.filingReference ?? filed.get(t.id)?.evidence ?? null,
     };
   });
   all.push(...(await missingRows(ctx, { rules: items.filter((i) => used.has(i.itemId) && (!item || i.itemId === item.itemId)), codes, month: f.month, owner: f.owner, clientQ, tasks })));
@@ -199,7 +203,7 @@ async function missingRows(
         period: oc.label, due: oc.due, status: overdue ? "overdue" : "not_started",
         cells: (wfl?.stages ?? []).map((_, i) => (i === 0 && overdue ? "overdue" : "todo")),
         stageNo: 0, open: true, stepLabel: overdue ? "No task yet — past its due date" : oc.taskDate > today ? "No task yet — created on its task date" : "No task yet",
-        maker: null, filedOn: null, evidence: null,
+        maker: null, canReference: false, filedOn: null, evidence: null,
       };
       pending.push({ row, makerId: team.makerId });
     }

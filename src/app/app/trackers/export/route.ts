@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { can } from "@/lib/permissions";
 import { getContext } from "@/lib/session";
-import { CELL_LABELS, TRACKER_STATUS_LABELS } from "@/lib/domain/trackers";
+import { CELL_LABELS, monthName, TRACKER_STATUS_LABELS } from "@/lib/domain/trackers";
 import { parseTrackerFilters, trackerView } from "@/lib/services/trackers";
 import { xlsxResponse, type Sheet } from "@/lib/xlsx";
 
@@ -16,7 +16,7 @@ export async function GET(request: Request) {
   const v = await trackerView(ctx, f);
   const sheets: Sheet[] = v.groups.map((g) => ({
     name: g.workflow.label.replace(/[\/?*[\]:]/g, " ").slice(0, 31),
-    title: `${ctx.organization.tradeName} – Tracker: ${g.workflow.label}${v.item ? ` – ${v.item.name}` : ""}${f.month ? ` (due in ${f.month})` : ""}`,
+    title: `${ctx.organization.tradeName} – Tracker: ${g.workflow.label}${v.item ? ` – ${v.item.name}` : ""}${f.month ? ` (due in ${monthName(f.month)})` : ""}`,
     rows: [
       ["Client", "GSTIN", "Return", "Task", "Period", "Due date", ...g.workflow.stages.map((s, i) => `${i + 1}. ${s.name}`), "Status", "Step reached", "Filed on", "ARN / evidence", "Maker"],
       ...g.rows.map((r) => [r.client, r.gstin ?? "", r.returnName ?? "", r.taskId ? r.title : "No task yet", r.period ?? "", r.due, ...r.cells.map((c) => CELL_LABELS[c]), TRACKER_STATUS_LABELS[r.status], r.stepLabel, r.filedOn, r.evidence ?? "", r.maker ?? ""]),

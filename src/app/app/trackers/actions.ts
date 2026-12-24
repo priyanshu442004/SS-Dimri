@@ -7,10 +7,10 @@ import { clientScope } from "@/lib/services/clients";
 import { setApplicable } from "@/lib/services/client-compliances";
 import { generateComplianceTasks } from "@/lib/services/compliance-autotasks";
 import { z } from "zod";
-import { BusinessRuleError, safeAction, type ActionState } from "@/lib/actions";
+import { BusinessRuleError, safeAction, zIsoDate, type ActionState } from "@/lib/actions";
 import { actionContext } from "@/lib/session";
 import { createTasksFor } from "@/lib/services/compliance-autotasks";
-import { setTaskStage } from "@/lib/services/tasks";
+import { saveFilingReference, setTaskStage } from "@/lib/services/tasks";
 
 const picksSchema = z.array(z.object({ clientId: z.string().uuid(), itemId: z.string().uuid(), key: z.string().min(1).max(60) })).min(1).max(500);
 
@@ -39,6 +39,21 @@ export async function tickStepAction(taskId: string, stageNo: number): Promise<A
     revalidatePath(`/app/tasks/${taskId}`);
     revalidatePath("/app/timesheet");
     return { ok: true, message: stageNo ? `Step ${stageNo} marked done.` : "Steps reset." };
+  });
+}
+
+const referenceSchema = z.object({ reference: z.string().trim().max(100, "The ARN is too long."), filedOn: zIsoDate.nullable() });
+
+/** ARN / acknowledgement number and filing date typed in the tracker (client video, 24 Dec 2026). */
+export async function saveReferenceAction(taskId: string, input: unknown): Promise<ActionState> {
+  return safeAction(async () => {
+    const ctx = await actionContext("tasks.use");
+    const parsed = referenceSchema.safeParse(input);
+    if (!parsed.success) throw new BusinessRuleError(parsed.error.issues[0]?.message ?? "Check the ARN and the date.");
+    await saveFilingReference(ctx, taskId, parsed.data.reference, parsed.data.filedOn);
+    revalidatePath("/app/trackers");
+    revalidatePath(`/app/tasks/${taskId}`);
+    return { ok: true, message: parsed.data.reference ? "ARN saved." : "Saved." };
   });
 }
 

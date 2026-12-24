@@ -2851,6 +2851,9 @@ model ComplianceEntry {
   reminderLeadDays      Int       @default(7) @map("reminder_lead_days")
   actionTaken           Boolean   @default(false) @map("action_taken")
   actionTakenOn         DateTime? @map("action_taken_on") @db.Date
+  /// ARN / acknowledgement number and the day filed on the portal, typed in the tracker (client video, 24 Dec 2026).
+  filingReference       String?   @map("filing_reference") @db.VarChar(100)
+  filedOn               DateTime? @map("filed_on") @db.Date
   remarks               String?   @db.Text
   /// Values of the firm's extra columns: { [compliance_columns.id]: string }.
   customValues          Json      @default("{}") @map("custom_values")

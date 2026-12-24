@@ -7,7 +7,7 @@ import { toast } from "@/components/toaster";
 import { useViewOnly } from "@/components/view-only";
 import { ActionButton } from "@/components/action-button";
 import type { MissingPick } from "@/lib/services/compliance-autotasks";
-import { createMissingTasksAction, setApplicableAction, tickStepAction } from "./actions";
+import { createMissingTasksAction, saveReferenceAction, setApplicableAction, tickStepAction } from "./actions";
 
 /**
  * One cell of the client × step matrix. On an open task the steps can be ticked right here: a click on a step
@@ -38,6 +38,41 @@ export function StepCell({ taskId, n, name, state, label, cls, mark, last, ticka
     >
       {mark}
     </button>
+  );
+}
+
+/** Filed on / ARN of a return, typed in the row (Enter saves), also after its task is closed (client video, 24 Dec 2026). */
+export function FiledCell({ taskId, client, filedOn, filedText, evidence, today }: { taskId: string | null; client: string; filedOn: string | null; filedText: string; evidence: string | null; today: string }) {
+  const [open, setOpen] = useState(false);
+  const [pending, start] = useTransition();
+  const viewOnly = useViewOnly();
+  const field = "h-8 rounded-md border border-line bg-surface px-2 text-xs";
+  if (open && taskId) {
+    return (
+      <form className="flex w-44 flex-col gap-1" onSubmit={(e) => {
+        e.preventDefault();
+        const fd = new FormData(e.currentTarget);
+        start(async () => {
+          const r = await saveReferenceAction(taskId, { reference: String(fd.get("reference") ?? ""), filedOn: String(fd.get("filedOn") ?? "") || null });
+          toast(r.message ?? (r.ok === false ? "That didn't work." : "Saved."), r.ok === false ? "error" : "success");
+          if (r.ok !== false) setOpen(false);
+        });
+      }}>
+        <input name="reference" defaultValue={evidence ?? ""} maxLength={100} autoFocus placeholder="ARN / ack. number" aria-label={`ARN of ${client}`} className={field} />
+        <input name="filedOn" type="date" defaultValue={filedOn ?? ""} max={today} aria-label={`Filed on, ${client}`} className={field} />
+        <span className="flex gap-1">
+          <button type="submit" disabled={pending} className={buttonClass("primary", "sm")}>{pending ? "Saving…" : "Save"}</button>
+          <button type="button" disabled={pending} onClick={() => setOpen(false)} className={buttonClass("secondary", "sm")}>Cancel</button>
+        </span>
+      </form>
+    );
+  }
+  return (
+    <>
+      {filedText}
+      {evidence && <div className="max-w-40 truncate text-muted" title={evidence}>{evidence}</div>}
+      {taskId && !viewOnly && <button type="button" onClick={() => setOpen(true)} aria-label={`${evidence ? "Change" : "Add"} ARN of ${client}`} className="block text-brand-700 hover:underline">{evidence ? "Change" : "Add ARN"}</button>}
+    </>
   );
 }
 

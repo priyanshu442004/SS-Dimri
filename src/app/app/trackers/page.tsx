@@ -6,9 +6,9 @@ import clsx from "clsx";
 import { requireCapability } from "@/lib/session";
 import { can } from "@/lib/permissions";
 import { AutoSubmitSelect } from "@/components/auto-submit";
-import { ApplicabilityList, CreateMissing, NotApplicable, StepCell } from "./cells";
+import { ApplicabilityList, CreateMissing, FiledCell, NotApplicable, StepCell } from "./cells";
 import { formatDate, isoDateInTz } from "@/lib/dates";
-import { CELL_LABELS, TRACKER_STATUS_LABELS, TRACKER_STATUS_ORDER, TRACKER_TABS, type CellState, type TrackerStatus } from "@/lib/domain/trackers";
+import { CELL_LABELS, monthName, periodsText, TRACKER_STATUS_LABELS, TRACKER_STATUS_ORDER, TRACKER_TABS, type CellState, type TrackerStatus } from "@/lib/domain/trackers";
 import { applicabilityView, parseTrackerFilters, trackerOwners, trackerView } from "@/lib/services/trackers";
 import { billsHref } from "@/lib/domain/utility-bills";
 import { hasBillAccess } from "@/lib/services/utility-bills";
@@ -54,7 +54,8 @@ export default async function TrackersPage({ searchParams }: { searchParams: Pro
 
   async function Steps() {
     const [v, owners] = await Promise.all([trackerView(ctx, f), trackerOwners(ctx)]);
-    const thisMonth = isoDateInTz(new Date(), ctx.organization.timezone).slice(0, 7);
+    const today = isoDateInTz(new Date(), ctx.organization.timezone);
+    const thisMonth = today.slice(0, 7);
     const manage = can(ctx, "compliance.manage");
     const filterForm = (
       <form className="flex flex-wrap items-end gap-2" role="search">
@@ -74,7 +75,7 @@ export default async function TrackersPage({ searchParams }: { searchParams: Pro
             </AutoSubmitSelect>
           </label>
         )}
-        <label className="text-xs text-muted">Period (due in)
+        <label className="text-xs text-muted">Due in (month)
           <input type="month" name="month" defaultValue={f.month ?? ""} className={`${selectCls} block`} />
         </label>
         <label className="text-xs text-muted">Maker
@@ -122,13 +123,14 @@ export default async function TrackersPage({ searchParams }: { searchParams: Pro
         </div>
         {filterForm}
         {switcher}
+        {f.month && v.rows.length > 0 && <p className="text-sm text-muted">Only returns with a due date in <b className="text-ink">{monthName(f.month)}</b>{periodsText(v.rows.map((r) => r.period)) && <> · period: <b className="text-ink">{periodsText(v.rows.map((r) => r.period))}</b></>}. A monthly return is due in the month after its period.</p>}
         <div className="flex flex-wrap gap-3 text-xs text-muted" aria-label="Key">
           {(["done", "working", "overdue", "todo", "na"] as CellState[]).map((c) => <span key={c} className="inline-flex items-center gap-1"><span className={clsx("grid size-4 place-items-center rounded text-[10px]", CELL_CLS[c])}>{CELL_MARK[c]}</span>{CELL_LABELS[c]}</span>)}
           <span>· Click a step on an open task to tick it done.</span>
         </div>
         {v.missing > 0 && (
           <div className="flex flex-wrap items-center gap-3 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-sm">
-            <span><b>{v.missing}</b> {v.missing === 1 ? "return has" : "returns have"} no task yet{f.month ? ` (due in ${f.month})` : " (due last month or this month)"}: shown as <b>No task yet</b>. Overdue ones are past their due date.</span>
+            <span><b>{v.missing}</b> {v.missing === 1 ? "return has" : "returns have"} no task yet{f.month ? ` (due in ${monthName(f.month)})` : " (due last month or this month)"}: shown as <b>No task yet</b>. Overdue ones are past their due date.</span>
             {manage && <CreateMissing picks={v.rows.flatMap((r) => (r.pick ? [r.pick] : [])).slice(0, 500)} label={`Create ${Math.min(v.missing, 500)} task${v.missing === 1 ? "" : "s"}`} confirm={`Create ${Math.min(v.missing, 500)} task(s) for the client teams now?`} />}
           </div>
         )}
@@ -137,7 +139,7 @@ export default async function TrackersPage({ searchParams }: { searchParams: Pro
         ) : v.total === 0 && !v.item && (f.tab === "appeals" || f.tab === "refunds") ? (
           <EmptyState kind="documents" title="No client marked yet">Choose the return above (GST appeal, refund …), then <b>Applicable to which clients?</b> — mark the clients with Yes and enter the order date: their tasks are created and they show here.</EmptyState>
         ) : v.total === 0 ? (
-          <EmptyState kind="documents" title={v.item ? `No ${v.item.name} for any client${f.month ? ` due in ${f.month}` : ""}` : "Nothing to track here yet"}>{v.item ? <>No client has this return, or none falls due in this period. Use <Link href={qs({ view: "apply" })} className="font-medium text-brand-700 underline">Applicable to which clients?</Link> to mark the clients with Yes, or choose another month.</> : "Returns appear here from the compliances ticked for each client — with their task once it is created, and as No task yet before that."}</EmptyState>
+          <EmptyState kind="documents" title={v.item ? `No ${v.item.name} for any client${f.month ? ` due in ${monthName(f.month)}` : ""}` : "Nothing to track here yet"}>{v.item ? <>No client has this return, or none falls due in this period. Use <Link href={qs({ view: "apply" })} className="font-medium text-brand-700 underline">Applicable to which clients?</Link> to mark the clients with Yes, or choose another month.</> : "Returns appear here from the compliances ticked for each client — with their task once it is created, and as No task yet before that."}</EmptyState>
         ) : v.groups.every((g) => g.rows.length === 0) ? (
           <EmptyState kind="documents" title="Nothing matches">Try another filter.</EmptyState>
         ) : v.groups.filter((g) => g.rows.length).map((g) => (
@@ -167,7 +169,7 @@ export default async function TrackersPage({ searchParams }: { searchParams: Pro
                     ))}
                     <Td className="text-xs"><Badge tone={STATUS_TONE[r.status]}>{r.pick && r.status === "not_started" ? "No task yet" : TRACKER_STATUS_LABELS[r.status]}</Badge><div className="mt-1 max-w-52 truncate text-muted" title={r.stepLabel}>{r.pick && r.taskDate && r.status === "not_started" ? `Task on ${formatDate(r.taskDate)}` : r.stepLabel}</div>
                       {r.pick && manage && <div className="mt-1 flex gap-1 whitespace-nowrap"><CreateMissing picks={[r.pick]} label="Create task" /><NotApplicable itemId={r.pick.itemId} clientId={r.pick.clientId} /></div>}</Td>
-                    <Td className="whitespace-nowrap text-xs">{r.filedOn ? formatDate(r.filedOn) : "—"}{r.evidence && <div className="max-w-40 truncate text-muted" title={r.evidence}>{r.evidence}</div>}</Td>
+                    <Td className="whitespace-nowrap text-xs"><FiledCell taskId={r.canReference ? r.taskId : null} client={r.client} filedOn={r.filedOn ? isoDateInTz(r.filedOn, ctx.organization.timezone) : null} filedText={r.filedOn ? formatDate(r.filedOn) : "—"} evidence={r.evidence} today={today} /></Td>
                     <Td className="text-xs">{r.maker ?? "—"}</Td>
                   </tr>
                 ))}

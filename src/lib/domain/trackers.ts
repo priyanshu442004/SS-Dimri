@@ -105,3 +105,18 @@ export function evidenceOf(note: string | null | undefined): string | null {
   const i = note.indexOf(" — ");
   return i >= 0 ? note.slice(i + 3).trim() || null : null;
 }
+
+/** First day of the month "2026-12" and of the next one, as dates without a time (due dates are stored so). */
+export function monthDays(month: string): { gte: Date; lt: Date } {
+  const [y, m] = month.split("-").map(Number);
+  return { gte: new Date(Date.UTC(y, m - 1, 1)), lt: new Date(Date.UTC(y, m, 1)) };
+}
+
+/** "2026-12" → "December 2026". */
+export const monthName = (month: string) => monthDays(month).gte.toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
+
+/** "Nov-2026" / "Oct-2026, Nov-2026 and 2 more": the periods of the rows shown. */
+export function periodsText(periods: (string | null)[]): string {
+  const all = [...new Set(periods.filter((p): p is string => !!p))];
+  return all.length > 3 ? `${all.slice(0, 3).join(", ")} and ${all.length - 3} more` : all.join(", ");
+}
