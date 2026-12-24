@@ -233,6 +233,12 @@ export async function taskActionsFor(ctx: AppContext, task: NonNullable<Awaited<
   return availableActions(task.status as TaskStatus, actorFor(ctx, task), task);
 }
 
+/** Next line number of a person's timesheet day; several tasks finished at once wait for each other here. */
+export async function nextSerial(tx: Prisma.TransactionClient, employeeId: string, day: Date) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`timesheet-serial:${employeeId}`}, 0))`;
+  return (await tx.timesheetEntry.count({ where: { employeeId, workDate: day } })) + 1;
+}
+
 /**
  * Returns the minutes added to the person's timesheet when they send the task for review
  * (time from each "Start / resume work" to the next status change), else 0.
@@ -284,7 +290,7 @@ export async function performTaskAction(ctx: AppContext, taskId: string, action:
         const allocation = task.clientId
           ? await tx.teamAllocation.findFirst({ where: { clientId: task.clientId, employeeId: ctx.employee.id, status: { in: ["ACTIVE", "PLANNED", "ENDED"] }, startDate: { lte: day }, OR: [{ endDate: null }, { endDate: { gte: day } }] }, select: { id: true, resourceType: true } })
           : null;
-        const serialNumber = (await tx.timesheetEntry.count({ where: { employeeId: ctx.employee.id, workDate: day } })) + 1;
+        const serialNumber = await nextSerial(tx, ctx.employee.id, day);
         await tx.timesheetEntry.create({
           data: {
             organizationId: ctx.organization.id, employeeId: ctx.employee.id, serialNumber, workDate: day,

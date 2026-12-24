@@ -363,7 +363,7 @@ export async function TeamPlansTab({ ctx, sp }: { ctx: AppContext; sp: SP }) {
   // Who has and who has not updated at the two checks of the day (client, 23 Dec 2026, S.No. 208).
   const [checks, times] = await Promise.all([checksOf(ctx.organization.id, tz, rows.map((r) => r.employee.id), iso), checkTimes(ctx.organization.id, tz, iso)]);
   const orderOf = open && iso === today ? { list: (await ordersFor(ctx.organization.id, [open.employee.id])).get(open.employee.id) ?? [], may: !ctx.viewOnly && (await mayOrder(ctx, open.employee.id)) } : null;
-  const orderEscalated = orderOf ? await escalatedTaskIds(orderOf.list.map((t) => t.taskId).filter((k) => !k.startsWith("l:"))) : new Set<string>();
+  const orderEscalated = orderOf ? await escalatedTaskIds(orderOf.list.map((t) => t.taskId)) : new Set<string>();
   const ranks = new Map((orderOf?.list ?? []).map((t, i) => [t.taskId, i + 1]));
   const memberFines = rows.map((r) => ({ name: nameOf(r.employee), f: fines.get(r.employee.id) })).filter((x) => x.f?.eodMissed.length);
 

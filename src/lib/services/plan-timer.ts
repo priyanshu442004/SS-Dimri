@@ -12,7 +12,7 @@ import { carryCandidates } from "./daily-plans";
 import { followUpsFor, inr } from "./debtors";
 import { getPolicy, plansApplyTo, ruleSubjects } from "./office-rules";
 import { earlierPlaces } from "./task-order";
-import { clientTeamTasks, loadTaskForCtx, performTaskAction, taskActionsFor } from "./tasks";
+import { clientTeamTasks, loadTaskForCtx, nextSerial, performTaskAction, taskActionsFor } from "./tasks";
 
 // The to-do list (client feedback, 17 Nov 2026): every line of today's morning plan — and every open
 // task given to the person, added to the plan by itself — has Start / Stop. Stop writes the timed
@@ -179,7 +179,7 @@ async function logStretch(tx: Prisma.TransactionClient, ctx: AppContext, item: T
     });
     return minutes;
   }
-  const serialNumber = (await tx.timesheetEntry.count({ where: { employeeId: me, workDate: day } })) + 1;
+  const serialNumber = await nextSerial(tx, me, day);
   await tx.timesheetEntry.create({
     data: {
       organizationId: ctx.organization.id, employeeId: me, serialNumber, workDate: day,
@@ -264,6 +264,8 @@ export async function stopTodo(ctx: AppContext, itemId: string, done: boolean): 
 
 /** Most lines finished in one go from the to-do list. */
 export const MAX_BULK_DONE = 100;
+/** Lines finished side by side: one by one, 58 tasks took a minute (24 Dec 2026). */
+const BULK_AT_ONCE = 5;
 
 /**
  * Finishes several of today's lines at once (one return filed for many clients). Task lines are started when
@@ -273,7 +275,7 @@ export async function finishTodos(ctx: AppContext, itemIds: string[]): Promise<{
   const today = todayDateOnly(ctx.organization.timezone);
   let done = 0;
   let failed = 0;
-  for (const id of itemIds.slice(0, MAX_BULK_DONE)) {
+  const finish = async (id: string) => {
     try {
       const item = await myItem(ctx, id);
       if (item.plan.planDate.getTime() !== today.getTime() || item.plan.eodSubmittedAt || item.utilityBillId || item.debtorId) throw new BusinessRuleError("This line cannot be finished here.");
@@ -289,6 +291,10 @@ export async function finishTodos(ctx: AppContext, itemIds: string[]): Promise<{
       if (!(e instanceof BusinessRuleError)) console.error("to-do line not finished", id, e instanceof Error ? e.message : e);
       failed++;
     }
-  }
+  };
+  const queue = [...new Set(itemIds)].slice(0, MAX_BULK_DONE);
+  await Promise.all(Array.from({ length: BULK_AT_ONCE }, async () => {
+    for (let id = queue.shift(); id; id = queue.shift()) await finish(id);
+  }));
   return { done, failed };
 }

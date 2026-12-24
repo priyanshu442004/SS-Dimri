@@ -221,7 +221,9 @@ export function myEscalations(employeeId: string, since: Date): Promise<Escalati
 }
 
 /** Which of these tasks have a request waiting (the "Escalated" badge in lists). */
-export async function escalatedTaskIds(taskIds: string[]): Promise<Set<string>> {
+export async function escalatedTaskIds(keys: string[]): Promise<Set<string>> {
+  // The order of work also holds plan lines that are no task (`l:<line id>`, task-order.ts): they cannot be escalated.
+  const taskIds = keys.filter((k) => !k.startsWith("l:"));
   if (!taskIds.length) return new Set();
   return new Set((await prisma.taskEscalation.findMany({ where: { taskId: { in: taskIds }, status: "PENDING" }, select: { taskId: true } })).map((e) => e.taskId));
 }

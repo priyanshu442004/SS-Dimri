@@ -52,7 +52,7 @@ async function signedIn(browser: Browser, who: string, email: string) {
   return p;
 }
 const shot = async (p: Page, name: string) => (await p.waitForLoadState("networkidle").catch(() => undefined), await p.waitForTimeout(400)) ?? p.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true });
-const toast = (p: Page, text: RegExp | string) => expect(p.getByText(text).first()).toBeVisible({ timeout: 20_000 });
+const toast = (p: Page, text: RegExp | string) => expect(p.getByText(text).filter({ visible: true }).first()).toBeVisible({ timeout: 20_000 });
 const card = (p: Page, title: string) => p.locator("section").filter({ has: p.getByRole("heading", { name: title }) }).last();
 const choose = async (p: Page, scope: ReturnType<Page["locator"]>, label: string | RegExp, name: string) => {
   await scope.getByRole("combobox", { name: label }).fill(name.slice(0, 10));
@@ -284,6 +284,39 @@ test("208 – plan sent, then the 2 pm progress update; the Team Lead sees who h
   await shot(p, "208-exceptions");
   await pages.owner.goto("/app/settings?tab=policy");
   await expect(pages.owner.getByLabel(/First check of the day/)).toHaveValue("00:01");
+});
+
+test("the to-do list finishes 30 tasks at once in seconds; the order page opens with plan lines", async ({ browser }) => {
+  const old = `${day(-1)}T11:00:00+05:30`;
+  for (let i = 0; i < 30; i++) {
+    const started = i < 6; // work begun yesterday: its time goes to the timesheet when it is sent for review
+    const { rows: [t] } = await pool.query<{ id: string }>(
+      `INSERT INTO tasks (id, organization_id, client_id, title, status, maker_employee_id, checker_employee_id, due_at, created_at, updated_at)
+       VALUES (gen_random_uuid(), $1, $2, $3, $4::"TaskStatus", $5, $6, now(), now(), now()) RETURNING id`,
+      [org, ids.beta, `Bulk return ${run}`, started ? "IN_PROGRESS" : "PENDING", ids.ravi, ids.lena]);
+    await pool.query(`INSERT INTO task_assignments (id, task_id, employee_id, assigned_at) VALUES (gen_random_uuid(), $1, $2, now())`, [t.id, ids.ravi]);
+    await pool.query(`INSERT INTO compliance_entries (id, organization_id, department, compliance_type, client_id, due_date, responsible_employee_id, task_id, created_at, updated_at) VALUES (gen_random_uuid(), $1, 'GST', $2, $3, $4::date, $5, $6, now(), now())`, [org, `Bulk return ${run} ${i}`, ids.beta, today(), ids.ravi, t.id]);
+    if (started) await pool.query(`INSERT INTO task_activities (id, task_id, actor_user_id, type, from_value, to_value, created_at) SELECT gen_random_uuid(), $1, u.id, 'STATUS_CHANGED', 'PENDING', 'IN_PROGRESS', $3::timestamptz FROM users u WHERE u.email = $2`, [t.id, mail("ravi"), old]);
+  }
+  await signedIn(browser, "ravi", mail("ravi"));
+  const r = pages.ravi;
+  await r.goto("/app/timesheet?tab=plan");
+  const from = Date.now();
+  await r.getByRole("button", { name: "Mark all 30 done" }).click();
+  await r.getByRole("alertdialog").getByRole("button").last().click();
+  await expect(r.getByText(/30 lines marked done/).filter({ visible: true }).first()).toBeVisible({ timeout: 60_000 });
+  const took = Date.now() - from;
+  console.log(`30 tasks finished in ${took} ms`);
+  expect(took).toBeLessThan(15_000);
+  expect((await q<{ n: number }>(`SELECT count(*)::int AS n FROM tasks WHERE organization_id = $1 AND title = $2 AND status = 'PENDING_REVIEW'`, [org, `Bulk return ${run}`]))[0].n).toBe(30);
+  const serials = (await q<{ k: string }>(`SELECT work_date::text || '|' || serial_number AS k FROM timesheet_entries WHERE employee_id = $1`, [ids.ravi])).map((x) => x.k);
+  expect(serials.length).toBeGreaterThanOrEqual(6);
+  expect(new Set(serials).size).toBe(serials.length);
+  // A plan line that is not a task is in the order of work too: the page must open with it.
+  await pool.query(`INSERT INTO daily_plan_items (id, plan_id, task, origin, sort_order, created_at, updated_at) SELECT gen_random_uuid(), id, $2, 'PLANNED', 99, now(), now() FROM daily_plans WHERE employee_id = $1 AND plan_date = $3::date`, [ids.ravi, `Typed line ${run}`, today()]);
+  await pages.lena.goto(`/app/tasks?scope=order&person=${ids.ravi}`);
+  await expect(pages.lena.getByText(`Typed line ${run}`).first()).toBeVisible();
+  await shot(pages.lena, "207-order-with-plan-line");
 });
 
 test("209 – the EOD needs a real reason for each pending line; the Exception report shows it", async () => {
