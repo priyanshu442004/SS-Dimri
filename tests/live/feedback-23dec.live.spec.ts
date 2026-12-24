@@ -34,6 +34,7 @@ async function signedIn(browser: Browser, who: string, email: string) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, permissions: ["geolocation"], geolocation: HERE });
   contexts[who] = context;
   const p = await context.newPage();
+  p.setDefaultTimeout(30_000);
   p.on("pageerror", (e) => problems.push(`${who} ${p.url()} pageerror: ${e.message}`));
   p.on("response", (r) => { if (r.status() >= 500) problems.push(`${who} ${r.status()} ${r.url()}`); });
   p.on("dialog", (d) => void d.accept());
@@ -171,8 +172,13 @@ test("206b – the follow-up is in Sita's morning plan; logging the answer close
   await expect.poll(async () => (await q<{ d: string }>(`SELECT next_follow_up_on::text AS d FROM debtors WHERE client_id = $1`, [ids.alpha]))[0].d).toBe(day(2));
   expect((await q<{ status: string }>(`SELECT i.status FROM daily_plan_items i JOIN daily_plans p ON p.id = i.plan_id WHERE p.employee_id = $1 AND i.debtor_id IS NOT NULL`, [ids.sita]))[0].status).toBe("DONE");
   await shot(s, "206b-followed-up");
-  // Beta is not Sita's to follow up.
-  expect((await s.goto(`/app/dues/${ids.beta}`))!.status()).toBe(404);
+});
+
+test("206 rights – a client that is not Sita's to follow up stays closed", async () => {
+  const s = pages.sita;
+  await s.goto(`/app/dues/${ids.beta}`);
+  await expect(s.getByText(/not found|could not be found|does not exist/i).first()).toBeVisible();
+  await expect(s.getByRole("heading", { name: BETA })).toHaveCount(0);
 });
 
 test("206c – part payment with TDS, balance, missed promise, reminder, write-off, Excel", async () => {
@@ -204,8 +210,13 @@ test("206c – part payment with TDS, balance, missed promise, reminder, write-o
   const yes = p.getByRole("alertdialog").getByRole("button").last();
   if (await yes.isVisible({ timeout: 3000 }).catch(() => false)) await yes.click();
   await toast(p, /Reminder sent to/);
+});
+
+test("206d – write-off, every tab, Excel files, the client report shows the balance", async () => {
+  const p = pages.owner;
+  await p.goto(`/app/dues/${ids.alpha}`);
   const row = p.getByRole("row", { name: /SSD-2/ }).first();
-  await row.getByText("Write off").click();
+  await row.getByText("Write off", { exact: true }).click();
   await row.getByLabel("Reason").fill("Goodwill for the delay");
   await row.getByRole("button", { name: "Write off balance" }).click();
   await expect.poll(async () => (await q<{ status: string }>(`SELECT status FROM client_dues WHERE organization_id = $1 AND reference_number = 'SSD-2'`, [org]))[0].status, { timeout: 20_000 }).toBe("WRITTEN_OFF");
@@ -215,7 +226,7 @@ test("206c – part payment with TDS, balance, missed promise, reminder, write-o
   await xlsx(p, "/app/dues/export");
   await xlsx(p, "/app/dues/template");
   await p.goto(`/app/reports/clients/${ids.alpha}?tab=dues`);
-  await expect(p.getByRole("row", { name: /SSD-1/ })).toContainText("₹50,000");
+  await expect(p.getByRole("row", { name: /SSD-1/ })).toContainText(/₹ ?50,000Part paid/);
   await shot(p, "206c-client-report");
 });
 
@@ -279,15 +290,11 @@ test("209 – the EOD needs a real reason for each pending line; the Exception r
   const s = pages.sita, p = pages.lena;
   await s.goto("/app/timesheet?tab=plan");
   const c = card(s, "EOD report (your timesheet)");
-  const count = await c.locator("ol > li").count();
-  expect(count).toBeGreaterThan(2);
+  // P1 comes first, as in the to-do list.
+  expect((await c.getByRole("region", { name: "Added automatically" }).innerText()).match(/\bP\d+/g)).toEqual(["P1", "P2", "P3"]);
   const fill = async (reason: string) => {
-    for (let i = 0; i < count; i++) {
-      const li = c.locator("ol > li").nth(i);
-      const task = await li.getByLabel("Task", { exact: true }).inputValue();
-      await li.getByText(task === T(2) ? "Pending" : "Done", { exact: true }).first().click();
-      if (task === T(2)) await li.getByLabel(/Why it is not done/).fill(reason);
-    }
+    for (const n of [1, 2, 3]) await c.getByRole("radiogroup", { name: `Status of ${T(n)}` }).getByText(n === 2 ? "Pending" : "Done", { exact: true }).click();
+    await c.getByLabel(`Reason for ${T(2)}`).fill(reason);
   };
   await fill("pending");
   await c.getByRole("button", { name: "File EOD report" }).click();
@@ -311,7 +318,7 @@ test("210 – observation report: log, create the task from it, Excel; a task fr
   await p.goto("/app/observations");
   const f = card(p, "Log an observation");
   await f.getByLabel("Client").selectOption({ label: BETA });
-  await f.getByLabel("Observation", { exact: true }).fill("GST figures of October do not match our books");
+  await f.getByRole("textbox", { name: /^Observation/ }).fill("GST figures of October do not match our books");
   await f.getByRole("button", { name: "Log observation" }).click();
   await p.waitForURL(/\/app\/observations\/[0-9a-f-]{36}/);
   await p.goto("/app/observations?tab=report");

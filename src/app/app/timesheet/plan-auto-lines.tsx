@@ -2,6 +2,7 @@
 
 import { ChevronDown } from "lucide-react";
 import { inputCls } from "@/components/form";
+import { byRank } from "@/lib/domain/task-order";
 import { PBadge } from "../tasks/p-badge";
 import type { EditorLine, Keyed, PlanStatus } from "./plan-editor";
 
@@ -49,7 +50,8 @@ const REASON_HINT = "e.g. waiting for data from the client";
 export function AutoLines({ lines, eod, update }: { lines: Keyed<EditorLine>[]; eod: boolean; update: (keys: string[], patch: Partial<EditorLine>) => void }) {
   if (!lines.length) return null;
   const groups = new Map<string, Keyed<EditorLine>[]>();
-  for (const l of lines) groups.set(l.task, [...(groups.get(l.task) ?? []), l]);
+  // P1 first; what is done comes last.
+  for (const l of byRank(lines, (x) => x.rank)) groups.set(l.task, [...(groups.get(l.task) ?? []), l]);
   return (
     <section aria-label="Added automatically" className="overflow-hidden rounded-lg border border-line">
       <p className="border-b border-line bg-paper px-3 py-2 text-xs text-muted"><strong className="text-ink">Added automatically ({lines.length})</strong> · tasks, bills and payment follow-ups given to you. {eod ? "Answer for the whole group, or open it for a single client." : "They are part of your plan; nothing to type."}</p>

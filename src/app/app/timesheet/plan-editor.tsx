@@ -1,5 +1,6 @@
 "use client";
 
+import { byRank } from "@/lib/domain/task-order";
 import { useMemo, useState } from "react";
 import { ArrowDownUp, Plus, Trash2 } from "lucide-react";
 import { ActionForm, inputCls, SubmitButton, type FormState } from "@/components/form";
@@ -68,7 +69,7 @@ export function PlanEditor({ action, mode, lines: initial, clients, today, submi
   extraButtons?: { intent: string; label: string; variant?: "secondary" | "ghost" }[];
   note?: string | null;
 }) {
-  const [lines, setLines] = useState(() => initial.map((l) => ({ ...l, _k: key() })));
+  const [lines, setLines] = useState(() => byRank(initial, (l) => l.rank).map((l) => ({ ...l, _k: key() })));
   // When the saved lines change on the server (the plan was sent, the Team Lead edited it), show them.
   // A new priority number alone does not touch what is being typed.
   const signature = JSON.stringify(initial.map(({ rank: _rank, ...l }) => l));
@@ -76,7 +77,7 @@ export function PlanEditor({ action, mode, lines: initial, clients, today, submi
   const [seen, setSeen] = useState(signature);
   if (signature !== seen) {
     setSeen(signature);
-    setLines(initial.map((l) => ({ ...l, _k: key() })));
+    setLines(byRank(initial, (l) => l.rank).map((l) => ({ ...l, _k: key() })));
   }
   const clientChoices = useMemo(() => [...clients.map((c) => ({ id: c.value, label: c.label })), { id: "office", label: "Office / Other" }], [clients]);
   const byLabel = new Map(clients.map((c) => [c.label.toLowerCase(), c.value]));

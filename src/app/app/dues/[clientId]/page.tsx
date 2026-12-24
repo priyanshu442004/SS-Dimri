@@ -44,7 +44,7 @@ export default async function DebtorPage({ params, searchParams }: { params: Pro
         <div className="min-w-0 space-y-6">
           <Card title="Invoices" padded={false}>
             {d.invoices.length === 0 ? <div className="p-4"><EmptyState kind="chart" title="No invoice recorded" /></div> : (
-              <Table minWidth={780}>
+              <Table minWidth={660}>
                 <thead><tr><Th>Invoice</Th><Th>Date</Th><Th>Amount</Th><Th>Received</Th><Th>TDS</Th><Th>Balance</Th><Th>Status</Th></tr></thead>
                 <tbody>
                   {d.invoices.map((i) => (
