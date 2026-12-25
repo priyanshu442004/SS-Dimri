@@ -9,7 +9,9 @@ import { cutoffFor } from "@/lib/services/mark-requests";
 import { myRequestsAll, requestsToDecideAll } from "@/lib/services/requests-inbox";
 import { getPolicy } from "@/lib/services/office-rules";
 import { LeaveCancelDecisionForm, LeaveDecisionForm, RequestDecisionForm } from "../attendance/forms";
-import { decideLeaveAction, decideLeaveCancelAction, decideMarkRequestAction, decideRequestAction, withdrawLeaveAction } from "../attendance/actions";
+import { ClientHolidayDecision } from "../attendance/client-holiday";
+import { FollowingCard, RouteLine } from "../attendance/request-line";
+import { decideClientHolidayAction, decideLeaveAction, decideLeaveCancelAction, decideMarkRequestAction, decideRequestAction, withdrawLeaveAction } from "../attendance/actions";
 import { AdvanceDecisionForm } from "../payroll/forms";
 import { earliestDeductionMonth } from "@/lib/domain/advance";
 import { decideAdvanceRequestAction } from "../payroll/actions";
@@ -88,6 +90,7 @@ export async function RequestsTab({ ctx }: { ctx: AppContext }) {
               <p className="font-medium">{nameOf(l.employee)} · {range(l.fromDate, l.toDate)} · {humanize(l.leaveType)}{l.isHalfDay && ` · half day${l.halfDaySession === "SECOND" ? " (second half)" : ""}`}</p>
               {l.reason && <p className="mt-1">{l.reason}</p>}
               {!l.withIntimation && <p className="mt-1 text-xs text-warn">Asked after the reporting time</p>}
+              <RouteLine r={l} clientName={l.clientId ? inbox.clientNames.get(l.clientId) : undefined} />
               <div className="mt-2"><LeaveDecisionForm action={decideLeaveAction.bind(null, l.id)} /></div>
             </Item>
           ))}
@@ -103,12 +106,13 @@ export async function RequestsTab({ ctx }: { ctx: AppContext }) {
           ))}
         </Section>
 
-        <Section title="Late / half-day, leave early, overtime, weekly off, Sunday work" count={permissions.length + late.length} href="/app/attendance?tab=requests">
+        <Section title="Late / half-day, leave early, overtime, weekly off, client holiday, Sunday work" count={permissions.length + late.length} href="/app/attendance?tab=requests">
           {[...permissions, ...late].map((r) => (
             <Item key={r.id}>
               <p className="font-medium">{nameOf(r.employee)} · {r.kind === "LATE_ARRIVAL" ? "Late / half day" : KIND_LABEL[r.kind as keyof typeof KIND_LABEL]} · {when(r.requestDate)}{r.atTime && (r.kind === "OVERTIME" ? ` till ${r.atTime}` : ` at ${r.atTime}`)}</p>
               {r.kind === "OVERTIME" ? <p className="mt-1 text-xs"><strong>Task:</strong> {r.task} · <strong>Why it can&apos;t wait:</strong> {r.whyNotTomorrow}</p> : <p className="mt-1">{r.reason}</p>}
-              <div className="mt-2"><RequestDecisionForm action={decideRequestAction.bind(null, r.id)} late={r.kind === "LATE_ARRIVAL"} /></div>
+              <RouteLine r={r} />
+              <div className="mt-2">{r.kind === "CLIENT_HOLIDAY" ? <ClientHolidayDecision action={decideClientHolidayAction.bind(null, r.id)} /> : <RequestDecisionForm action={decideRequestAction.bind(null, r.id)} late={r.kind === "LATE_ARRIVAL"} />}</div>
             </Item>
           ))}
         </Section>
@@ -136,6 +140,7 @@ export async function RequestsTab({ ctx }: { ctx: AppContext }) {
       </div>
 
       <div className="min-w-0 space-y-6">
+        <FollowingCard rows={inbox.following} tz={tz} />
         <Card title="My requests (last 45 days)">
           <div hidden={ctx.viewOnly} className={ctx.viewOnly ? "hidden" : "mb-3 flex flex-wrap gap-2 text-xs"}>
             <Link href="/app/attendance?tab=requests" className="rounded-md border border-line px-2 py-1 font-medium hover:bg-subtle">+ Late / half day, leave early, overtime, weekly off, Sunday work</Link>
@@ -154,13 +159,13 @@ export async function RequestsTab({ ctx }: { ctx: AppContext }) {
               ))}
               {mine.leave.map((l) => (
                 <li key={l.id} className="flex flex-wrap items-start justify-between gap-2 py-2">
-                  <span className="min-w-0"><span className="font-medium">Leave</span> · {range(l.fromDate, l.toDate)}{l.cancelStatus === "PENDING" && <> · <Badge tone="info">Cancellation waiting</Badge></>}<span className="block text-xs text-muted">{l.decidedBy ? `${l.decidedBy.name}${l.decisionNote ? `: ${l.decisionNote}` : ""}` : l.reason ?? ""}</span></span>
+                  <span className="min-w-0"><span className="font-medium">Leave</span> · {range(l.fromDate, l.toDate)}{l.cancelStatus === "PENDING" && <> · <Badge tone="info">Cancellation waiting</Badge></>}<span className="block text-xs text-muted">{l.decidedBy ? `${l.decidedBy.name}${l.decisionNote ? `: ${l.decisionNote}` : ""}` : l.reason ?? ""}{(l.status === "PENDING" || l.cancelStatus === "PENDING") && <span className="block">With {l.approver ? nameOf(l.approver) : "the administrators"}</span>}</span></span>
                   <span className="flex items-center gap-1"><StatusBadge status={l.status} label={l.status === "CANCELLED" && l.cancelStatus === "APPROVED" ? "Cancelled (not taken)" : l.status === "CANCELLED" ? "Withdrawn" : undefined} />{l.status === "PENDING" && <ActionButton variant="ghost" action={withdrawLeaveAction.bind(null, l.id)} confirm="Withdraw this leave request?">Withdraw</ActionButton>}</span>
                 </li>
               ))}
               {mine.att.map((r) => (
                 <li key={r.id} className="flex flex-wrap items-start justify-between gap-2 py-2">
-                  <span className="min-w-0"><span className="font-medium">{r.kind === "LATE_ARRIVAL" ? "Late / half day" : KIND_LABEL[r.kind as keyof typeof KIND_LABEL]}</span> · {when(r.requestDate)}{r.atTime ? ` · ${r.atTime}` : ""}<span className="block text-xs text-muted">{r.decidedBy ? `${r.decidedBy.name}${r.decisionNote ? `: ${r.decisionNote}` : ""}` : r.reason ?? r.task ?? ""}</span></span>
+                  <span className="min-w-0"><span className="font-medium">{r.kind === "LATE_ARRIVAL" ? "Late / half day" : KIND_LABEL[r.kind as keyof typeof KIND_LABEL]}</span> · {when(r.requestDate)}{r.atTime ? ` · ${r.atTime}` : ""}<span className="block text-xs text-muted">{r.decidedBy ? `${r.decidedBy.name}${r.decisionNote ? `: ${r.decisionNote}` : ""}` : r.reason ?? r.task ?? ""}{r.status === "PENDING" && <span className="block">With {r.approver ? nameOf(r.approver) : "the administrators"}</span>}</span></span>
                   <StatusBadge status={r.status} label={r.kind === "LATE_ARRIVAL" ? (r.status === "REJECTED" ? "Not accepted" : r.status === "APPROVED" ? "Accepted" : r.status === "PENDING" ? "Informed" : undefined) : undefined} />
                 </li>
               ))}

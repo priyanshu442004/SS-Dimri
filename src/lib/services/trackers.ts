@@ -16,6 +16,8 @@ import { automaticWithoutDate, planOccurrences, startDateLabel } from "@/lib/dom
 import { resolveComplianceTeam } from "@/lib/domain/compliance-team";
 import { clientScope } from "./clients";
 import { extensionMap, holidaySet, loadRules, stateCodeOf } from "./compliance-rules";
+import { loginInfo, mayRevealFor, type LoginInfo } from "./portal-logins";
+import type { PortalKey } from "@/lib/domain/tracker-registers";
 import { teamsOf, type MissingPick } from "./compliance-autotasks";
 
 // Trackers menu (tracker S.No. 133): each tab lists the tasks of its work steps the person may see (the
@@ -33,7 +35,29 @@ export type TrackerRow = {
   due: Date | null; status: TrackerStatus; stageNo: number; open: boolean; cells: CellState[]; stepLabel: string; maker: string | null; filedOn: Date | null; evidence: string | null;
   /** A return: its ARN and filing date can be typed in the tracker, also when its task is closed. */
   canReference: boolean;
+  /** Login of the portal the work is done on, and the coordinator from the Team allocation (S.No. 214, 227). */
+  login?: LoginInfo | null; reveal?: boolean; coordinator?: string | null;
 };
+/** Portal of the matrix rows, by their work steps. */
+const portalOfWorkflow = (code: string): PortalKey => (/^WF_(TDS|TAN)/.test(code) ? "traces" : /^WF_(ITR|ADVTAX|AUDIT|TAXAUDIT|PAN)/.test(code) ? "incomeTax" : /^WF_(ROC|KYC)/.test(code) ? "mca" : "gst");
+const departmentOfWorkflow = (code: string) => (/^WF_TDS/.test(code) ? "TDS" : /^WF_(ITR|ADVTAX|AUDIT|TAXAUDIT|PAN|TAN)/.test(code) ? "Income Tax" : /^WF_(ROC|KYC)/.test(code) ? "ROC" : "GST");
+
+/** Adds the login and the coordinator to the rows shown. */
+async function withPeople(ctx: AppContext, rows: (TrackerRow & { code: string })[]) {
+  const ids = [...new Set(rows.map((r) => r.clientId).filter((x): x is string => !!x))];
+  if (!ids.length) return;
+  const [logins, reveal, teams] = await Promise.all([loginInfo(ids), mayRevealFor(ctx, ids), teamsOf(ctx.organization.id, ids, todayDateOnly(ctx.organization.timezone))]);
+  const makers = new Map<TrackerRow, string>();
+  for (const r of rows) {
+    if (!r.clientId) continue;
+    r.login = logins.get(r.clientId)?.[portalOfWorkflow(r.code)] ?? null;
+    r.reveal = reveal.has(r.clientId);
+    const id = resolveComplianceTeam(teams.get(r.clientId) ?? [], departmentOfWorkflow(r.code), {}, null).makerId;
+    if (id) makers.set(r, id);
+  }
+  const names = new Map((await prisma.employee.findMany({ where: { id: { in: [...new Set(makers.values())] } }, select: { id: true, firstName: true, lastName: true } })).map((e) => [e.id, `${e.firstName} ${e.lastName ?? ""}`.trim()]));
+  for (const [r, id] of makers) r.coordinator = names.get(id) ?? null;
+}
 
 export function parseTrackerFilters(sp: Record<string, string | string[] | undefined>): Required<Pick<TrackerFilters, "tab">> & TrackerFilters {
   const s = (k: string) => (typeof sp[k] === "string" ? (sp[k] as string).trim() : "");
@@ -138,6 +162,7 @@ export async function trackerView(ctx: AppContext, f: TrackerFilters) {
   // The matrix needs one set of steps: the chosen workflow, or each workflow of the tab in turn.
   const groups = (wf ? [wf] : workflows).map((w) => ({ workflow: w, rows: rows.filter((r) => r.code === w.code) })).filter((g) => g.rows.length || wf);
   const missing = rows.filter((r) => r.pick).length;
+  await withPeople(ctx, rows);
   return { tab, workflows, workflow: wf, items: items.map((i) => ({ id: i.itemId, name: i.name, workflowCode: i.workflowCode!, clients: used.get(i.itemId) ?? 0 })), item, counts, total: all.length, groups, rows, missing };
 }
 
@@ -148,18 +173,18 @@ export async function trackerView(ctx: AppContext, f: TrackerFilters) {
  * of last month to the end of this one (a return with nothing due then: its latest period): past its due date =
  * Overdue, else Not started (task on its task date).
  */
-async function missingRows(
+export async function missingRows(
   ctx: AppContext,
-  o: { rules: { itemId: string; workflowCode: string | null }[]; codes: string[]; month?: string; owner?: string; clientQ: Prisma.ClientWhereInput | null; tasks: { client: { id: string } | null; complianceEntry: { complianceItemId: string | null; periodKey: string | null } | null }[] },
+  o: { /** Due dates to look in, instead of a month (tracker registers). */ range?: { from: Date; to: Date }; rules: { itemId: string; workflowCode: string | null }[]; codes: string[]; month?: string; owner?: string; clientQ: Prisma.ClientWhereInput | null; tasks: { client: { id: string } | null; complianceEntry: { complianceItemId: string | null; periodKey: string | null } | null }[] },
 ): Promise<(TrackerRow & { code: string })[]> {
   const organizationId = ctx.organization.id;
   const ruleIds = o.rules.filter((r) => r.workflowCode && o.codes.includes(r.workflowCode)).map((r) => r.itemId);
   if (!ruleIds.length) return [];
   const today = todayDateOnly(ctx.organization.timezone);
   const iso = toIsoDate(today);
-  const from = o.month ? new Date(`${o.month}-01T00:00:00Z`) : new Date(`${iso.slice(0, 7)}-01T00:00:00Z`);
-  if (!o.month) from.setUTCMonth(from.getUTCMonth() - 1);
-  const to = new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth() + (o.month ? 1 : 2), 0));
+  const from = o.range ? o.range.from : o.month ? new Date(`${o.month}-01T00:00:00Z`) : new Date(`${iso.slice(0, 7)}-01T00:00:00Z`);
+  if (!o.month && !o.range) from.setUTCMonth(from.getUTCMonth() - 1);
+  const to = o.range ? o.range.to : new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth() + (o.month ? 1 : 2), 0));
   const [rules, holidays, extensions, links] = await Promise.all([
     loadRules(organizationId), holidaySet(organizationId), extensionMap(organizationId),
     prisma.clientCompliance.findMany({
@@ -188,7 +213,7 @@ async function missingRows(
     let occ = planOccurrences(input, from, to);
     // Quarterly / half-yearly / yearly returns with nothing due in these two months: every client of the return
     // still shows, with its latest period (client video: "TDS quarterly return — none of my clients are coming").
-    if (!occ.length && !o.month) occ = planOccurrences(input, addDays(from, -400), addDays(from, -1)).slice(-1);
+    if (!occ.length && !o.month && !o.range) occ = planOccurrences(input, addDays(from, -400), addDays(from, -1)).slice(-1);
     for (const oc of occ) {
       if (!oc.scheduled || (l.startDate && oc.due < l.startDate)) continue;
       if (have.has(`${l.clientId}|${rule.itemId}|${oc.key}`) || have.has(`${l.clientId}|${rule.itemId}|due:${toIsoDate(oc.due)}`) || have.has(`${l.clientId}|${rule.itemId}|due:${toIsoDate(oc.originalDue)}`)) continue;

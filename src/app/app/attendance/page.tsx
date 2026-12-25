@@ -3,9 +3,8 @@ import { fillMissingAddresses } from "@/lib/services/geocode";
 import { BirthdaysOnLanding } from "../birthdays-this-week";
 import { staffSuggestions } from "@/lib/services/suggest";
 import { SearchBox } from "@/components/suggest-input";
-import { NO_EMPLOYEE } from "@/lib/ids";
 import { LocationCell, VisitFence } from "./location-cell";
-import { withOverride, recentOverrides } from "@/lib/services/reporting-overrides";
+import { recentOverrides } from "@/lib/services/reporting-overrides";
 import { DeleteFileButton } from "@/components/delete-file-button";
 import { canDeleteFiles } from "@/lib/services/file-removal";
 import { lineIds, seesFirm } from "@/lib/hierarchy";
@@ -20,7 +19,7 @@ import { canDelete } from "@/lib/services/deletions";
 import { CalendarCheck2, CalendarOff, Camera, CircleCheck, CircleSlash, Clock4, LogOut, MapPin, MoonStar, UserCheck, Users, UtensilsCrossed } from "lucide-react";
 import { allowedWorkLocations, daySchedule, hhmm, isClientPlace, noLeaveBonusDays, noticeDays, scheduleAtMarkOut, TEAM_WORDS, teamHoursText, teamOf, TEAMS } from "@/lib/domain/attendance-policy";
 import { leaveUsedThisMonth, parseTeamFilters, teamAttendanceRows, todayIso, type AttendanceFilter } from "@/lib/services/attendance";
-import { getPolicy, hasAcceptedRules, holidaySet, isOffDay, reporteeIds, scheduleOf, workLocationLabels } from "@/lib/services/office-rules";
+import { getPolicy, hasAcceptedRules, holidaySet, reporteeIds, scheduleOf, workLocationLabels } from "@/lib/services/office-rules";
 import { employeeOptions, ownWorkClientOptions } from "@/lib/services/lookups";
 import { canCorrectAttendance, CORRECT_STATUS_LABEL, dayForCorrection, recentCorrections } from "@/lib/services/attendance-correction";
 import { KIND_LABEL, myRequests, pendingRequestCount, requestsToDecide } from "@/lib/services/attendance-requests";
@@ -45,10 +44,15 @@ import { OthersTab, PhotosTab, ReviewBadge, Thumb, VisitsTab, WorkersTab } from 
 import { CorrectAttendanceForm, LeaveCancelDecisionForm, LeaveCancelRequestForm, LeaveDecisionForm, SeniorLeaveCancelForm, LeaveRequestForm, LunchShiftForm, ReportingOverrideForm, RequestDecisionForm, RequestForm, ScheduleForm } from "./forms";
 import { isSeniorManagement, leaveCancelsToDecide, passedLeavesToChange } from "@/lib/services/leave-cancel";
 import { MarkCard } from "./mark-card";
+import { clientDays, withDay } from "@/lib/services/client-days";
+import { mineToDecide, routeForm, withOtherSeniors } from "@/lib/services/request-routing";
+import { ClientHolidayButton, ClientHolidayDecision } from "./client-holiday";
+import { FollowingCard, RouteLine } from "./request-line";
+import { decideClientHolidayAction, raiseClientHolidayAction } from "./actions";
 import { DayFlow, DayStep, LockedButton } from "./day-flow";
 import { DayFlags } from "./day-flags";
 import { LiveClock } from "@/components/live-clock";
-import { CalendarDays } from "lucide-react";
+import { Building2, CalendarDays } from "lucide-react";
 import { LocationPassesTab, MyLocationPasses, pendingPassCount } from "./location-pass";
 
 const nameOf = (e: { firstName: string; lastName: string | null }) => `${e.firstName} ${e.lastName ?? ""}`.trim();
@@ -65,7 +69,9 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
   const lead = can(ctx, "org.manage") || myTeam.length > 0;
   const markOthers = can(ctx, "attendance.mark_others");
   const manageWorkers = can(ctx, "attendance.workers");
-  const [photoChecks, requestCount] = await Promise.all([pendingPhotoChecks(ctx), lead ? pendingRequestCount(ctx) : Promise.resolve(0)]);
+  const [photoChecks, requestCount, leaveCount] = await Promise.all([pendingPhotoChecks(ctx), pendingRequestCount(ctx), prisma.leaveRequest.count({ where: { organizationId: ctx.organization.id, ...mineToDecide(ctx), status: "PENDING" } })]);
+  // Requests come to one senior (S.No. 231): whoever has one waiting sees the deciding side too.
+  const decides = lead || requestCount > 0 || leaveCount > 0;
   const seePhotos = viewAll || can(ctx, "attendance.review_photos") || photoChecks > 0;
   const correctRight = canCorrectAttendance(ctx);
   const passCount = correctRight ? await pendingPassCount(ctx) : 0;
@@ -91,8 +97,8 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
         current={tab}
         tabs={[
           { key: "mine", label: "My attendance", href: "/app/attendance" },
-          { key: "requests", label: lead ? "Requests & intimations" : "Inform / request", href: "/app/attendance?tab=requests", ...(requestCount ? { count: requestCount } : {}) },
-          { key: "leave", label: "Leave", href: "/app/attendance?tab=leave" },
+          { key: "requests", label: decides ? "Requests & intimations" : "Inform / request", href: "/app/attendance?tab=requests", ...(requestCount ? { count: requestCount } : {}) },
+          { key: "leave", label: "Leave", href: "/app/attendance?tab=leave", ...(leaveCount ? { count: leaveCount } : {}) },
           ...(myTeam.length ? [{ key: "myteam", label: "My team", href: "/app/attendance?tab=myteam" }] : []),
           ...(viewAll ? [{ key: "team", label: firmAttendance ? (myTeam.length ? "All attendance" : "Team attendance") : "My line (all levels)", href: "/app/attendance?tab=team" }] : []),
           ...(lead ? [{ key: "schedules", label: "Team timings", href: "/app/attendance?tab=schedules" }] : []),
@@ -170,11 +176,11 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
     const month = typeof sp.month === "string" && /^\d{4}-\d{2}$/.test(sp.month) ? sp.month : today.slice(0, 7);
     const { start, end } = monthRange(`${month}-01`);
     const day = dateOnly(today);
-    const [todayRec, records, emp, visits, missed, leaveToday, myForms, pay, plans, holidays, travels] = await Promise.all([
+    const [todayRec, records, emp, visits, missed, leaveToday, myForms, pay, plans, holidays, travels, cd, route] = await Promise.all([
       prisma.attendanceRecord.findFirst({ where: { employeeId: me, attendanceDate: day }, orderBy: { createdAt: "desc" }, include: { timeInProxyBy: { select: { name: true } } } }),
       prisma.attendanceRecord.findMany({ where: { employeeId: me, attendanceDate: { gte: start, lte: end } }, orderBy: { attendanceDate: "asc" } }),
       prisma.employee.findUniqueOrThrow({ where: { id: me }, select: { id: true, attendanceProfile: true, siteReportingTime: true, siteDayMinutes: true, siteName: true, rulesAcknowledgedAt: true, allowedWorkLocations: true } })
-        .then((e) => withOverride(ctx.organization.id, e, day)),
+        .then((e) => withDay(ctx.organization.id, e, day)),
       myVisitsToday(ctx),
       // Earlier days (last month) with a time in and no time out: their hours cannot be counted.
       prisma.attendanceRecord.findMany({
@@ -188,7 +194,10 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
       myPlanStatus(ctx),
       holidaySet(ctx.organization.id, day, day),
       myTravelsToday(ctx),
+      clientDays(ctx.organization.id, day, day, [me]),
+      routeForm(ctx),
     ]);
+    const closedClient = cd.holiday(me, today), fixedWeek = cd.week(me, today);
     const now = new Date();
     const nowMin = minutesOfDayInTz(now, tz);
     const schedule = scheduleOf(policy, emp, todayRec);
@@ -229,7 +238,10 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
     const s = row?.score;
     const scoreBy = new Map((s?.days ?? []).map((d) => [d.iso, d]));
     const weeklyOff = form("WEEKLY_OFF")?.status === "APPROVED";
-    const off = isOffDay(today, holidays) || weeklyOff;
+    const off = cd.off(me, today, holidays) || weeklyOff;
+    // "Client office closed": waiting, or other work given for the day (then check in as usual, whatever the time).
+    const closedForm = form("CLIENT_HOLIDAY");
+    const otherWork = closedForm?.status === "REJECTED" ? closedForm.task : null;
     const outWarning = !markedInOpen ? null
       : nowMin < schedule.halfDayBefore ? `It is before ${hhmm(schedule.halfDayBefore)}: leaving now counts as a half day${early?.status === "APPROVED" ? "" : ", and leaving early needs your Team Lead's permission"}.`
       : nowMin < schedule.end && early?.status !== "APPROVED" ? `Your day ends at ${hhmm(schedule.end)}. Leaving before that needs your Team Lead's permission.`
@@ -258,7 +270,12 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
             {emp.reportingOverride && (
               <Notice tone="info">Your reporting time today was changed to <strong>{emp.reportingOverride}</strong> by the administrator. You are not late if you mark in by {hhmm(schedule.graceUntil)}.</Notice>
             )}
-            {todayRec?.autoAbsentAt || (todayRec?.status === "ABSENT" && !todayRec.timeIn) ? (
+            {fixedWeek && !fixedWeek.off && <p className="mb-3 text-xs text-muted">Timing of {fixedWeek.client} today: <strong className="text-ink">{fixedWeek.opens}–{fixedWeek.closes}</strong>.</p>}
+            {otherWork && !todayRec?.timeIn && <div className="mb-3"><Notice tone="info">Your senior gave you other work today: <strong>{otherWork}</strong>. Check in there as usual; the late start is not counted.</Notice></div>}
+            {closedForm?.status === "PENDING" && <div className="mb-3"><Notice tone="info">Your client holiday request for today is waiting{closedForm.approverEmployeeId ? "" : " with the administrators"}. You are not marked absent while it waits.</Notice></div>}
+            {closedClient && !todayRec?.timeIn ? (
+              <Notice tone="ok">Today is a <strong>client holiday</strong> ({closedClient}): paid, not leave. If you work today, mark in as usual.</Notice>
+            ) : todayRec?.autoAbsentAt || (todayRec?.status === "ABSENT" && !todayRec.timeIn) ? (
               <Notice tone="danger">
                 You were marked <strong>Absent</strong> by the ERP at {formatTime(todayRec.autoAbsentAt ?? todayRec.updatedAt, tz)}.{" "}
                 {lateOk
@@ -269,12 +286,12 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
             ) : todayRec?.status === "LEAVE" || (leaveToday && !todayRec?.timeIn && !leaveToday.isHalfDay) ? (
               <Notice tone="info">You are on leave today{leaveToday?.status === "PENDING" ? " (request waiting for your Team Lead)" : ""}.</Notice>
             ) : off && !todayRec?.timeIn ? (
-              <Notice tone="info">{weeklyOff ? "Today is your weekly off (approved)." : "Today is a Sunday or office holiday."} If you are working, you can still mark in{weeklyOff ? "" : " — send the “Worked on Sunday / holiday” form to have it paid as an extra day"}.</Notice>
+              <Notice tone="info">{weeklyOff ? "Today is your weekly off (approved)." : fixedWeek?.off ? `Today is the weekly off of ${fixedWeek.client}.` : "Today is a Sunday or office holiday."} If you are working, you can still mark in{weeklyOff ? "" : " — send the “Worked on Sunday / holiday” form to have it paid as an extra day"}.</Notice>
             ) : null}
             {(() => {
-              const canMarkIn = !todayRec?.timeIn && !todayRec?.autoAbsentAt && todayRec?.status !== "LEAVE" && (!pastCutoff || !!leaveToday || lateOk);
+              const canMarkIn = !todayRec?.timeIn && !todayRec?.autoAbsentAt && todayRec?.status !== "LEAVE" && (!pastCutoff || !!leaveToday || lateOk || !!otherWork || !!closedClient);
               if (!todayRec?.timeIn && !canMarkIn) {
-                return !todayRec && pastCutoff && !off ? (
+                return !todayRec && pastCutoff && !off && closedForm?.status !== "PENDING" ? (
                   <Notice tone="danger">It is past {hhmm(schedule.absentAt)} and you have not marked in, so today counts as <strong>Absent</strong>. <Link href="/app/attendance?tab=leave" className="font-medium underline">Raise a leave request</Link> if you are on leave, or <Link href="/app/attendance?tab=requests&kind=LATE_ARRIVAL" className="font-medium underline">send a late / half-day form</Link> if you are coming.</Notice>
                 ) : null;
               }
@@ -359,6 +376,9 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
                 </>
               );
             })()}
+            {!todayRec?.timeIn && !closedClient && !off && todayRec?.status !== "LEAVE" && closedForm?.status !== "PENDING" && route && route.clients.length > 0 && (
+              <ClientHolidayButton action={raiseClientHolidayAction} route={route} today={today} min={toIsoDate(addDays(day, -7))} />
+            )}
           </Card>
           <div className="space-y-4">
             {/* Client visits sit beside the day card (client, 3 Dec 2026: the space there was empty). */}
@@ -421,6 +441,7 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                 <Stat label="Days present" value={s.worked + s.halfDays * 0.5} icon={<UserCheck />} tone="ok" />
                 <Stat label="Leave" value={s.paidLeave + s.unpaidLeave + s.excessLeave + s.sandwichDays} hint={`${s.paidLeave} paid of ${policy.numbers.paidLeavesPerMonth} allowed`} icon={<CalendarOff />} tone="info" />
+                {s.clientHolidays ? <Stat label="Client holidays" value={s.clientHolidays} hint="Paid, not leave" icon={<Building2 />} tone="info" /> : null}
                 <Stat label="Late arrivals" value={s.lateArrivals + s.veryLateArrivals} hint={`${s.lateArrivals % policy.numbers.lateArrivalsPerHalfDay} of ${policy.numbers.lateArrivalsPerHalfDay} toward the next ½ day${s.lateExcused ? ` · ${s.lateExcused} excused` : ""}`} icon={<Clock4 />} tone={s.lateArrivals + s.veryLateArrivals ? "warn" : "neutral"} />
                 <Stat label="Deducted (days)" value={s.unpaidDays} hint={s.unpaidDays ? "Absences, half days, unpaid leave" : "Nothing deducted"} tone={s.unpaidDays ? "danger" : "ok"} href="/app/payroll" />
                 <Stat label="Approved overtime" value={minutesToHhmm(s.overtimeMinutes)} hint={s.stayedUnapprovedMinutes ? `${minutesToHhmm(s.stayedUnapprovedMinutes)} not approved` : "Real minutes after 6:45 PM"} icon={<MoonStar />} />
@@ -496,14 +517,16 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
   async function Requests() {
     const kind = typeof sp.kind === "string" ? sp.kind : undefined;
     const day = dateOnly(today);
-    const [mine, toDecide, emp, markQueue, placeClients, todayRec, usedMarks] = await Promise.all([
+    const [mine, toDecide, emp, markQueue, placeClients, todayRec, usedMarks, route, following] = await Promise.all([
       myRequests(ctx),
-      lead ? requestsToDecide(ctx) : Promise.resolve([]),
-      ctx.employee ? prisma.employee.findUnique({ where: { id: ctx.employee.id }, select: { id: true, attendanceProfile: true, siteReportingTime: true, siteDayMinutes: true, allowedWorkLocations: true } }).then((e) => (e ? withOverride(ctx.organization.id, e, dateOnly(today)) : null)) : Promise.resolve(null),
+      decides ? requestsToDecide(ctx) : Promise.resolve([]),
+      ctx.employee ? prisma.employee.findUnique({ where: { id: ctx.employee.id }, select: { id: true, attendanceProfile: true, siteReportingTime: true, siteDayMinutes: true, allowedWorkLocations: true } }).then((e) => (e ? withDay(ctx.organization.id, e, dateOnly(today)) : null)) : Promise.resolve(null),
       markRequestsToDecide(ctx),
       ctx.employee ? placeClientOptions() : Promise.resolve([]),
       ctx.employee ? prisma.attendanceRecord.findFirst({ where: { employeeId: ctx.employee.id, attendanceDate: day } }) : Promise.resolve(null),
       ctx.employee ? requestMarksThisMonth(ctx.employee.id, day) : Promise.resolve(0),
+      routeForm(ctx),
+      withOtherSeniors(ctx),
     ]);
     const s = scheduleOf(policy, emp, todayRec);
     const nowMin = minutesOfDayInTz(new Date(), tz);
@@ -516,8 +539,8 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
       <div className="grid gap-6 lg:grid-cols-2">
         <div className="space-y-6">
           {ctx.employee && (
-            <Card title="Inform or ask your Team Lead">
-              <RequestForm action={raiseRequestAction} today={today} initialKind={kind} clients={placeClients} officeLabel={labels.OFFICE} firmStart={policyRow.officeStart} markInfo={markInfo} places={allowedWorkLocations(emp?.allowedWorkLocations)} team={emp?.attendanceProfile}
+            <Card title="Inform or ask your senior">
+              <RequestForm route={route} action={raiseRequestAction} today={today} initialKind={kind} clients={placeClients} officeLabel={labels.OFFICE} firmStart={policyRow.officeStart} markInfo={markInfo} places={allowedWorkLocations(emp?.allowedWorkLocations)} team={emp?.attendanceProfile}
                 defaults={{ arrival: hhmm(s.start + 30), leaving: hhmm(s.halfDayBefore), overtimeUntil: hhmm(s.overtimeAfter + 60), monthBack: toIsoDate(addDays(dateOnly(today), -31)), reachedAt: hhmm(Math.min(nowMin, s.start)) }} />
             </Card>
           )}
@@ -531,14 +554,16 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
                       {!r.inAdvance && <> · <Badge tone="warn">not in advance</Badge></>}
                       <span className="block text-xs text-muted">{r.kind === "OVERTIME" ? `${r.task} — ${r.whyNotTomorrow}` : r.reason}</span>
                       {r.decidedBy && <span className="block text-xs text-muted">{r.decidedBy.name}{r.decisionNote ? `: ${r.decisionNote}` : ""}</span>}
+                      {r.kind === "CLIENT_HOLIDAY" && r.status === "REJECTED" && r.task && <span className="block text-xs text-info">Other work given: {r.task}</span>}
+                      {r.status === "PENDING" && <span className="block text-xs text-muted">With {r.approver ? nameOf(r.approver) : "the administrators"}{r.client ? ` · for ${r.client.tradeName}` : ""}</span>}
                     </span>
                     <span className="flex items-center gap-1">
                       <StatusBadge status={r.kind === "MARK_ATTENDANCE" && r.status === "PENDING" && (toIsoDate(r.requestDate) < today || markInfo.pastCutoff) ? "EXPIRED" : r.status} label={r.kind === "LATE_ARRIVAL" ? (r.status === "REJECTED" ? "Not accepted" : r.status === "APPROVED" ? "Accepted" : "Informed") : r.kind === "MARK_ATTENDANCE" ? (r.status === "APPROVED" ? "Marked" : r.status === "REJECTED" ? "Not marked" : toIsoDate(r.requestDate) < today || markInfo.pastCutoff ? "Too late (after cut-off)" : "Waiting") : undefined} />
                       {r.kind === "MARK_ATTENDANCE" && r.status === "PENDING" && toIsoDate(r.requestDate) === today && !markInfo.pastCutoff && (r.escalatedAt
                         ? <Badge tone="info">With the admin</Badge>
-                        : <ActionButton variant="secondary" action={escalateMarkRequestAction.bind(null, r.id)} confirm="Send this request to the administrators as well?">Send to admin</ActionButton>)}
+                        : <ActionButton variant="secondary" action={escalateMarkRequestAction.bind(null, r.id)} confirm="Send this request to the administrators now?">Send to admin</ActionButton>)}
                       {r.status === "PENDING" && <ActionButton variant="ghost" action={cancelRequestAction.bind(null, r.id)} confirm="Withdraw this request?">Withdraw</ActionButton>}
-                      {(r.status === "PENDING" || r.status === "REJECTED") && toIsoDate(r.requestDate) >= today && <Link href={`/app/attendance?tab=requests&kind=${r.kind}`} className="text-xs font-medium text-brand-700 hover:underline">Send again</Link>}
+                      {(r.status === "PENDING" || r.status === "REJECTED") && r.kind !== "CLIENT_HOLIDAY" && toIsoDate(r.requestDate) >= today && <Link href={`/app/attendance?tab=requests&kind=${r.kind}`} className="text-xs font-medium text-brand-700 hover:underline">Send again</Link>}
                     </span>
                   </li>
                 ))}
@@ -546,11 +571,11 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
             )}
           </Card>
         </div>
-        {(lead || markQueue.length > 0) && (
+        {decides && (
           <div className="space-y-6">
-            {(markQueue.length > 0 || lead) && (
+            {markQueue.length > 0 && (
               <Card title={`Please mark attendance — today (${markQueue.length})`}>
-                <p className="mb-3 text-xs text-muted">Team members who forgot or could not mark in. Any senior above them, or an administrator, can mark it — only until the cut-off (12:00); after that nobody can and the day counts as absent. More than {policyRow.requestMarksPerMonth} such days in a month: each extra one counts as a half day.</p>
+                <p className="mb-3 text-xs text-muted">Team members who forgot or could not mark in. They come to you as the immediate senior and move one level up every half hour — only until the cut-off (12:00); after that nobody can and the day counts as absent. More than {policyRow.requestMarksPerMonth} such days in a month: each extra one counts as a half day.</p>
                 {markQueue.length === 0 ? <p className="text-sm text-muted">No request waiting.</p> : (
                   <ul className="space-y-3">
                     {markQueue.map((r) => {
@@ -570,7 +595,7 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
                 )}
               </Card>
             )}
-            {lead && <>
+            {decides && <>
             <Card title={`Waiting for your decision (${waiting.length})`}>
               {waiting.length === 0 ? <p className="text-sm text-muted">Nothing waiting. Leave requests are on the Leave tab.</p> : (
                 <ul className="space-y-4">
@@ -582,7 +607,8 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
                       ) : <p className="mt-1">{r.reason}</p>}
                       {r.kind === "EARLY_LEAVE" && r.atTime && hhmmToMinutes(r.atTime) < hhmmToMinutes(policyRow.halfDayIfLeavingBefore) && <p className="mt-1 text-xs text-warn">Before {policyRow.halfDayIfLeavingBefore}: it counts as a half day even if you approve.</p>}
                       {r.kind === "OVERTIME" && <p className="mt-1 text-xs text-muted">You are answerable for team members working late. Approve only if it is really urgent.</p>}
-                      <div className="mt-2"><RequestDecisionForm action={decideRequestAction.bind(null, r.id)} late={false} /></div>
+                      <RouteLine r={r} />
+                      <div className="mt-2">{r.kind === "CLIENT_HOLIDAY" ? <ClientHolidayDecision action={decideClientHolidayAction.bind(null, r.id)} /> : <RequestDecisionForm action={decideRequestAction.bind(null, r.id)} late={false} />}</div>
                     </li>
                   ))}
                 </ul>
@@ -597,12 +623,14 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
                       <p className="font-medium">{nameOf(r.employee)} · {when(r.requestDate)} · arriving {r.atTime} {!r.inAdvance && <Badge tone="warn">after the reporting time</Badge>}</p>
                       <p className="mt-1">{r.reason}</p>
                       <p className="mt-1 text-xs text-muted">{r.status === "PENDING" ? `Not decided yet: no Absent mark while it waits. Accept to confirm${toIsoDate(r.requestDate) === today ? "; if the ERP already marked today Absent, accepting removes it so they can mark in" : ""}.` : r.status === "APPROVED" ? `Accepted by ${r.decidedBy?.name}` : `Not accepted by ${r.decidedBy?.name}`}</p>
+                      <RouteLine r={r} />
                       <div className="mt-2"><RequestDecisionForm action={decideRequestAction.bind(null, r.id)} late /></div>
                     </li>
                   ))}
                 </ul>
               )}
             </Card>
+            <FollowingCard rows={following} tz={tz} />
             </>}
           </div>
         )}
@@ -640,7 +668,7 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
     };
     const tile = (status: AttendanceFilter | "") => `/app/attendance?${query({ status })}#attendance-list`;
     const exportHref = `/app/attendance/export?${query({ tab: "", ...(scope === "myteam" ? { scope: "mine" } : {}) })}`;
-    const LIST_TITLE: Record<string, string> = { PRESENT: "Present", ABSENT: "Absent", HALF_DAY: "Half day", LEAVE: "On leave", NOT_MARKED: "Not marked", LATE: "Late arrivals", NO_OUT: "No time out", PROXY: "Marked by a colleague", STAYING: "Staying late without approval", "": "All team members" };
+    const LIST_TITLE: Record<string, string> = { PRESENT: "Present", ABSENT: "Absent", HALF_DAY: "Half day", LEAVE: "On leave", CLIENT_HOLIDAY: "Client holiday", NOT_MARKED: "Not marked", LATE: "Late arrivals", NO_OUT: "No time out", PROXY: "Marked by a colleague", STAYING: "Staying late without approval", "": "All team members" };
     const monthStart = `${today.slice(0, 7)}-01`;
     const personHref = (id: string) => `/app/attendance?tab=${scope}&employee=${id}&from=${monthStart}&to=${today}`;
 
@@ -668,6 +696,7 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
               <option value="ABSENT">Absent</option>
               <option value="HALF_DAY">Half day</option>
               <option value="LEAVE">On leave</option>
+              <option value="CLIENT_HOLIDAY">Client holiday</option>
               <option value="NOT_MARKED">Not marked</option>
               <option value="LATE">Late arrivals</option>
               <option value="NO_OUT">No time out</option>
@@ -699,6 +728,7 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
           <Stat label="Present" value={counts.PRESENT} hint="Click to see who" href={tile("PRESENT")} active={f.status === "PRESENT"} icon={<UserCheck />} tone="ok" />
           <Stat label="Not marked yet" value={counts.NOT_MARKED} hint={`Absent automatically at ${policyRow.autoAbsentAt}`} href={tile("NOT_MARKED")} active={f.status === "NOT_MARKED"} icon={<CircleSlash />} tone={counts.NOT_MARKED ? "warn" : "neutral"} />
           <Stat label="On leave" value={counts.LEAVE} href={tile("LEAVE")} active={f.status === "LEAVE"} icon={<CalendarOff />} tone="info" />
+          <Stat label="Client holiday" value={counts.CLIENT_HOLIDAY} hint="Paid, not leave" href={tile("CLIENT_HOLIDAY")} active={f.status === "CLIENT_HOLIDAY"} icon={<Building2 />} tone={counts.CLIENT_HOLIDAY ? "info" : "neutral"} />
           <Stat label="Absent" value={counts.ABSENT} href={tile("ABSENT")} active={f.status === "ABSENT"} icon={<CalendarCheck2 />} tone={counts.ABSENT ? "danger" : "neutral"} />
           <Stat label="Late arrivals" value={counts.LATE} hint={`After ${policyRow.reportingGraceUntil}`} href={tile("LATE")} active={f.status === "LATE"} icon={<Clock4 />} tone={counts.LATE ? "warn" : "neutral"} />
           <Stat label="Staying late, not approved" value={counts.STAYING} hint={`After ${policyRow.leavingGraceUntil}: you are answerable`} href={tile("STAYING")} active={f.status === "STAYING"} icon={<MoonStar />} tone={counts.STAYING ? "danger" : "neutral"} />
@@ -728,8 +758,8 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
                         <div className="text-xs text-muted">{e.designation?.name}{x.schedule.site && ` · site ${hhmm(x.schedule.start)}`}</div>
                       </Td>
                       <Td>
-                        {r ? <StatusBadge status={r.status} /> : approvedLeave ? <StatusBadge status="LEAVE" label={x.halfDayLeave ? "Half-day leave" : "Approved leave"} /> : <span className="text-xs text-muted">Not marked</span>}
-                        {r?.autoAbsentAt && <div className="text-xs text-muted">by the ERP</div>}
+                        {x.clientHoliday ? <><Badge tone="info">Client holiday</Badge><div className="text-xs text-muted">{x.clientHoliday}</div></> : r ? <StatusBadge status={r.status} /> : approvedLeave ? <StatusBadge status="LEAVE" label={x.halfDayLeave ? "Half-day leave" : "Approved leave"} /> : <span className="text-xs text-muted">Not marked</span>}
+                        {r?.autoAbsentAt && !x.clientHoliday && <div className="text-xs text-muted">by the ERP</div>}
                       </Td>
                       <Td className="text-xs">{r ? <WhereCell r={r} /> : "—"}</Td>
                       <Td>
@@ -935,27 +965,21 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
   }
 
   async function Leave() {
-    const decide = lead;
-    const [mine, pending, used, cancels] = await Promise.all([
+    const [mine, pending, used, cancels, route] = await Promise.all([
       ctx.employee
-        ? prisma.leaveRequest.findMany({ where: { employeeId: ctx.employee.id }, orderBy: { fromDate: "desc" }, take: 20 })
+        ? prisma.leaveRequest.findMany({ where: { employeeId: ctx.employee.id }, orderBy: { fromDate: "desc" }, take: 20, include: { approver: { select: { firstName: true, lastName: true } } } })
         : Promise.resolve([]),
-      decide
-        ? prisma.leaveRequest.findMany({
-            where: {
-              organizationId: ctx.organization.id,
-              status: "PENDING",
-              employeeId: { not: ctx.employee?.id ?? NO_EMPLOYEE },
-              // Seniors and managers decide for people who report to them; admins for everyone.
-              ...(can(ctx, "org.manage") ? {} : { employee: { reportsTo: { some: { managerId: ctx.employee?.id ?? NO_EMPLOYEE } } } }),
-            },
-            orderBy: { fromDate: "asc" },
-            include: { employee: { select: { firstName: true, lastName: true } } },
-          })
-        : Promise.resolve([]),
+      // One senior decides each request; it moves up when not acted on (S.No. 231).
+      prisma.leaveRequest.findMany({
+        where: { organizationId: ctx.organization.id, status: "PENDING", ...mineToDecide(ctx) },
+        orderBy: { fromDate: "asc" },
+        include: { employee: { select: { firstName: true, lastName: true } } },
+      }),
       leaveUsedThisMonth(ctx),
       leaveCancelsToDecide(ctx),
+      routeForm(ctx),
     ]);
+    const decide = decides || cancels.length > 0;
     const senior = isSeniorManagement(ctx);
     const passed = decide && senior ? await passedLeavesToChange(ctx) : [];
     const notice = policyRow.plannedLeaveNoticeDays;
@@ -972,7 +996,7 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
                 <li>Absent without a request in the ERP counts as <strong className="text-ink">double</strong> absent.</li>
                 <li>Planned leave: request it at least {notice} days ahead. Sundays and holidays inside a continuous leave count as leave (Sat + Mon makes Sunday leave too).</li>
               </ul>
-              <LeaveRequestForm action={requestLeaveAction} today={today} plannedNotice={notice} earliestPlanned={earliestPlanned} />
+              <LeaveRequestForm route={route} action={requestLeaveAction} today={today} plannedNotice={notice} earliestPlanned={earliestPlanned} />
             </Card>
           )}
           <Card title="My leave requests">
@@ -989,6 +1013,7 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
                         {canDelete(ctx, "leave") && <DeleteButton entity="leave" id={l.id} variant="ghost" />}
                       </span>
                     </div>
+                    {(l.status === "PENDING" || l.cancelStatus === "PENDING") && <p className="mt-1 text-xs text-muted">With {l.approver ? nameOf(l.approver) : "the administrators"}</p>}
                     {l.cancelStatus === "REJECTED" && <p className="mt-1 text-xs text-muted">Cancellation not accepted{l.cancelNote ? `: ${l.cancelNote}` : ""}.</p>}
                     {/* Client, 8 Dec 2026: once the leave's date has come it cannot be changed by the person — only by senior management. */}
                     {l.status === "APPROVED" && l.cancelStatus !== "PENDING" && toIsoDate(l.fromDate) < today && l.toDate >= monthAgo && (
@@ -997,7 +1022,7 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
                     {l.status === "APPROVED" && l.cancelStatus !== "PENDING" && toIsoDate(l.fromDate) >= today && (
                       <details className="mt-1 text-sm">
                         <summary className="cursor-pointer text-xs font-medium text-brand-700">Didn&apos;t take this leave? Cancel it</summary>
-                        <div className="mt-2 rounded-md border border-line bg-paper p-3"><LeaveCancelRequestForm action={requestLeaveCancelAction.bind(null, l.id)} /></div>
+                        <div className="mt-2 rounded-md border border-line bg-paper p-3"><LeaveCancelRequestForm route={route} action={requestLeaveCancelAction.bind(null, l.id)} /></div>
                       </details>
                     )}
                   </li>
@@ -1055,6 +1080,7 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
                         <p className={`mt-1 text-xs ${days < notice ? "text-danger" : "text-muted"}`}>Planned leave should be approved {notice} days ahead: decide by {formatDate(decideBy)}{days < notice ? " (already past)" : ""}.</p>
                       )}
                       {l.reason && <p className="mt-1">{l.reason}</p>}
+                      <RouteLine r={l} />
                       <div className="mt-2"><LeaveDecisionForm action={decideLeaveAction.bind(null, l.id)} /></div>
                       {canDelete(ctx, "leave") && <div className="mt-2"><DeleteButton entity="leave" id={l.id} variant="ghost" label="Delete request" /></div>}
                     </li>

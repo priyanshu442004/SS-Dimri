@@ -11,7 +11,7 @@ import { monthlyAmount } from "@/lib/domain/payroll";
 export { advanceInMonth };
 import { audit } from "./audit";
 import { hasFile, storeUpload } from "./files";
-import { notifyEmployees, notifyRoles } from "./notifications";
+import { notifyEmployees, notifyRoles, notifyUsers } from "./notifications";
 
 // Conveyance claims and salary advances (tracker S.No. 84 and 85, 21 Nov 2026).
 //   Conveyance: a team member claims a day's travel (client, km / fare, bill photo). Since 2 Dec 2026
@@ -357,12 +357,14 @@ export async function requestAdvance(ctx: AppContext, v: z.infer<typeof advanceR
   await prisma.$transaction(async (tx) => {
     const r = await tx.advanceRequest.create({ data: { organizationId: ctx.organization.id, employeeId: ctx.employee!.id, amount: v.amount, monthlyDeduction: v.monthlyDeduction, reason: v.reason } });
     await audit(tx, ctx, "payroll.advance_requested", "employee", ctx.employee!.id, { requestId: r.id });
-    await notifyRoles(tx, ctx.organization.id, ["OWNER", "ADMIN"], {
+    // Straight to the administrators and whoever holds the right by name; no Team Lead sees it (S.No. 232).
+    const deciders = await tx.organizationMembership.findMany({ where: { organizationId: ctx.organization.id, status: "ACTIVE", OR: [{ role: { in: ["OWNER", "ADMIN"] } }, { grantedCapabilities: { has: "advances.approve" } }] }, select: { userId: true } });
+    await notifyUsers(tx, ctx.organization.id, deciders.map((d) => d.userId).filter((id) => id !== ctx.user.id), {
       type: "payroll.advance_requested",
       title: `Advance request from ${ctx.employee!.firstName}: ₹${v.amount.toLocaleString("en-IN")}`,
       body: `₹${v.monthlyDeduction.toLocaleString("en-IN")} a month (${months} month${months === 1 ? "" : "s"}) · ${v.reason}`,
       link: "/app/notifications?tab=requests",
-    }, ctx.user.id);
+    });
   });
   return months;
 }
@@ -385,7 +387,7 @@ export const advanceDecisionSchema = z.object({
  * records the advance in Payroll → Advances; it is then deducted from salary every month until recovered.
  */
 export async function decideAdvanceRequest(ctx: AppContext, id: string, v: z.infer<typeof advanceDecisionSchema>) {
-  if (!can(ctx, "payroll.manage")) throw new BusinessRuleError("Only an administrator can decide advance requests.");
+  if (!can(ctx, "advances.approve")) throw new BusinessRuleError("Only an administrator, or someone given this right, can decide advance requests.");
   const r = await prisma.advanceRequest.findFirst({ where: { id, organizationId: ctx.organization.id, status: "PENDING" }, include: { employee: { select: { firstName: true } } } });
   if (!r) throw new BusinessRuleError("Request not found or already decided.");
   if (r.employeeId === ctx.employee?.id && ctx.role !== "OWNER") throw new BusinessRuleError("You cannot approve your own advance.");
@@ -430,8 +432,9 @@ export async function myAdvanceRequests(ctx: AppContext) {
   return prisma.advanceRequest.findMany({ where: { employeeId: ctx.employee.id }, orderBy: { createdAt: "desc" }, take: 20, include: { decidedBy: { select: { name: true } } } });
 }
 
+/** Seen only by the administrators and whoever holds "Decide salary advance requests" (S.No. 232). */
 export async function advanceRequestsWaiting(ctx: AppContext) {
-  if (!can(ctx, "payroll.manage")) return [];
+  if (!can(ctx, "advances.approve")) return [];
   const rows = await prisma.advanceRequest.findMany({ where: { organizationId: ctx.organization.id, status: "PENDING" }, orderBy: { createdAt: "asc" }, include: { employee: { select: { id: true, firstName: true, lastName: true, permanentEmployeeCode: true, temporaryEmployeeCode: true } } } });
   // The advance policy check, shown to the administrator next to each request (tracker S.No. 142).
   return Promise.all(rows.map(async (r) => {

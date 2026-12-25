@@ -29,6 +29,7 @@ export async function GET(req: Request, { params }: RouteContext<"/api/files/[id
       employeeLetter: { select: { employeeId: true } },
       attendanceTimeInPhoto: { select: { employeeId: true } },
       attendanceTimeOutPhoto: { select: { employeeId: true } },
+      attendanceRequestProofs: { select: { employeeId: true, approverEmployeeId: true, decidedById: true } },
       workerDayInPhoto: { select: { id: true } },
       workerDayOutPhoto: { select: { id: true } },
       taskAttachment: { select: { task: { select: { id: true, makerEmployeeId: true, checkerEmployeeId: true, createdById: true, assignments: { select: { employeeId: true } } } } } },
@@ -72,6 +73,10 @@ export async function GET(req: Request, { params }: RouteContext<"/api/files/[id
     // A Senior / Team Lead only for people in their own line (client, 4 Dec 2026).
     allowed = attendanceOwner === me || seesFirm(ctx, "attendance.view_all") || can(ctx, "attendance.review_photos") || file.uploadedById === ctx.user.id ||
       (can(ctx, "attendance.view_all") && (await lineIds(ctx)).includes(attendanceOwner));
+  } else if (file.attendanceRequestProofs.length) {
+    // Proof of a client holiday (25 Dec 2026): the person, the senior it was sent to, whoever decided it, and administrators.
+    const p = file.attendanceRequestProofs;
+    allowed = file.uploadedById === ctx.user.id || can(ctx, "org.manage") || p.some((r) => (!!me && (r.employeeId === me || r.approverEmployeeId === me)) || r.decidedById === ctx.user.id);
   } else if (file.workerDayInPhoto || file.workerDayOutPhoto) {
     // Daily workers' photos: those who manage the workers or see the team, and the person who took it.
     allowed = can(ctx, "attendance.workers") || can(ctx, "attendance.view_all") || file.uploadedById === ctx.user.id;

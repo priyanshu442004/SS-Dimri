@@ -8,8 +8,9 @@ import { can } from "@/lib/permissions";
 import { NO_EMPLOYEE } from "@/lib/ids";
 import type { AppContext } from "@/lib/session";
 import { audit } from "./audit";
-import { notifyEmployees, notifyRoles } from "./notifications";
-import { actsAsLeadFor, holidaySet, isOffDay } from "./office-rules";
+import { notifyEmployees } from "./notifications";
+import { holidaySet, isOffDay } from "./office-rules";
+import { assertApprover, mineToDecide, notifyApprover, resolveRoute, routeSchema } from "./request-routing";
 
 // Cancelling leave (tracker S.No. 131, 30 Nov 2026). A leave still waiting is simply withdrawn by the
 // person. An approved leave that was not taken (they came to office) needs a cancellation request:
@@ -38,7 +39,7 @@ export async function withdrawLeave(ctx: AppContext, id: string) {
   });
 }
 
-export const leaveCancelSchema = z.object({ reason: z.string().trim().min(3, "Say why the leave is not needed (e.g. came to office)").max(500) });
+export const leaveCancelSchema = z.object({ reason: z.string().trim().min(3, "Say why the leave is not needed (e.g. came to office)").max(500) }).extend(routeSchema.shape);
 
 /** Ask to cancel one's own approved leave (not taken). */
 export async function requestLeaveCancel(ctx: AppContext, id: string, v: z.infer<typeof leaveCancelSchema>) {
@@ -49,13 +50,12 @@ export async function requestLeaveCancel(ctx: AppContext, id: string, v: z.infer
   if (r.cancelStatus === "PENDING") throw new BusinessRuleError("A cancellation is already waiting for your Team Lead.");
   const today = todayDateOnly(ctx.organization.timezone);
   if (leaveDatePassed(r.fromDate, today)) throw new BusinessRuleError(PASSED_MESSAGE);
+  const route = await resolveRoute(ctx, v);
   await prisma.$transaction(async (tx) => {
-    await tx.leaveRequest.update({ where: { id }, data: { cancelStatus: "PENDING", cancelReason: v.reason, cancelRequestedAt: new Date(), cancelDecidedById: null, cancelDecidedAt: null, cancelNote: null } });
+    await tx.leaveRequest.update({ where: { id }, data: { cancelStatus: "PENDING", cancelReason: v.reason, cancelRequestedAt: new Date(), cancelDecidedById: null, cancelDecidedAt: null, cancelNote: null, ...route } });
     await audit(tx, ctx, "leave.cancel_requested", "leave_request", id);
-    const managers = await tx.employeeReportingRelationship.findMany({ where: { employeeId: ctx.employee!.id }, select: { managerId: true } });
     const note = { type: "leave.cancel_requested", title: `${ctx.employee!.firstName} asks to cancel leave of ${when(r.fromDate, r.toDate)}`, body: v.reason, link: "/app/notifications?tab=requests" };
-    if (managers.length) await notifyEmployees(tx, ctx.organization.id, managers.map((m) => m.managerId), note);
-    else await notifyRoles(tx, ctx.organization.id, ["OWNER", "ADMIN"], note, ctx.user.id);
+    await notifyApprover(tx, ctx.organization.id, route.approverEmployeeId, note, ctx.user.id);
   });
 }
 
@@ -69,7 +69,8 @@ export async function decideLeaveCancel(ctx: AppContext, id: string, v: z.infer<
   const r = await prisma.leaveRequest.findFirst({ where: { id, organizationId: ctx.organization.id, status: "APPROVED", cancelStatus: "PENDING" } });
   if (!r) throw new BusinessRuleError("Cancellation not found or already decided.");
   if (r.employeeId === ctx.employee?.id && ctx.role !== "OWNER") throw new BusinessRuleError("You cannot decide your own leave.");
-  if (!(await actsAsLeadFor(ctx, r.employeeId))) throw new BusinessRuleError("You can only decide for people who report to you.");
+  // A leave whose date has passed is for senior management, whoever it was sent to (8 Dec 2026).
+  if (!(isSeniorManagement(ctx) && leaveDatePassed(r.fromDate, todayDateOnly(ctx.organization.timezone)))) assertApprover(ctx, r);
   const approve = v.decision === "approve";
   const today = todayDateOnly(ctx.organization.timezone);
   if (approve && leaveDatePassed(r.fromDate, today) && !isSeniorManagement(ctx)) throw new BusinessRuleError("This leave's date has passed: only senior management (an administrator) can approve changing it.");
@@ -160,14 +161,13 @@ export async function passedLeavesToChange(ctx: AppContext) {
 
 /** Cancellations waiting for this member (as Team Lead / administrator). */
 export async function leaveCancelsToDecide(ctx: AppContext) {
-  const admin = can(ctx, "org.manage");
-  if (!admin && !ctx.employee) return [];
+  if (!can(ctx, "org.manage") && !ctx.employee) return [];
+  const today = todayDateOnly(ctx.organization.timezone);
   return prisma.leaveRequest.findMany({
     where: {
       organizationId: ctx.organization.id, status: "APPROVED", cancelStatus: "PENDING", employeeId: { not: ctx.employee?.id ?? NO_EMPLOYEE },
-      // A leave whose date has passed is for senior management only (client, 8 Dec 2026).
-      ...(admin ? {} : { employee: { reportsTo: { some: { managerId: ctx.employee!.id } } } }),
-      ...(isSeniorManagement(ctx) ? {} : { fromDate: { gte: todayDateOnly(ctx.organization.timezone) } }),
+      // The one senior it is with; a leave whose date has passed is for senior management only (8 Dec 2026).
+      OR: isSeniorManagement(ctx) ? [mineToDecide(ctx), { fromDate: { lt: today } }] : [{ AND: [mineToDecide(ctx), { fromDate: { gte: today } }] }],
     },
     orderBy: { cancelRequestedAt: "asc" },
     include: { employee: { select: { firstName: true, lastName: true } } },

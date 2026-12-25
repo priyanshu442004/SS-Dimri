@@ -6,7 +6,7 @@ import { workflowFor, type Workflow } from "./compliance-workflows";
 
 /** Every compliance workflow (the returns and filings the rules create tasks for). */
 const COMPLIANCE_WORKFLOWS = [
-  "WF_GST", "WF_GSTR1", "WF_GSTANNUAL", "WF_TDSPAY", "WF_TDSRET", "WF_ITR", "WF_ADVTAX", "WF_AUDIT", "WF_ROC", "WF_KYC",
+  "WF_GST", "WF_GSTR1", "WF_GSTANNUAL", "WF_TDSPAY", "WF_TDSRET", "WF_ITR", "WF_ADVTAX", "WF_TAXAUDIT", "WF_AUDIT", "WF_ROC", "WF_KYC",
   "WF_REFUND", "WF_GSTAMD", "WF_GSTREG", "WF_PAYROLL", "WF_PAN", "WF_TAN", "WF_ADMIN",
 ];
 
@@ -17,9 +17,11 @@ export const TRACKER_TABS = [
   { key: "utility", label: "Utility bills", workflows: [] as string[] },
   { key: "gst", label: "GST returns", workflows: ["WF_GST", "WF_GSTR1", "WF_GSTANNUAL"] },
   { key: "tds", label: "TDS", workflows: ["WF_TDSPAY", "WF_TDSRET"] },
-  { key: "itr", label: "Income tax (ITR)", workflows: ["WF_ITR", "WF_ADVTAX"] },
-  { key: "audit", label: "Audit", workflows: ["WF_AUDIT"] },
+  { key: "itr", label: "Income tax", workflows: ["WF_ITR", "WF_ADVTAX"] },
+  { key: "audit", label: "Audit", workflows: ["WF_TAXAUDIT", "WF_AUDIT"] },
   { key: "roc", label: "ROC", workflows: ["WF_ROC", "WF_KYC"] },
+  // One register only (S.No. 216): the yearly update tasks themselves are under renewals.
+  { key: "iec", label: "IEC (DGFT)", workflows: [] as string[] },
   { key: "notices", label: "Notices", workflows: ["WF_NOTICE"] },
   { key: "appeals", label: "GST appeals", workflows: ["WF_APPEAL"] },
   { key: "refunds", label: "Refunds & amendments", workflows: ["WF_REFUND", "WF_GSTAMD", "WF_GSTREG"] },

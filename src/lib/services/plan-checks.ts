@@ -8,7 +8,8 @@ import { checkState, PLAN_CHECKS_FROM, PROGRESS_OPENS_MINUTES, PROGRESS_REMIND_F
 import type { AppContext } from "@/lib/session";
 import { audit } from "./audit";
 import { notifyEmployees, notifyRoles } from "./notifications";
-import { getPolicy, holidaySet, isOffDay, leadsOf, plansApplyTo, ruleSubjects } from "./office-rules";
+import { getPolicy, holidaySet, isOffDay, plansApplyTo, ruleSubjects } from "./office-rules";
+import { immediateSeniors } from "./request-routing";
 
 // Morning plan checked twice a day (client, 23 Dec 2026, S.No. 208): at 10:00 is the plan sent, at 2:00 pm is the
 // progress updated. At both times the member and the Team Lead are reminded once; Timesheet → Team plans shows who
@@ -98,7 +99,7 @@ export async function sweepPlanChecks(organizationId: string, tz: string, now = 
   if (!atWork.length) return out;
   const present = atWork.map((a) => a.employeeId);
   const rows = [...(await checksOf(organizationId, tz, present, iso, now)).values()];
-  const leads = await leadsOf(present);
+  const leads = await immediateSeniors(organizationId, present);
   const midnight = zonedDateTime(iso, 0, tz);
 
   const run = async (which: "morning" | "progress") => {

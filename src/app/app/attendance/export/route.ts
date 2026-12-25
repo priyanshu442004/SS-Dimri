@@ -12,7 +12,7 @@ import { prisma } from "@/lib/db";
 import { dateOnly, toIsoDate } from "@/lib/dates";
 import { xlsxResponse } from "@/lib/xlsx";
 
-const STATE_LABEL: Record<string, string> = { PRESENT: "Present", ABSENT: "Absent", HALF_DAY: "Half day", LEAVE: "On leave", NOT_MARKED: "Not marked" };
+const STATE_LABEL: Record<string, string> = { PRESENT: "Present", ABSENT: "Absent", HALF_DAY: "Half day", LEAVE: "On leave", CLIENT_HOLIDAY: "Client holiday", NOT_MARKED: "Not marked" };
 
 /** The team attendance list as an Excel file, with the same filters as the screen. */
 export async function GET(request: Request) {
@@ -60,12 +60,12 @@ export async function GET(request: Request) {
     // Attendance location (tracker S.No. 176): map links of every mark and the place check (8 Dec 2026).
     "Mark-in map", "Mark-in check", "Lunch-out map", "Lunch-in map", "Mark-out map", "Mark-out check",
     // Addresses of every mark and client check-in / check-out (tracker S.No. 194, 18 Dec 2026).
-    "Mark-in address", "Lunch-out address", "Lunch-in address", "Mark-out address", "Client check-in / check-out (address, map)", "Travel (minutes)", "Travel details"];
+    "Mark-in address", "Lunch-out address", "Lunch-in address", "Mark-out address", "Client check-in / check-out (address, map)", "Travel (minutes)", "Travel details", "Client holiday (client)"];
   const addr = (a: string | null | undefined, lat: unknown) => a ?? (lat != null ? "Address being looked up — see the map link" : "");
   const link = (lat: unknown, lng: unknown) => (lat != null && lng != null ? mapLink(Number(lat), Number(lng)) : "");
   const check = (fence: string | null | undefined, d: number | null | undefined, place: string | null | undefined) =>
     fence === "IN" ? `Within range of ${place ?? "the place"} (${distanceText(d)})` : fence === "OUT" ? `OUTSIDE: ${distanceText(d)} from ${place ?? "the place"}` : "";
-  const body = rows.map(({ key, date, employee: e, record: r, approvedLeave, state, isLate, workedMinutes, lunchMinutes, missingTimeOut, lateMinutes, lateIntimation, leftEarly, earlyHalfDay, earlyApproved, stayedMinutes, otApproved, schedule, isDriver, driverOtMinutes, driverOtAmount }) => [
+  const body = rows.map(({ clientHoliday, key, date, employee: e, record: r, approvedLeave, state, isLate, workedMinutes, lunchMinutes, missingTimeOut, lateMinutes, lateIntimation, leftEarly, earlyHalfDay, earlyApproved, stayedMinutes, otApproved, schedule, isDriver, driverOtMinutes, driverOtAmount }) => [
     date,
     e.permanentEmployeeCode ?? e.temporaryEmployeeCode,
     `${e.firstName} ${e.lastName ?? ""}`.trim(),
@@ -103,7 +103,7 @@ export async function GET(request: Request) {
     link(r?.lunchOutLatitude, r?.lunchOutLongitude), link(r?.lunchInLatitude, r?.lunchInLongitude),
     link(r?.timeOutLatitude, r?.timeOutLongitude), check(r?.timeOutFence, r?.timeOutDistanceM, r?.timeOutPlaceName),
     addr(r?.timeInAddress, r?.timeInLatitude), addr(r?.lunchOutAddress, r?.lunchOutLatitude), addr(r?.lunchInAddress, r?.lunchInLatitude), addr(r?.timeOutAddress, r?.timeOutLatitude),
-    visitPlaces(key), travel.get(key)?.minutes ?? null, travelText(key),
+    visitPlaces(key), travel.get(key)?.minutes ?? null, travelText(key), clientHoliday ?? "",
   ]);
   const period = f.from === f.to ? formatDate(new Date(`${f.from}T00:00:00Z`)) : `${formatDate(new Date(`${f.from}T00:00:00Z`))} to ${formatDate(new Date(`${f.to}T00:00:00Z`))}`;
   return xlsxResponse(`attendance-${f.from}${f.from === f.to ? "" : `-to-${f.to}`}.xlsx`, [

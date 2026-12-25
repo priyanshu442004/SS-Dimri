@@ -178,6 +178,9 @@ const policySchema = z.object({
   planApprovalRemindAt: hhmm.default("11:00"),
   planCheckAt: hhmm.default("10:00"),
   progressCheckAt: hhmm.default("14:00"),
+  // Escalation one level up (client, 25 Dec 2026, S.No. 230, 231, 233): office minutes to act.
+  requestEscalateMinutes: zInt(15, 2700).default(240),
+  eodEscalateMinutes: zInt(15, 2700).default(120),
 })
   // The times must follow each other through the day, or every rule built on them misbehaves.
   .refine((v) => toMin(v.officeStart) < toMin(v.reportingGraceUntil) && toMin(v.reportingGraceUntil) < toMin(v.autoAbsentAt), { message: "Office start, grace and the absent time must be in that order", path: ["autoAbsentAt"] })

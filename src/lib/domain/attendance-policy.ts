@@ -106,7 +106,13 @@ export type ScheduleOwner = {
    * from the previous night's duty). The day starts then, with its usual length; nobody is late against it.
    */
   reportingOverride?: string | null;
+  /**
+   * The person sits at a fixed (dedicated) client with its own weekly timing (S.No. 234, 25 Dec 2026): that
+   * day's opening and closing time. Lateness, early leaving, hours and overtime of the day follow it.
+   */
+  dayTiming?: DayTiming | null;
 };
+export type DayTiming = { opens: string; closes: string };
 
 /** Has this person a client-site schedule set by the Team Lead? */
 export const isSiteSchedule = (e: ScheduleOwner) => e.attendanceProfile === "ONSITE" && !!e.siteReportingTime;
@@ -148,7 +154,7 @@ export function daySpan(p: PolicyTimes, start: number, length: number): Schedule
 export function daySchedule(
   p: PolicyTimes,
   e: ScheduleOwner | null,
-  day: { inLocation?: string | null; outLocation?: string | null; clientOpens?: string | null } = {},
+  day: { inLocation?: string | null; outLocation?: string | null; clientOpens?: string | null; clientTiming?: DayTiming | null } = {},
 ): Schedule {
   const officeStart = hhmmToMinutes(p.officeStart);
   const officeLength = hhmmToMinutes(p.officeEnd) - officeStart;
@@ -163,6 +169,13 @@ export function daySchedule(
     // The revised reporting time wins over the client's / office time; the day keeps its usual length.
     const usual = daySchedule(p, { ...e!, reportingOverride: null }, day);
     return daySpan(p, override, usual.end - usual.start);
+  }
+  // A client with a fixed weekly timing: that day's own opening and closing (S.No. 234) — for the people placed
+  // there, and for a visiting team member who marks in there. The backend team keeps office hours elsewhere.
+  const fixed = (team !== "STANDARD" && isClientPlace(day.inLocation) ? day.clientTiming : null) ?? e?.dayTiming ?? null;
+  if (fixed) {
+    const opens = hhmmToMinutes(fixed.opens);
+    return daySpan(p, opens, Math.max(60, hhmmToMinutes(fixed.closes) - opens));
   }
   if (team === "ONSITE") {
     // Their client timing holds on every day (also a day they mark in at the office), as before.
@@ -284,11 +297,15 @@ export type DayInput = {
   overtimeApproved: boolean;
   /** Work on this Sunday / holiday approved as an extra day (tracker S.No. 82). */
   offDayWorkApproved?: boolean;
+  /** The client's office was closed (approved, or on the client's holiday list, S.No. 229): the client's name. */
+  clientHoliday?: string | null;
+  /** The client was closed and the Team Lead gave other work: the late start is not counted against the person. */
+  lateWaived?: boolean;
   /** A driver's day: overtime is every minute worked beyond the duty, counted automatically (no request), paid per hour. */
   driver?: boolean;
 };
 
-export type DayKind = "NOT_EMPLOYED" | "FUTURE" | "OFF" | "WORKED" | "HALF_DAY" | "LEAVE" | "HALF_LEAVE" | "ABSENT";
+export type DayKind = "NOT_EMPLOYED" | "FUTURE" | "OFF" | "CLIENT_HOLIDAY" | "WORKED" | "HALF_DAY" | "LEAVE" | "HALF_LEAVE" | "ABSENT";
 
 export type DayScore = {
   iso: string;
@@ -319,6 +336,8 @@ export type DayScore = {
   requestHalfDay: boolean;
   /** Driver overtime of the day (minutes beyond the duty, in the counting step): paid in rupees per hour, not in days. */
   driverOvertimeMinutes: number;
+  /** The closed client of a "Client holiday" day (paid, not leave). */
+  clientHoliday?: string | null;
 };
 
 export type MonthScore = {
@@ -354,6 +373,8 @@ export type MonthScore = {
   leaveTaken: number;
   /** Sundays / holidays worked with approval: paid as extra days (½ for a half day). */
   extraDays: number;
+  /** Working days not worked because the client's office was closed: paid, not leave (S.No. 229). */
+  clientHolidays?: number;
   /** Days marked on the person's request this month, and those beyond the allowance (½ day each). */
   requestMarked: number;
   requestHalfDays: number;
@@ -369,6 +390,8 @@ function kindOf(d: DayInput): DayKind {
     if (d.leave?.halfDay) return "HALF_LEAVE";
     return d.record!.status === "HALF_DAY" ? "HALF_DAY" : "WORKED";
   }
+  // The client's office is closed: paid, never leave or absent — even inside a leave the person asked for.
+  if (d.clientHoliday && !d.off) return d.future ? "FUTURE" : "CLIENT_HOLIDAY";
   if (d.leave) return d.leave.halfDay ? "HALF_LEAVE" : "LEAVE";
   if (d.future) return "FUTURE";
   if (d.record?.status === "LEAVE") return "LEAVE";
@@ -379,7 +402,7 @@ function kindOf(d: DayInput): DayKind {
 /** Is the day a full day away from work (for the Sunday / holiday rule)? */
 function away(d: DayInput | undefined): boolean | null {
   if (!d || !d.employed) return null;
-  if (isFullWorking(d)) return false;
+  if (isFullWorking(d) || d.clientHoliday) return false;
   if (d.leave) return !d.leave.halfDay;
   if (d.record?.status === "LEAVE") return true;
   if (d.future) return null; // unknown yet
@@ -394,7 +417,8 @@ export function scoreMonth(days: (DayInput & { inMonth: boolean })[], p: PolicyN
   const scored: (DayScore & { inMonth: boolean; input: DayInput })[] = days.map((d) => {
     const kind = kindOf(d);
     const worked = kind === "WORKED" || kind === "HALF_DAY";
-    const times = worked && d.record ? timesOfDay(d.record, d.iso, d.schedule, p.veryLateAfterMinutes, tz) : null;
+    const real = worked && d.record ? timesOfDay(d.record, d.iso, d.schedule, p.veryLateAfterMinutes, tz) : null;
+    const times = real && d.lateWaived ? { ...real, lateMinutes: 0, lateBand: "ON_TIME" as const } : real;
     // A half day is already half a day; a Sunday / holiday worked has no late or early-leaving rules.
     const scoreTimes = kind === "WORKED" && !d.off ? times : null;
     const driverOt = d.driver && worked ? driverOvertime(times?.workedMinutes ?? null, d.schedule, p) : 0;
@@ -413,6 +437,7 @@ export function scoreMonth(days: (DayInput & { inMonth: boolean })[], p: PolicyN
       overtimeMinutes: d.driver ? driverOt : worked && d.overtimeApproved ? (times?.stayedMinutes ?? 0) : 0,
       stayedUnapproved: d.driver ? 0 : worked && !d.overtimeApproved ? (times?.stayedMinutes ?? 0) : 0,
       driverOvertimeMinutes: driverOt,
+      clientHoliday: kind === "CLIENT_HOLIDAY" ? d.clientHoliday : null,
       noTimeOut: worked && !!d.record?.timeIn && !d.record.timeOut,
       requestMarked: worked && !!d.record?.markedOnRequest,
       requestHalfDay: false,
@@ -522,6 +547,7 @@ export function scoreMonth(days: (DayInput & { inMonth: boolean })[], p: PolicyN
     tookLeave,
     leaveTaken,
     extraDays,
+    clientHolidays: month.filter((s) => s.kind === "CLIENT_HOLIDAY").length,
     requestMarked: month.filter((s) => s.requestMarked).length,
     requestHalfDays,
     driverOvertimeMinutes: month.reduce((t, s) => t + s.driverOvertimeMinutes, 0),

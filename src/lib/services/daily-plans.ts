@@ -8,10 +8,12 @@ import { PLAN_PRIORITY_KEYS, sortByPriority, type PlanPriority } from "@/lib/dom
 import { carriesOver, nextWorkingDay, eodDeadlines, eodProblems, eodRuleApplies, eodState, leadFined, needsEscalation, personFined, planIsLate, planRuleApplies, type EodState } from "@/lib/domain/daily-plan";
 import type { AppContext } from "@/lib/session";
 import { NO_EMPLOYEE } from "@/lib/ids";
+import { can } from "@/lib/permissions";
 import { properName } from "@/lib/names";
 import { audit } from "./audit";
 import { notifyEmployees, notifyRoles } from "./notifications";
 import { actsAsLeadFor, getPolicy, holidaySet, isOffDay, leadScopeIds, leadsOf, plansApplyTo, ruleSubjects, scheduleOf, type Policy } from "./office-rules";
+import { immediateSeniors, raiseEodLevel, routeGraph } from "./request-routing";
 
 // Morning plan → Team Lead approves or edits → EOD report (the timesheet) with every line Done /
 // Pending / Carried Forward → unfinished lines come back the next morning as old work.
@@ -330,7 +332,8 @@ export async function saveMyEod(ctx: AppContext, iso: string, lines: PlanLine[],
 
 /** The Team Lead escalates a missing EOD (§2): the person is told to update it, the administrators are informed. */
 export async function escalateEod(ctx: AppContext, employeeId: string, iso: string) {
-  if (!(await actsAsLeadFor(ctx, employeeId))) throw new BusinessRuleError("You can escalate only for people who report to you.");
+  const told = ctx.employee ? await prisma.dailyPlan.count({ where: { employeeId, planDate: dateOnly(iso), eodToldEmployeeId: ctx.employee.id } }) : 0;
+  if (!told && !(await actsAsLeadFor(ctx, employeeId))) throw new BusinessRuleError("You can escalate only for people who report to you.");
   const view = await dayView(ctx, employeeId, iso);
   if (!needsEscalation({ state: view.state, escalatedAt: view.plan?.escalatedAt ?? null })) {
     throw new BusinessRuleError(view.plan?.escalatedAt ? "Already escalated." : view.state === "DUE" ? `The EOD can still be filed until ${formatDate(dateOnly(view.deadlines.nextDay))}'s reporting time.` : "There is nothing to escalate: the EOD is filed or not needed.");
@@ -349,13 +352,10 @@ export async function escalateEod(ctx: AppContext, employeeId: string, iso: stri
       body: `${ctx.user.name} escalated your missing EOD report. A fine of ₹${view.penalty} applies for not filing it in time.`,
       link: `/app/timesheet?tab=plan&date=${iso}`,
     });
-    await notifyRoles(tx, ctx.organization.id, ["OWNER", "ADMIN"], {
-      type: "daily_plan.escalated",
-      title: `EOD not filed: ${name} (${formatDate(dateOnly(iso))})`,
-      body: `Escalated by ${ctx.user.name}.`,
-      link: `/app/timesheet?tab=team-plans&date=${iso}`,
-    }, ctx.user.id);
   });
+  // One level up from whoever escalates, not to everyone (S.No. 230).
+  const plan = await prisma.dailyPlan.findUniqueOrThrow({ where: { employeeId_planDate: { employeeId, planDate: dateOnly(iso) } }, include: { employee: { select: { firstName: true, lastName: true } } } });
+  if (!can(ctx, "org.manage")) await raiseEodLevel(ctx.organization.id, await routeGraph(ctx.organization.id), { ...plan, eodToldEmployeeId: ctx.employee!.id }, new Date(), ctx.user.name ?? undefined);
   return name;
 }
 
@@ -409,13 +409,22 @@ async function plansFor(organizationId: string, tz: string, ids: string[], iso: 
   });
 }
 
-/** Missing EODs in the last week that the member (as Team Lead) has not escalated yet. */
+/**
+ * Missing EODs in the last week whose turn is this member's (S.No. 230): the immediate senior first, one level up
+ * when still not filed in time, the administrators last.
+ */
 export async function toEscalate(ctx: AppContext) {
-  const scope = await leadScopeIds(ctx);
-  if (scope !== "ALL" && !scope.length) return [];
   const today = todayDateOnly(ctx.organization.timezone);
   const subjects = await ruleSubjects(ctx.organization.id);
-  const ids = [...subjects.values()].filter((s) => s.plans && (scope === "ALL" || scope.includes(s.employeeId)) && s.employeeId !== ctx.employee?.id).map((s) => s.employeeId);
+  const mine = await prisma.dailyPlan.findMany({
+    where: {
+      organizationId: ctx.organization.id, planDate: { gte: addDays(today, -7), lt: today }, eodSubmittedAt: null, eodLevelAt: { not: null }, employeeId: { not: ctx.employee?.id ?? NO_EMPLOYEE },
+      OR: [...(ctx.employee ? [{ eodToldEmployeeId: ctx.employee.id }] : []), ...(can(ctx, "org.manage") ? [{ eodToldEmployeeId: null }] : [])],
+    },
+    select: { employeeId: true, planDate: true },
+  });
+  const turn = new Set(mine.map((m) => `${m.employeeId}|${toIsoDate(m.planDate)}`));
+  const ids = [...new Set(mine.map((m) => m.employeeId))].filter((id) => subjects.get(id)?.plans);
   if (!ids.length) return [];
   const worked = await prisma.attendanceRecord.findMany({
     where: { employeeId: { in: ids }, attendanceDate: { gte: addDays(today, -7), lt: today }, status: { in: ["PRESENT", "HALF_DAY"] } },
@@ -425,7 +434,7 @@ export async function toEscalate(ctx: AppContext) {
   const out: (TeamPlanRow & { date: string })[] = [];
   for (const iso of days) {
     const who = worked.filter((w) => toIsoDate(w.attendanceDate) === iso).map((w) => w.employeeId);
-    for (const r of await plansFor(ctx.organization.id, ctx.organization.timezone, who, iso)) if (r.escalate) out.push({ ...r, date: iso });
+    for (const r of await plansFor(ctx.organization.id, ctx.organization.timezone, who.filter((id) => turn.has(`${id}|${iso}`)), iso)) if (needsEscalation({ state: r.state, escalatedAt: null })) out.push({ ...r, date: iso });
   }
   return out;
 }
@@ -494,7 +503,8 @@ export async function sweepPlanFlags(organizationId: string, tz: string) {
   const ids = [...subjects.values()].filter((s) => s.plans).map((s) => s.employeeId);
   if (!ids.length) return { plans: 0, eods: 0, approvals: 0 };
   const names = new Map((await prisma.employee.findMany({ where: { id: { in: ids } }, select: { id: true, firstName: true, lastName: true } })).map((e) => [e.id, nameOf(e)]));
-  const leads = await leadsOf(ids);
+  // One level only (S.No. 230): each person's immediate senior; sweepEodLevels takes a missing report further up.
+  const leads = await immediateSeniors(organizationId, ids);
   const byLead = new Map<string, { plans: string[]; eods: string[] }>();
   const orphan = { plans: [] as string[], eods: [] as string[] };
   const tell = (empId: string, key: "plans" | "eods", text: string) => {

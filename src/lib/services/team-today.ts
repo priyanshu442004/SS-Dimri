@@ -1,5 +1,7 @@
 import "server-only";
 import { overridesOn } from "./reporting-overrides";
+import { clientDays } from "./client-days";
+import { mineToDecide } from "./request-routing";
 import { prisma } from "@/lib/db";
 import { hhmmToMinutes, minutesOfDayInTz, todayDateOnly, zonedDateTime, toIsoDate } from "@/lib/dates";
 import type { AppContext } from "@/lib/session";
@@ -32,7 +34,7 @@ export async function teamToday(ctx: AppContext) {
     prisma.dailyPlan.findMany({ where: { employeeId: { in: ids }, planDate: day, planSubmittedAt: { not: null } }, select: { employeeId: true, approvedAt: true } }),
     prisma.attendanceRequest.findMany({ where: { employeeId: { in: ids }, requestDate: day, kind: "OVERTIME", status: "APPROVED" }, select: { employeeId: true } }),
     pendingRequestCount(ctx),
-    prisma.leaveRequest.count({ where: { employeeId: { in: ids }, status: "PENDING" } }),
+    prisma.leaveRequest.count({ where: { organizationId: ctx.organization.id, ...mineToDecide(ctx), status: "PENDING" } }),
     toEscalate(ctx),
     prisma.attendanceRequest.findMany({ where: { employeeId: { in: ids }, requestDate: day, kind: "WEEKLY_OFF", status: "APPROVED" }, select: { employeeId: true } }),
     middayWaiting(ctx, scope !== "ALL"),
@@ -40,27 +42,29 @@ export async function teamToday(ctx: AppContext) {
   ]);
   const weeklyOff = new Set(weeklyOffs.map((w) => w.employeeId));
   const revised = await overridesOn(ctx.organization.id, day, ids);
+  const cd = await clientDays(ctx.organization.id, day, day, ids);
   const recBy = new Map(records.map((r) => [r.employeeId, r]));
   const onLeave = new Set(leaves.map((l) => l.employeeId));
   const planned = new Set(plans.map((p) => p.employeeId));
   const ot = new Set(otApproved.map((o) => o.employeeId));
   const off = isOffDay(iso, holidays);
-  let notIn = 0, late = 0, absent = 0, present = 0, staying = 0, noPlan = 0;
+  let notIn = 0, late = 0, absent = 0, present = 0, staying = 0, noPlan = 0, clientHoliday = 0;
   for (const e of employees) {
     const r = recBy.get(e.id);
-    const s = scheduleOf(policy, { ...e, reportingOverride: revised.get(e.id) ?? null }, r);
+    const s = scheduleOf(policy, { ...e, reportingOverride: revised.get(e.id) ?? null, dayTiming: cd.timing(e.id, iso) }, r);
     if (r?.timeIn) {
       present++;
       const t = timesOfDay({ timeIn: r.timeIn, timeOut: null }, iso, s, policy.numbers.veryLateAfterMinutes, tz);
       if (t.lateBand === "LATE" || t.lateBand === "VERY_LATE") late++;
       if (!r.timeOut && nowMin > s.overtimeAfter && !ot.has(e.id) && e.attendanceProfile !== "DRIVER") staying++;
       if (subjects.get(e.id)?.plans && !planned.has(e.id)) noPlan++;
-    } else if (r?.status === "ABSENT") absent++;
-    else if (!off && !weeklyOff.has(e.id) && !onLeave.has(e.id) && r?.status !== "LEAVE") notIn++;
+    } else if (cd.holiday(e.id, iso)) clientHoliday++;
+    else if (r?.status === "ABSENT") absent++;
+    else if (!cd.off(e.id, iso, holidays) && !weeklyOff.has(e.id) && !onLeave.has(e.id) && r?.status !== "LEAVE") notIn++;
   }
   const planDue = now >= zonedDateTime(iso, hhmmToMinutes(policy.row.morningPlanBy), tz);
   return {
-    team: employees.length, present, notIn, late, absent, staying, onLeave: onLeave.size,
+    team: employees.length, present, notIn, late, absent, staying, onLeave: onLeave.size, clientHoliday,
     noPlan, planDue, plansToApprove: plans.filter((p) => !p.approvedAt).length,
     escalate: escalate.length, requests, leaveWaiting, off,
     absentAt: policy.row.autoAbsentAt, morningPlanBy: policy.row.morningPlanBy, leadPenalty: policy.row.leadPenaltyRupees,

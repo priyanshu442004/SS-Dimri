@@ -9,7 +9,8 @@ import { audit } from "./audit";
 import { teamPlans, type PlanWithItems, type TeamPlanRow } from "./daily-plans";
 import { notifyEmployees, notifyRoles } from "./notifications";
 import { syncTodo } from "./plan-timer";
-import { actsAsLeadFor, getPolicy, holidaySet, isOffDay, leadsOf, ruleSubjects } from "./office-rules";
+import { actsAsLeadFor, getPolicy, holidaySet, isOffDay, ruleSubjects } from "./office-rules";
+import { immediateSeniors } from "./request-routing";
 
 // Post-lunch review (client, 21 Dec 2026): when lunch ends the ERP tells every Team Lead who is at work in their
 // team; they check the first half of the day of each person in Timesheet → Post-lunch review. No fine is attached.
@@ -134,7 +135,7 @@ export async function notifyMiddayReviews(organizationId: string, tz: string, no
     select: { employeeId: true, employee: { select: { firstName: true, dailyPlans: { where: { planDate: day }, select: { items: { select: { status: true, startedAt: true, workedMinutes: true, linkedTask: { select: { status: true } } } } } } } } },
   });
   if (!present.length) return 0;
-  const leads = await leadsOf(present.map((p) => p.employeeId));
+  const leads = await immediateSeniors(organizationId, present.map((p) => p.employeeId));
   const active = new Set((await prisma.organizationMembership.findMany({ where: { organizationId, status: "ACTIVE", employeeId: { in: [...new Set([...leads.values()].flat())] } }, select: { employeeId: true } })).map((m) => m.employeeId!));
   const byLead = new Map<string, string[]>();
   for (const p of present) {

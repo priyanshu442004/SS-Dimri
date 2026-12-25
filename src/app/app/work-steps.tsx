@@ -19,7 +19,7 @@ const FLOWS = [
   { key: "gst", label: "GST returns", code: "WF_GST", tab: "gst" },
   { key: "gstr1", label: "GSTR-1", code: "WF_GSTR1", tab: "gst" },
   { key: "itr", label: "ITR", code: "WF_ITR", tab: "itr" },
-  { key: "audit", label: "Audit", code: "WF_AUDIT", tab: "audit" },
+  { key: "audit", label: "Audit", code: "WF_TAXAUDIT", tab: "audit" },
   { key: "roc", label: "ROC", code: "WF_ROC", tab: "roc" },
   { key: "notices", label: "Notices", code: "WF_NOTICE", tab: "notices" },
   { key: "appeals", label: "GST appeal", code: "WF_APPEAL", tab: "appeals" },

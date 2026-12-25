@@ -7,7 +7,8 @@ import { markOutReminderDue } from "@/lib/domain/attendance-extras";
 import { getPolicy, sweepAutoAbsent } from "./attendance";
 import { expireTemporaryRights } from "./access-rights";
 import { sweepPlanFlags } from "./daily-plans";
-import { leadsOf, scheduleOf } from "./office-rules";
+import { scheduleOf } from "./office-rules";
+import { immediateSeniors } from "./request-routing";
 import { hhmm } from "@/lib/domain/attendance-policy";
 import { sendMail } from "./mailer";
 import { notifyEmployees, notifyRoles, notifyUsers } from "./notifications";
@@ -152,7 +153,7 @@ async function flagLateStays(organizationId: string, tz: string) {
   const due = open.filter((r) => r.employee.attendanceProfile !== "DRIVER" && nowMin > scheduleOf(policy, r.employee, r).overtimeAfter);
   if (!due.length) return;
   const approved = new Set((await prisma.attendanceRequest.findMany({ where: { organizationId, requestDate: today, kind: "OVERTIME", status: "APPROVED", employeeId: { in: due.map((r) => r.employeeId) } }, select: { employeeId: true } })).map((r) => r.employeeId));
-  const leads = await leadsOf(due.map((r) => r.employeeId));
+  const leads = await immediateSeniors(organizationId, due.map((r) => r.employeeId));
   for (const r of due) {
     const claimed = await prisma.attendanceRecord.updateMany({ where: { id: r.id, lateStayFlaggedAt: null }, data: { lateStayFlaggedAt: new Date() } });
     if (claimed.count !== 1 || approved.has(r.employeeId)) continue;
@@ -218,6 +219,10 @@ export async function sweepAllFirms() {
     await import("./exception-digest").then((m) => m.sendExceptionDigest(o.id, o.timezone)).catch((e) => console.error("exception digest failed", e instanceof Error ? e.message : e));
     // Debtors (23 Dec 2026): today's follow-ups, missed promises, approved reminders to clients; before the lists are filled.
     await import("./debtors").then((m) => m.sweepDebtors(o.id, o.timezone)).catch((e) => console.error("debtor sweep failed", e instanceof Error ? e.message : e));
+    // Requests and missing timesheets not acted on in time move one level up (25 Dec 2026, S.No. 230, 231, 233).
+    await import("./request-routing").then(async (m) => { await m.sweepRequestLevels(o.id, o.timezone); await m.sweepEodLevels(o.id, o.timezone); }).catch((e) => console.error("request escalation failed", e instanceof Error ? e.message : e));
+    // Tracker alerts: refunds, e-verification, advance tax, trust renewals, LUT (25 Dec 2026).
+    await import("./tracker-alerts").then((m) => m.sweepTrackerAlerts(o.id, o.timezone)).catch((e) => console.error("tracker alerts failed", e instanceof Error ? e.message : e));
     // To-do lists of everyone at work: new tasks, bills to pay and the last day's unfinished lines (12 Dec 2026).
     await import("./plan-timer").then((m) => m.syncTodosOfFirm(o.id, o.timezone)).catch((e) => console.error("to-do sync failed", e instanceof Error ? e.message : e));
     // Post-lunch review (21 Dec 2026): when lunch ends, once a day, to each Team Lead with people at work (after the lists are filled).

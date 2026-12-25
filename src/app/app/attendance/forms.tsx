@@ -4,11 +4,13 @@ import { useState } from "react";
 import Link from "next/link";
 import { ActionForm, Checkbox, SelectField, SubmitButton, TextArea, TextField, type FormState } from "@/components/form";
 import { ClientPlacePicker, type PlaceClient } from "./client-place-picker";
+import { RouteFields } from "./route-fields";
+import type { RouteForm } from "@/lib/services/request-routing";
 
 type Act = (p: FormState, fd: FormData) => Promise<FormState>;
 type Option = { value: string; label: string };
 
-export function LeaveRequestForm({ action, today, plannedNotice, earliestPlanned }: { action: Act; today: string; plannedNotice: number; earliestPlanned: string }) {
+export function LeaveRequestForm({ action, today, plannedNotice, earliestPlanned, route = null }: { route?: RouteForm | null; action: Act; today: string; plannedNotice: number; earliestPlanned: string }) {
   const [type, setType] = useState("CASUAL");
   const [duration, setDuration] = useState("FULL");
   const [from, setFrom] = useState(today);
@@ -32,6 +34,7 @@ export function LeaveRequestForm({ action, today, plannedNotice, earliestPlanned
       {duration !== "FULL" && <p className="text-xs text-muted">{duration === "FIRST" ? "You come in after lunch: mark in when you reach; arriving for the second half is not counted as late." : "You leave at lunch: leaving then is not counted as leaving early."} A half-day leave is half a day of leave.</p>}
       {type === "PLANNED" && <p className="text-xs text-muted">Planned leave must be requested and approved at least {plannedNotice} days ahead, so the earliest date is {earliestPlanned}.</p>}
       <TextArea label="Reason" name="reason" rows={2} />
+      <RouteFields route={route} />
       <SubmitButton>Request leave</SubmitButton>
     </ActionForm>
   );
@@ -50,11 +53,12 @@ export function LeaveDecisionForm({ action }: { action: Act }) {
 }
 
 /** Ask to cancel an approved leave that was not taken (tracker S.No. 131). */
-export function LeaveCancelRequestForm({ action }: { action: Act }) {
+export function LeaveCancelRequestForm({ action, route = null }: { action: Act; route?: RouteForm | null }) {
   return (
     <ActionForm action={action}>
       <TextField label="Why is the leave not needed?" name="reason" required placeholder="e.g. Plan changed, came to office" />
-      <SubmitButton size="sm" variant="secondary">Send cancellation to my Team Lead</SubmitButton>
+      <RouteFields route={route} />
+      <SubmitButton size="sm" variant="secondary">Send cancellation</SubmitButton>
     </ActionForm>
   );
 }
@@ -112,7 +116,7 @@ export function SeniorLeaveCancelForm({ action }: { action: Act }) {
 }
 
 const KINDS = [
-  { value: "MARK_ATTENDANCE", label: "Please mark my attendance", hint: "Forgot to mark in, or could not (phone, location, network)? Say when you reached and where you are. All your seniors are told and any of them can mark it — only until the absent cut-off (12:00); after that nobody can. If they don't, send it to the admin. Up to 3 days a month count normally; after that each one is a half day." },
+  { value: "MARK_ATTENDANCE", label: "Please mark my attendance", hint: "Forgot to mark in, or could not (phone, location, network)? Say when you reached and where you are. The senior you choose is told and can mark it; it moves one level up every half hour — only until the absent cut-off (12:00); after that nobody can. If they don't, send it to the admin. Up to 3 days a month count normally; after that each one is a half day." },
   { value: "LATE_ARRIVAL", label: "I'll be late / half day", hint: "Before your reporting time: your reason and when you expect to arrive (for a half day, your second-half arrival time). Mark in with your location when you reach. One late arrival a month informed in advance is a warning only." },
   { value: "ABSENT", label: "I can't come today", hint: "Raises a leave request for the day for your Team Lead to decide. Without a request in the ERP an absence counts double." },
   { value: "EARLY_LEAVE", label: "Leave early", hint: "Your Team Lead's permission to leave before your scheduled time. Leaving before the half-day time still counts as a half day." },
@@ -122,7 +126,8 @@ const KINDS = [
 ] as const;
 
 /** One form for everything the rules ask to be raised in the ERP; the fields follow the choice. */
-export function RequestForm({ action, today, initialKind, defaults, clients = [], officeLabel = "Office", firmStart = "09:30", markInfo, places = ["OFFICE", "CLIENT_OFFICE", "CLIENT_VISIT"], team = "STANDARD" }: {
+export function RequestForm({ action, today, initialKind, defaults, clients = [], officeLabel = "Office", firmStart = "09:30", markInfo, places = ["OFFICE", "CLIENT_OFFICE", "CLIENT_VISIT"], team = "STANDARD", route = null }: {
+  route?: RouteForm | null;
   action: Act; today: string; initialKind?: string;
   defaults: { arrival: string; leaving: string; overtimeUntil: string; monthBack?: string; reachedAt?: string };
   clients?: PlaceClient[]; officeLabel?: string; firmStart?: string;
@@ -139,7 +144,7 @@ export function RequestForm({ action, today, initialKind, defaults, clients = []
   return (
     <ActionForm action={action}>
       <fieldset>
-        <legend className="mb-1.5 text-sm font-medium">What do you want to tell your Team Lead?</legend>
+        <legend className="mb-1.5 text-sm font-medium">What do you want to tell your senior?</legend>
         <div className="grid gap-2 sm:grid-cols-2">
           {KINDS.map((k) => (
             <label key={k.value} className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm transition-colors ${kind === k.value ? "border-ink bg-paper font-medium" : "border-line hover:border-ink/30"}`}>
@@ -181,7 +186,8 @@ export function RequestForm({ action, today, initialKind, defaults, clients = []
         </>
       )}
       <TextArea label={kind === "OVERTIME" ? "Anything else" : kind === "OFF_DAY_WORK" ? "What work, for which client" : kind === "MARK_ATTENDANCE" ? "Why could you not mark it yourself?" : "Reason"} name="reason" rows={2} required={kind !== "OVERTIME"} key={`r-${kind}`} defaultValue={kind === "OVERTIME" ? "Urgent work" : undefined} />
-      <SubmitButton>{kind === "MARK_ATTENDANCE" ? "Ask my seniors to mark it" : kind === "LATE_ARRIVAL" || kind === "ABSENT" ? "Inform my Team Lead" : "Ask my Team Lead"}</SubmitButton>
+      <RouteFields route={route} />
+      <SubmitButton>{kind === "MARK_ATTENDANCE" ? "Ask to mark it" : kind === "LATE_ARRIVAL" || kind === "ABSENT" ? "Inform my senior" : "Ask my senior"}</SubmitButton>
     </ActionForm>
   );
 }

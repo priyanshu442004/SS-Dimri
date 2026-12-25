@@ -1,5 +1,5 @@
 import { BirthdaysThisWeek } from "./birthdays-this-week";
-import { CalendarCheck2, Clock, ListChecks, ListTodo } from "lucide-react";
+import { CalendarCheck2, Clock, Inbox, ListChecks, ListTodo } from "lucide-react";
 import { plansApplyTo } from "@/lib/services/office-rules";
 import { syncTodoAtWork } from "@/lib/services/plan-timer";
 import { Stat } from "@/components/ui";
@@ -9,6 +9,18 @@ import { OPEN_STATUSES } from "@/lib/domain/task-workflow";
 import type { AppContext } from "@/lib/session";
 import { BillsToday } from "./utility-bills/bills-today";
 import { DebtorTiles } from "./dues/debtor-tiles";
+import Link from "next/link";
+import { requestsWaitingCount } from "@/lib/services/requests-inbox";
+
+/** Requests come to one senior only, on their dashboard (tracker S.No. 231, 25 Dec 2026). */
+function WaitingBanner({ n }: { n: number }) {
+  if (!n) return null;
+  return (
+    <Link href="/app/notifications?tab=requests" className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-info/30 bg-info-bg px-4 py-3 text-sm text-info hover:underline">
+      <Inbox aria-hidden className="size-4" /> <span><strong>{n} request{n === 1 ? "" : "s"}</strong> waiting for your decision. Not decided in time, {n === 1 ? "it moves" : "they move"} one level up.</span>
+    </Link>
+  );
+}
 
 /**
  * The three "my day" tiles every dashboard opens with (client, 3 Dec 2026: "for every person there should
@@ -17,7 +29,7 @@ import { DebtorTiles } from "./dues/debtor-tiles";
  * figures, whatever their role.
  */
 export async function MyStrip({ ctx, children }: { ctx: AppContext; children?: React.ReactNode }) {
-  if (!ctx.employee) return <>{children && <div className="mb-6 flex justify-end">{children}</div>}<BirthdaysThisWeek ctx={ctx} /><DebtorTiles ctx={ctx} /></>;
+  if (!ctx.employee) return <>{children && <div className="mb-6 flex justify-end">{children}</div>}<WaitingBanner n={await requestsWaitingCount(ctx)} /><BirthdaysThisWeek ctx={ctx} /><DebtorTiles ctx={ctx} /></>;
   const me = ctx.employee.id;
   const tz = ctx.organization.timezone;
   const today = todayDateOnly(tz);
@@ -29,13 +41,14 @@ export async function MyStrip({ ctx, children }: { ctx: AppContext; children?: R
   // The to-do list fills itself once the person is at work (tasks, compliances, bills, yesterday's leftovers).
   const todoApplies = plansApplyTo(ctx);
   if (todoApplies) await syncTodoAtWork(ctx, !!attendanceToday?.timeIn && !attendanceToday.timeOut).catch(() => undefined);
-  const [attendance, logged, open, overdue, dueToday, todo] = await Promise.all([
+  const [attendance, logged, open, overdue, dueToday, todo, waiting] = await Promise.all([
     Promise.resolve(attendanceToday),
     prisma.timesheetEntry.aggregate({ where: { employeeId: me, workDate: today }, _sum: { approxMinutes: true }, _count: true }),
     prisma.task.count({ where: mineOpen }),
     prisma.task.count({ where: { ...mineOpen, dueAt: { lt: now } } }),
     prisma.task.count({ where: { ...mineOpen, dueAt: { gte: now, lt: dayEnd } } }),
     todoApplies ? prisma.dailyPlanItem.groupBy({ by: ["status"], where: { plan: { employeeId: me, planDate: today } }, _count: true }) : Promise.resolve(null),
+    requestsWaitingCount(ctx),
   ]);
   const todoTotal = todo?.reduce((n, g) => n + g._count, 0) ?? 0;
   const todoDone = todo?.find((g) => g.status === "DONE")?._count ?? 0;
@@ -44,6 +57,7 @@ export async function MyStrip({ ctx, children }: { ctx: AppContext; children?: R
   const minutes = logged._sum.approxMinutes ?? 0;
   return (
     <>
+    <WaitingBanner n={waiting} />
     <BirthdaysThisWeek ctx={ctx} />
     <div className="mb-6 flex flex-wrap items-stretch gap-3">
       <div className={`grid min-w-0 flex-1 grid-cols-1 gap-3 ${todo ? "sm:grid-cols-2 xl:grid-cols-4" : "sm:grid-cols-3"}`}>

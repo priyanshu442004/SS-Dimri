@@ -114,6 +114,8 @@ export function PolicyForm({ action, d }: { action: Act; d: D }) {
         {t("Morning plan is late after", "morningPlanBy")}
         {n("Fine for an EOD not filed (₹)", "eodPenaltyRupees", "Filed the same day, or next morning within 1 hour of marking in = no fine")}
         {n("Fine for a Team Lead not escalating (₹)", "leadPenaltyRupees")}
+        {n("EOD not filed: move one level up after (minutes)", "eodEscalateMinutes", "Office minutes. First the immediate senior, then their senior, up to the administrators")}
+        {n("Request not decided: move one level up after (minutes)", "requestEscalateMinutes", "Office minutes, for leave, late, overtime, client holiday … (240 = 4 hours)")}
         {t("Remind the approver of plans not approved by", "planApprovalRemindAt", "Once a day; listed in Exception reports → Morning plan approval")}
       </fieldset>
       <fieldset className="grid gap-3 sm:grid-cols-3">

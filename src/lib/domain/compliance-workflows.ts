@@ -114,6 +114,20 @@ export const WORKFLOWS: Workflow[] = [
     ],
   },
   {
+    // The client's own eight steps (tracker S.No. 219, 25 Dec 2026). Audits already closed keep WF_AUDIT.
+    code: "WF_TAXAUDIT", label: "Tax audit", usedFor: "Tax audit report (3CA / 3CB-3CD) and its ITR",
+    stages: [
+      { name: "Client meeting", doneBy: "Coordinator", evidence: "Data list agreed / books received", status: "DATA_RECEIVED" },
+      { name: "Typing", doneBy: "Junior", evidence: "Financials typed", status: "IN_PROGRESS" },
+      { name: "3CD draft", doneBy: "Junior", evidence: "Draft 3CD prepared", status: "IN_PROGRESS" },
+      { name: "Client sign", doneBy: "Client", evidence: "Signed financials received", status: "UNDER_REVIEW" },
+      { name: "CA sign", doneBy: "CA", evidence: "Signed by the auditor, UDIN", status: "UNDER_REVIEW" },
+      { name: "Webtel feeding", doneBy: "Junior", evidence: "Data fed in Webtel", status: "IN_PROGRESS" },
+      { name: "3CD upload", doneBy: "Backend team", evidence: "3CD acknowledgement no.", status: "FILED" },
+      { name: "ITR upload", doneBy: "Backend team", evidence: "ITR acknowledgement no.", status: "COMPLETED" },
+    ],
+  },
+  {
     code: "WF_AUDIT", label: "Income tax – tax audit", usedFor: "Tax audit report (3CA / 3CB-3CD)",
     stages: [
       { name: "Books / data received", doneBy: "Junior", evidence: "Books, bank, GST, TDS data", status: "DATA_RECEIVED" },

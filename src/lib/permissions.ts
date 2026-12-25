@@ -86,6 +86,11 @@ export const CAPABILITIES = {
   "leave.decide": LEADS,
   "payroll.view_own": EVERYONE,
   "payroll.manage": ADMINS,
+  /**
+   * Decide salary advance requests (client, 25 Dec 2026, S.No. 232): they go straight to the administrators and
+   * to whoever is given this right by name (Sanjay), and nobody else sees them.
+   */
+  "advances.approve": ADMINS,
   /** Fix, increase and correct salaries: managers for the people under them, administrators for everyone. */
   "payroll.salaries": MANAGERS,
   "timesheet.fill_own": EVERYONE,
@@ -216,6 +221,7 @@ export const GRANTABLE_RIGHTS: { capability: Capability; label: string; group: s
   { capability: "attendance.correct", label: "Correct anyone's attendance by hand (with a reason)", group: "Attendance & payroll" },
   { capability: "payroll.salaries", label: "Fix and change salaries of their team", group: "Attendance & payroll" },
   { capability: "payroll.manage", label: "Run payroll for everyone (and set anyone's salary)", group: "Attendance & payroll" },
+  { capability: "advances.approve", label: "Decide salary advance requests", group: "Attendance & payroll" },
   { capability: "timesheet.view_all", label: "See the team's timesheets", group: "Timesheet" },
   { capability: "timesheet.review", label: "Review timesheets", group: "Timesheet" },
   { capability: "compliance.manage", label: "Manage the compliance tracker", group: "Compliance" },

@@ -11,6 +11,8 @@ import { can } from "@/lib/permissions";
 import { inLine, seesFirm } from "@/lib/hierarchy";
 import { GST_TYPE_KEYS, type GstType } from "@/lib/domain/gst-type";
 import { decryptField, encryptField, encryptWithLast4 } from "@/lib/security/encryption";
+import { PORTAL_LABELS, type PortalKey } from "@/lib/domain/tracker-registers";
+import { mayRevealFor } from "./portal-logins";
 import { aadhaarSchema, gstinSchema, intlMobileSchema, mobileSchema, panSchema, tanSchema } from "@/lib/validation/identifiers";
 import type { AppContext } from "@/lib/session";
 import { createCredentialUser } from "./accounts";
@@ -350,6 +352,8 @@ export const representativeSchema = z.object({
   address: zOptionalText(500),
   pan: panSchema.optional(),
   aadhaar: aadhaarSchema.optional(),
+  /** Directors (ROC tracker, S.No. 220). */
+  din: z.string().regex(/^\d{8}$/, "A DIN has 8 digits").optional(), kycFiledOn: zIsoDate.optional(), kycReference: zOptionalText(40),
 });
 /** Adding services: tick one or more (tracker S.No. 99); the terms below apply to each. */
 export const engagementsSchema = z.object({
@@ -413,6 +417,7 @@ export async function addRepresentative(ctx: AppContext, clientId: string, v: z.
         pan: v.pan,
         aadhaarEncrypted: aadhaar?.encrypted,
         aadhaarLast4: aadhaar?.last4,
+        ...(v.role === "DIRECTOR" ? { din: v.din, kycFiledOn: v.kycFiledOn ? dateOnly(v.kycFiledOn) : undefined, kycReference: v.kycReference } : {}),
         profilePictureFileId: picId,
       },
     });
@@ -563,22 +568,23 @@ export async function setPortalUserStatus(ctx: AppContext, clientId: string, mem
 
 // ---------------------------------------------------------------- portal passwords (2 Dec 2026)
 
-export const PORTALS = { gst: "GST", incomeTax: "Income Tax", traces: "TRACES", ewayBill: "E-way bill" } as const;
-export type Portal = keyof typeof PORTALS;
+export const PORTALS = PORTAL_LABELS;
+export type Portal = PortalKey;
 export const isPortal = (p: string): p is Portal => Object.hasOwn(PORTALS, p);
 
 /**
  * A saved portal password, for a member with the "clients.passwords" right (administrators, or anyone an
- * administrator granted it to) who can open this client. Each view is written to the audit log.
+ * administrator granted it to) who can open this client — and, since 25 Dec 2026 (S.No. 214), for the team
+ * allocated to the client. Each view is written to the audit log.
  */
 export async function revealClientPassword(ctx: AppContext, clientId: string, portal: Portal) {
-  if (!can(ctx, "clients.passwords")) throw new BusinessRuleError("You do not have the right to see client passwords. Ask an administrator.");
+  if (!(await mayRevealFor(ctx, [clientId])).has(clientId)) throw new BusinessRuleError("Only the team allocated to this client can see its passwords. Ask an administrator.");
   const c = await prisma.client.findFirst({
     where: { AND: [clientScope(ctx), { id: clientId }] },
-    select: { id: true, gstPasswordEncrypted: true, incomeTaxPasswordEncrypted: true, tracesPasswordEncrypted: true, ewayBillPasswordEncrypted: true },
+    select: { id: true, gstPasswordEncrypted: true, incomeTaxPasswordEncrypted: true, tracesPasswordEncrypted: true, ewayBillPasswordEncrypted: true, portalLogins: { where: { portal }, select: { passwordEncrypted: true } } },
   });
   if (!c) throw new BusinessRuleError("Client not found.");
-  const stored = { gst: c.gstPasswordEncrypted, incomeTax: c.incomeTaxPasswordEncrypted, traces: c.tracesPasswordEncrypted, ewayBill: c.ewayBillPasswordEncrypted }[portal];
+  const stored = { gst: c.gstPasswordEncrypted, incomeTax: c.incomeTaxPasswordEncrypted, traces: c.tracesPasswordEncrypted, ewayBill: c.ewayBillPasswordEncrypted }[portal as string] ?? c.portalLogins[0]?.passwordEncrypted;
   if (!stored) throw new BusinessRuleError(`No ${PORTALS[portal]} password is saved for this client.`);
   const password = decryptField(stored);
   await prisma.$transaction((tx) => audit(tx, ctx, "client.password_viewed", "client", c.id, { portal }));

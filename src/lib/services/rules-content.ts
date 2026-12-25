@@ -87,14 +87,16 @@ export async function rulesContent(organizationId: string, firmName: string, tz:
         [{ b: "Team Lead responsibility:" }, " the Team Lead must check pending timesheets the next day, tell the employee to update them and escalate the matter immediately (Timesheet → Team plans & EOD → Escalate). Every employee and Team Lead is expected to take the initiative and act with a sense of responsibility."],
         [{ b: "Late or absent intimation:" }, " a form in the ERP, with reason and expected arrival time. ", { link: "/app/attendance?tab=requests", text: "Inform / request" }],
         [{ b: "Overtime request:" }, " a form in the ERP (see “Leaving early and staying late” and “Overtime”)."],
-        [{ b: "Auto-flags:" }, " a missing morning plan or EOD report is flagged to the Team Lead."],
+        [{ b: "Auto-flags:" }, ` a missing morning plan or EOD report is flagged to the immediate senior only. If the EOD is still not filed ${hoursWords(p.eodEscalateMinutes)} of office time later, it moves one level up, and so on up to the administrators.`],
+        [{ b: "Requests:" }, ` every request goes to one senior: the senior on the client's allocation, or your reporting senior when you are not at a client. If it is not decided within ${hoursWords(p.requestEscalateMinutes)} of office time, it moves one level up. A salary advance request goes only to the administrators.`],
+        [{ b: "Client's office closed:" }, " mark it with “Client office closed today” on the check-in card. Once approved the day is a paid client holiday, not leave; you may be given other work for the day instead. ", { link: "/app/attendance", text: "Attendance" }],
       ],
     },
     {
       key: "reporting", title: "Reporting on time",
       points: [
         ["Employees must report as scheduled. If you are going to be late, or have any issue, update it in the ERP ", { b: "before" }, " your reporting time. Do not wait for a senior to ask. ", { b: `At ${t(p.autoAbsentAt)} the ERP marks the employee Absent automatically, and attendance cannot be changed to Present after that` }, " — only an administrator can correct it, and every correction is recorded with its reason."],
-        [{ b: "Forgot to mark, or could not mark (phone, location, network)?" }, " Send “Please mark my attendance” in the ERP with the time you reached. All your seniors are told and any of them can mark it; if they don't, send it to the admin. ", { b: `Nobody can mark it after ${t(p.autoAbsentAt)}.` }, " ", { link: "/app/attendance?tab=requests&kind=MARK_ATTENDANCE", text: "Ask to mark my attendance" }],
+        [{ b: "Forgot to mark, or could not mark (phone, location, network)?" }, " Send “Please mark my attendance” in the ERP with the time you reached. It goes to your immediate senior and moves one level up every half hour. ", { b: `Nobody can mark it after ${t(p.autoAbsentAt)}.` }, " ", { link: "/app/attendance?tab=requests&kind=MARK_ATTENDANCE", text: "Ask to mark my attendance" }],
         ["Attendance marked on request is allowed on ", { b: `${p.requestMarksPerMonth} days a month` }, ". Each day after that counts as a ", { b: "half day" }, `; a day not marked by ${t(p.autoAbsentAt)} is absent.`],
       ],
     },

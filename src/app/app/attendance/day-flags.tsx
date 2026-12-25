@@ -19,6 +19,7 @@ export function DayFlags({ s, halfDayAt }: { s: DayScore; halfDayAt: string }) {
   if (s.stayedUnapproved > 0) out.push(<Badge key="s" tone="warn">Stayed {minutesToHhmm(s.stayedUnapproved)} late · not approved</Badge>);
   if (s.noTimeOut) out.push(<Badge key="n" tone="danger">No time out</Badge>);
   if (s.kind === "ABSENT") out.push(<Badge key="a" tone="danger">{s.absentUnrequested ? "Absent without a request · counts double" : "Absent"}</Badge>);
+  if (s.clientHoliday) out.push(<Badge key="ch" tone="info">Client holiday · paid</Badge>);
   if (s.kind === "HALF_DAY") out.push(<Badge key="h" tone="warn">Half day</Badge>);
   if (s.sandwiched) out.push(<Badge key="w" tone="warn">Counts as leave (inside a leave)</Badge>);
   if (s.paidLeave > 0) out.push(<Badge key="p" tone="info">Paid leave{s.paidLeave < 1 ? " (½)" : ""}</Badge>);

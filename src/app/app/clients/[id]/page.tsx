@@ -34,8 +34,10 @@ import { listPlaces } from "@/lib/services/geofence";
 import { getPolicy } from "@/lib/services/office-rules";
 import { removePlaceAction, savePlaceAction } from "../../geo-actions";
 import { revealClientPasswordAction } from "../actions";
+import { mayRevealFor } from "@/lib/services/portal-logins";
+import { GstYearCard, LoginsTab } from "./logins";
 
-const TABS = ["overview", "details", "registration", "services", "documents", "portal", "activity"] as const;
+const TABS = ["overview", "details", "registration", "services", "documents", "logins", "portal", "activity"] as const;
 
 export default async function ClientDetailPage({ params, searchParams }: PageProps<"/app/clients/[id]">) {
   const ctx = await requireCapability("clients.use");
@@ -78,12 +80,16 @@ export default async function ClientDetailPage({ params, searchParams }: PagePro
           { key: "services", label: "Services", href: `${base}?tab=services` },
           // Everyone who can open the client (its allocated team too) sees and downloads its documents; only editors upload.
           { key: "documents", label: "Documents", href: `${base}?tab=documents` },
+          { key: "logins", label: "Portal logins & timings", href: `${base}?tab=logins` },
           ...(edit ? [{ key: "portal", label: "Portal access", href: `${base}?tab=portal` }] : []),
           ...(viewAll ? [{ key: "activity", label: "Activity", href: `${base}?tab=activity` }] : []),
         ]}
       />
 
-      {tab === "overview" && <Overview c={c} role={ctx} edit={edit} viewAll={viewAll} seePasswords={can(ctx, "clients.passwords")} basis={ctx.organization.pendingDaysBasis} groupMates={groupMates} />}
+      {tab === "overview" && <Overview c={c} role={ctx} edit={edit} viewAll={viewAll} seePasswords={(await mayRevealFor(ctx, [c.id])).has(c.id)} basis={ctx.organization.pendingDaysBasis} groupMates={groupMates} />}
+      {tab === "overview" && <div className="mt-6"><GstYearCard ctx={ctx} clientId={c.id} year={typeof sp.gstYear === "string" ? sp.gstYear : undefined} base={base} /></div>}
+
+      {tab === "logins" && <LoginsTab ctx={ctx} c={c} />}
 
       {tab === "details" && edit && (
         <Card className="max-w-4xl">
@@ -153,7 +159,7 @@ export default async function ClientDetailPage({ params, searchParams }: PagePro
                 <tbody>
                   {c.constitutionMembers.map((m) => (
                     <tr key={m.id}>
-                      <Td className="font-medium">{m.fullName}</Td>
+                      <Td className="font-medium">{m.fullName}{m.din && <div className="text-xs font-normal text-muted">DIN {m.din} · KYC {m.kycFiledOn ? `filed ${formatDate(m.kycFiledOn)}` : "not filed"}</div>}</Td>
                       <Td>{humanize(m.role)}</Td>
                       <Td className="text-xs">{[m.mobile, m.email].filter(Boolean).join(" · ") || "—"}</Td>
                       <Td className="text-xs">{can(ctx, "org.manage") ? `${m.pan ?? "—"} / ${m.aadhaarLast4 ? `XXXX ${m.aadhaarLast4}` : "—"}` : "Restricted"}</Td>
@@ -314,7 +320,7 @@ async function Overview({ c, role, edit, viewAll, seePasswords, basis, groupMate
                       {pw && (seePasswords ? <PasswordReveal label={k} reveal={revealClientPasswordAction.bind(null, c.id, key)} /> : <span className="text-xs text-muted">(password saved)</span>)}
                     </li>
                   ))}
-                  {!seePasswords && portals.some(([, , , pw]) => pw) && <li className="text-xs text-muted">Passwords are shown only to people an administrator allows (Employees → the person → Module access &amp; extra rights → &ldquo;See client portal passwords&rdquo;).</li>}
+                  {!seePasswords && portals.some(([, , , pw]) => pw) && <li className="text-xs text-muted">Passwords are shown to the team allocated to this client, and to people an administrator allows.</li>}
                 </ul>
               ) : null],
               ["Remark", c.masterRemark],

@@ -45,7 +45,7 @@ export default async function PayrollPage({ searchParams }: PageProps<"/app/payr
   const searchable = tab === "team" || tab === "salaries" || tab === "advances" || (tab === "conveyance" && manage);
   const nameChoices = searchable ? await staffSuggestions({ organizationId: ctx.organization.id, approvalStatus: "APPROVED", employmentStatus: { not: "EXITED" } }) : [];
   const requestLimit = (await getPolicy(ctx.organization.id)).row.requestMarksPerMonth;
-  const advanceWaiting = manage ? await prisma.advanceRequest.count({ where: { organizationId: ctx.organization.id, status: "PENDING" } }) : 0;
+  const advanceWaiting = can(ctx, "advances.approve") ? await prisma.advanceRequest.count({ where: { organizationId: ctx.organization.id, status: "PENDING" } }) : 0;
 
   return (
     <>
@@ -103,6 +103,7 @@ export default async function PayrollPage({ searchParams }: PageProps<"/app/payr
     const s = r.score;
     const lines: [string, string, string][] = [
       ["Paid leave (with intimation)", days(s.paidLeave), "paid"],
+      ...(s.clientHolidays ? [["Client holidays (client's office closed, not leave)", days(s.clientHolidays), "paid"] as [string, string, string]] : []),
       ["Leave beyond the 1 a month", days(s.excessLeave), s.excessLeave ? `−${days(s.excessLeave)}` : "—"],
       ["Unpaid leave / leave without prior intimation", days(s.unpaidLeave), s.unpaidLeave ? `−${days(s.unpaidLeave)}` : "—"],
       ["Absent with a request", days(s.absent - s.absentUnrequested), s.absent - s.absentUnrequested ? `−${days(s.absent - s.absentUnrequested)}` : "—"],
@@ -447,7 +448,7 @@ export default async function PayrollPage({ searchParams }: PageProps<"/app/payr
         </Card>
         <div className="min-w-0 space-y-6">
           <Card title={`Requests from the team (${requests.length})`}>
-            {requests.length === 0 ? <p className="text-sm text-muted">No request waiting. Team members ask for an advance on their payslip page.</p> : (
+            {!can(ctx, "advances.approve") ? <p className="text-sm text-muted">Advance requests go only to the administrators and whoever they allow to decide them.</p> : requests.length === 0 ? <p className="text-sm text-muted">No request waiting. Team members ask for an advance on their payslip page.</p> : (
               <ul className="space-y-4">
                 {requests.map((r) => (
                   <li key={r.id} className="rounded-md border border-line p-3 text-sm">

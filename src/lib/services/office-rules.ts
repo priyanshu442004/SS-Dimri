@@ -58,14 +58,6 @@ export function scheduleOf(policy: Policy, e: ScheduleOwner | null, recorded?: {
   return scheduleFor(policy.times, e, recorded ? { start: recorded.scheduledStart, end: recorded.scheduledEnd } : undefined);
 }
 
-/** The office opening time set on a client (tracker S.No. 75), found by the name chosen at mark-in. */
-export async function clientOpeningTime(organizationId: string, workPlace: string | null | undefined): Promise<string | null> {
-  const name = workPlace?.trim();
-  if (!name) return null;
-  const c = await prisma.client.findFirst({ where: { organizationId, tradeName: { equals: name, mode: "insensitive" }, officeOpensAt: { not: null } }, select: { officeOpensAt: true } });
-  return c?.officeOpensAt ?? null;
-}
-
 // ---------------------------------------------------------------- holidays
 
 /** Office holidays between two dates, as "YYYY-MM-DD". Sundays are not stored: they are always off. */

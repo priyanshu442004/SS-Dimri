@@ -178,10 +178,11 @@ export function ContactForm({ action }: { action: Act }) {
 }
 
 export function RepresentativeForm({ action, defaultRole }: { action: Act; defaultRole: string }) {
+  const [role, setRole] = useState(defaultRole);
   return (
     <ActionForm action={action} resetOnSuccess>
       <div className="grid gap-3 sm:grid-cols-3">
-        <SelectField label="Role" name="role" placeholder={null} defaultValue={defaultRole} options={[
+        <SelectField label="Role" name="role" placeholder={null} value={role} onChange={(e) => setRole(e.target.value)} options={[
           { value: "PROPRIETOR", label: "Proprietor" }, { value: "PARTNER", label: "Partner" }, { value: "DIRECTOR", label: "Director" },
           { value: "TRUSTEE", label: "Trustee" }, { value: "KARTA", label: "Karta" }, { value: "MEMBER", label: "Member" }, { value: "OTHER", label: "Other" },
         ]} />
@@ -190,6 +191,9 @@ export function RepresentativeForm({ action, defaultRole }: { action: Act; defau
         <TextField label="Email" name="email" type="email" />
         <div><TextField label="PAN" name="pan" maxLength={10} /><IdValidate kind="PAN" field="pan" /></div>
         <TextField label="Aadhaar" name="aadhaar" inputMode="numeric" autoComplete="off" hint="Stored encrypted" />
+        {role === "DIRECTOR" && <TextField label="DIN" name="din" maxLength={8} inputMode="numeric" />}
+        {role === "DIRECTOR" && <TextField label="DIR-3 KYC filed on" name="kycFiledOn" type="date" />}
+        {role === "DIRECTOR" && <TextField label="KYC reference (SRN)" name="kycReference" maxLength={40} />}
         <TextArea label="Address" name="address" rows={2} className="sm:col-span-2" />
         <FileInput label="Photograph" name="profilePicture" accept="image/*" />
       </div>

@@ -158,8 +158,9 @@ describe("catalogue and workflows", () => {
     for (const c of COMPLIANCE_CATALOGUE) if (c.schedule) expect(c.leadDays, c.code).not.toBeNull();
   });
 
-  it("has the sheet's 20 workflows and their steps", () => {
-    expect(WORKFLOWS.length).toBe(20);
+  it("has the sheet's 20 workflows, the tax audit (S.No. 219) and their steps", () => {
+    expect(WORKFLOWS.length).toBe(21);
+    expect(workflowFor("WF_TAXAUDIT")!.stages.length).toBe(8);
     expect(workflowFor("WF_GST")!.stages.length).toBe(9);
     expect(workflowFor("WF_GSTR1")!.stages.length).toBe(7);
     expect(workflowFor("WF_ITR")!.stages.length).toBe(11);

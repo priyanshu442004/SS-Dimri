@@ -36,7 +36,7 @@ export function clientTeamTasks(employeeId: string, today: Date): Prisma.TaskWhe
  * Today's plan lines of a task, for everyone who has it: done for all as soon as one person finishes the work, open
  * again for all when it is sent back. An EOD report already filed, and a line whose timer is running, stay as they are.
  */
-async function markPlanLines(tx: Prisma.TransactionClient, taskId: string, today: Date, done: boolean) {
+export async function markPlanLines(tx: Prisma.TransactionClient, taskId: string, today: Date, done: boolean) {
   await tx.dailyPlanItem.updateMany({
     where: { taskId, startedAt: null, plan: { planDate: { gte: today }, eodSubmittedAt: null }, ...(done ? { OR: [{ status: null }, { status: { not: "DONE" } }] } : { status: "DONE" }) },
     data: { status: done ? "DONE" : null, reason: null, pendingWith: null },
@@ -366,6 +366,8 @@ export async function setTaskStage(ctx: AppContext, taskId: string, stageNo: num
   await prisma.$transaction(async (tx) => {
     await tx.task.update({ where: { id: task.id }, data: { stageNo, stageUpdatedAt: new Date() } });
     if (finished) await markPlanLines(tx, task.id, todayDateOnly(ctx.organization.timezone), true);
+    // The step is the later word: a status chosen in the tracker before it no longer holds (S.No. 212).
+    await tx.complianceEntry.updateMany({ where: { taskId: task.id, trackStatus: { not: null } }, data: { trackStatus: null } });
     await tx.taskActivity.create({
       data: {
         taskId: task.id, actorUserId: ctx.user.id, type: "UPDATED",

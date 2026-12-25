@@ -8,7 +8,8 @@ import { fillMissingAddresses } from "@/lib/services/geocode";
 import { BusinessRuleError, parseForm, safeAction, type ActionState } from "@/lib/actions";
 import { actionContext } from "@/lib/session";
 import { decideLeave, ensureAdminEmployee, leaveSchema, markAttendance, markLunch, markSchema, requestLeave } from "@/lib/services/attendance";
-import { cancelRequest, decideRequest, decideSchema as requestDecisionSchema, raiseRequest, requestSchema } from "@/lib/services/attendance-requests";
+import { approverName, routeSchema } from "@/lib/services/request-routing";
+import { cancelRequest, clientHolidayDecisionSchema, clientHolidaySchema, decideClientHoliday, raiseClientHoliday, decideRequest, decideSchema as requestDecisionSchema, raiseRequest, requestSchema } from "@/lib/services/attendance-requests";
 import { correctAttendance, correctionSchema } from "@/lib/services/attendance-correction";
 import { decideLeaveCancel, leaveCancelDecisionSchema, leaveCancelSchema, requestLeaveCancel, seniorCancelLeave, seniorLeaveChangeSchema, withdrawLeave } from "@/lib/services/leave-cancel";
 import { lunchShiftSchema, scheduleSchema, setSchedule, shiftLunch } from "@/lib/services/team-schedules";
@@ -45,15 +46,17 @@ export async function markAction(kind: "in" | "out", _p: ActionState, fd: FormDa
 export async function requestLeaveAction(_p: ActionState, fd: FormData): Promise<ActionState> {
   const parsed = parseForm(leaveSchema, fd);
   if (!parsed.success) return parsed.state;
+  const route = parseForm(routeSchema, fd);
+  if (!route.success) return route.state;
   return safeAction(async () => {
     const ctx = await actionContext("leave.request");
-    const r = await requestLeave(ctx, parsed.data);
+    const r = await requestLeave(ctx, parsed.data, { route: route.data });
     revalidatePath("/app/attendance");
     const notes = [
       r.withIntimation ? "" : "It was raised after the reporting time, so it counts as leave without prior intimation (unpaid).",
       r.sandwiched.length ? `${r.sandwiched.join(", ")} will also count as leave (Sundays and holidays inside a continuous leave).` : "",
     ].filter(Boolean);
-    return { ok: true, message: `Leave requested; your Team Lead is informed.${notes.length ? ` ${notes.join(" ")}` : ""}` };
+    return { ok: true, message: `Leave requested; ${await approverName(r.approverId)} is informed.${notes.length ? ` ${notes.join(" ")}` : ""}` };
   });
 }
 
@@ -219,6 +222,30 @@ export async function raiseRequestAction(_p: ActionState, fd: FormData): Promise
   });
 }
 
+/** "Client office closed today – mark client holiday" (tracker S.No. 229). */
+export async function raiseClientHolidayAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  const parsed = parseForm(clientHolidaySchema, fd);
+  if (!parsed.success) return parsed.state;
+  return safeAction(async () => {
+    const ctx = await actionContext("attendance.mark_own");
+    const message = await raiseClientHoliday(ctx, parsed.data, fd);
+    revalidatePath("/app/attendance");
+    return { ok: true, message };
+  });
+}
+
+export async function decideClientHolidayAction(id: string, _p: ActionState, fd: FormData): Promise<ActionState> {
+  const parsed = parseForm(clientHolidayDecisionSchema, fd);
+  if (!parsed.success) return parsed.state;
+  return safeAction(async () => {
+    const ctx = await actionContext("leave.request"); // the one senior it was sent to; checked in the service
+    const r = await decideClientHoliday(ctx, id, parsed.data);
+    revalidatePath("/app/attendance");
+    revalidatePath("/app/notifications");
+    return { ok: true, message: r.approve ? `Client holiday approved. ${r.name} is notified.` : r.other ? `${r.name} is told to work at ${r.other}.` : `Not approved. ${r.name} is notified.` };
+  });
+}
+
 export async function cancelRequestAction(id: string): Promise<ActionState> {
   return safeAction(async () => {
     const ctx = await actionContext("attendance.mark_own");
@@ -304,7 +331,7 @@ export async function requestLeaveCancelAction(id: string, _p: ActionState, fd: 
     const ctx = await actionContext("leave.request");
     await requestLeaveCancel(ctx, id, parsed.data);
     revalidatePath("/app/attendance");
-    return { ok: true, message: "Cancellation sent to your Team Lead. Once approved, the leave is given back." };
+    return { ok: true, message: "Cancellation sent. Once approved, the leave is given back." };
   });
 }
 

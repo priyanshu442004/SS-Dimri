@@ -1,11 +1,13 @@
 import { personNameWhere } from "./text-search";
 import "server-only";
-import { overridesOn, withOverride } from "@/lib/services/reporting-overrides";
+import { overridesOn } from "@/lib/services/reporting-overrides";
+import { clientDays, clientTimes, withDay } from "@/lib/services/client-days";
+import { immediateSeniors, notifyApprover, resolveRoute, assertApprover, type RouteInput } from "@/lib/services/request-routing";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { BusinessRuleError, ConfirmRequired, zCheckbox, zIsoDate, zOptionalText } from "@/lib/actions";
 import { addDays, dateOnly, formatDate, hhmmToMinutes, isoDateInTz, minutesOfDayInTz, monthRange, toIsoDate, todayDateOnly } from "@/lib/dates";
-import { allowedWorkLocations, daySchedule, driverOvertime, driverOvertimeAmount, hhmm, isClientPlace, leaveWithIntimation, noticeDays, scheduleAtMarkOut, timesOfDay, WORK_LOCATION_WORDS } from "@/lib/domain/attendance-policy";
+import { allowedWorkLocations, daySchedule, driverOvertime, driverOvertimeAmount, hhmm, leaveWithIntimation, noticeDays, scheduleAtMarkOut, timesOfDay, WORK_LOCATION_WORDS } from "@/lib/domain/attendance-policy";
 import { isMissingTimeOut, lunchAllowanceMinutes, lunchMinutes, lunchOverMinutes, markOutReminderDue } from "@/lib/domain/attendance-extras";
 import type { AppContext } from "@/lib/session";
 import { can } from "@/lib/permissions";
@@ -13,7 +15,7 @@ import { audit } from "./audit";
 import { hasFile, storeUpload } from "./files";
 import { notifyEmployees, notifyRoles } from "./notifications";
 import { nextTemporaryEmployeeCode } from "./codes";
-import { actsAsLeadFor, clientOpeningTime, getPolicy, holidaySet, isOffDay, leadsOf, ruleSubjects, scheduleOf, type Policy } from "./office-rules";
+import { getPolicy, holidaySet, isOffDay, ruleSubjects, scheduleOf, type Policy } from "./office-rules";
 import { hideFromManualRules } from "./access-restrictions";
 import { checkMark } from "./geofence";
 
@@ -81,7 +83,7 @@ export async function markAttendance(ctx: AppContext, kind: "in" | "out", v: z.i
     prisma.attendanceRecord.findFirst({ where: { organizationId: ctx.organization.id, employeeId: ctx.employee.id, attendanceDate: day }, orderBy: { createdAt: "desc" } }),
     getPolicy(ctx.organization.id),
     prisma.employee.findUniqueOrThrow({ where: { id: ctx.employee.id }, select: { id: true, attendanceProfile: true, siteReportingTime: true, siteDayMinutes: true, allowedWorkLocations: true } })
-      .then((e) => withOverride(ctx.organization.id, e, day)),
+      .then((e) => withDay(ctx.organization.id, e, day)),
   ]);
   const location = v.workLocation ?? existing?.workLocation ?? undefined;
   if (kind === "in" && !location) throw new BusinessRuleError("Choose where you are working today.");
@@ -104,9 +106,9 @@ export async function markAttendance(ctx: AppContext, kind: "in" | "out", v: z.i
   // straight to a client that has one (tracker S.No. 75; not for the backend team, who keep office
   // hours). At mark-out: the day fixed at mark-in — shortened to the client day for a multi-client
   // visit team member who came to the office and leaves from a client.
-  const clientOpens = kind === "in" && isClientPlace(location) && v.workPlace ? await clientOpeningTime(ctx.organization.id, v.workPlace) : null;
+  const times0 = kind === "in" ? await clientTimes(ctx.organization.id, location, v.workPlace, day) : null;
   const schedule = kind === "in"
-    ? daySchedule(policy.times, emp, { inLocation: location, clientOpens })
+    ? daySchedule(policy.times, emp, { inLocation: location, ...times0 })
     : scheduleAtMarkOut(policy.times, emp, scheduleOf(policy, emp, existing), existing?.workLocation, location);
   // Leaving before the day's end (1 Dec 2026): never by accident — the page asks first, and so does the server.
   if (kind === "out" && !v.confirmEarly) {
@@ -117,7 +119,7 @@ export async function markAttendance(ctx: AppContext, kind: "in" | "out", v: z.i
     // Someone on leave for part of the day (a half day), or who informed a late arrival, may still come in.
     const [onLeave, lateForm] = await Promise.all([
       prisma.leaveRequest.count({ where: { employeeId: ctx.employee.id, status: { in: ["APPROVED", "PENDING"] }, fromDate: { lte: day }, toDate: { gte: day } } }),
-      prisma.attendanceRequest.count({ where: { employeeId: ctx.employee.id, requestDate: day, kind: "LATE_ARRIVAL", status: { in: ["APPROVED", "PENDING"] } } }),
+      prisma.attendanceRequest.count({ where: { employeeId: ctx.employee.id, requestDate: day, OR: [{ kind: "LATE_ARRIVAL", status: { in: ["APPROVED", "PENDING"] } }, { kind: "CLIENT_HOLIDAY", status: "REJECTED", task: { not: null } }] } }),
     ]);
     if (!onLeave && !lateForm) throw new BusinessRuleError(AUTO_ABSENT(hhmm(schedule.absentAt)));
   }
@@ -245,7 +247,7 @@ export const HALF_LABEL = { FIRST: "first half", SECOND: "second half" } as cons
  * time of the first day. Planned leave must be asked at least 15 days ahead. Returns notes for
  * the person (e.g. a Sunday that will count as leave).
  */
-export async function requestLeave(ctx: AppContext, v: z.infer<typeof leaveSchema>, opts: { source?: "absent_intimation" } = {}) {
+export async function requestLeave(ctx: AppContext, v: z.infer<typeof leaveSchema>, opts: { source?: "absent_intimation"; route?: RouteInput } = {}) {
   if (!ctx.employee) throw new BusinessRuleError("Your login is not linked to a staff record.");
   // "Half day" (older form / the absent form) is the first half unless a half is chosen.
   const session = v.duration && v.duration !== "FULL" ? v.duration : v.isHalfDay ? "FIRST" : null;
@@ -259,7 +261,7 @@ export async function requestLeave(ctx: AppContext, v: z.infer<typeof leaveSchem
   if (v.isHalfDay && v.fromDate !== v.toDate) throw new BusinessRuleError("A half-day leave is for one day: make the From and To dates the same.");
   const [policy, emp] = await Promise.all([
     getPolicy(ctx.organization.id),
-    prisma.employee.findUniqueOrThrow({ where: { id: ctx.employee.id }, select: { attendanceProfile: true, siteReportingTime: true, siteDayMinutes: true } }),
+    prisma.employee.findUniqueOrThrow({ where: { id: ctx.employee.id }, select: { id: true, attendanceProfile: true, siteReportingTime: true, siteDayMinutes: true } }).then((e) => withDay(ctx.organization.id, e, from)),
   ]);
   const notice = noticeDays(toIsoDate(today), v.fromDate);
   if (v.leaveType === "PLANNED" && notice < policy.row.plannedLeaveNoticeDays) {
@@ -294,6 +296,7 @@ export async function requestLeave(ctx: AppContext, v: z.infer<typeof leaveSchem
     if (touches && away(a) && away(b)) sandwiched.push(formatDate(d));
   }
 
+  const route = await resolveRoute(ctx, opts.route ?? {});
   await prisma.$transaction(async (tx) => {
     const r = await tx.leaveRequest.create({
       data: {
@@ -307,29 +310,28 @@ export async function requestLeave(ctx: AppContext, v: z.infer<typeof leaveSchem
         isPaid: v.leaveType !== "UNPAID",
         withIntimation,
         reason: v.reason,
+        ...route,
       },
     });
     await audit(tx, ctx, opts.source === "absent_intimation" ? "leave.absent_intimation" : "leave.requested", "leave_request", r.id);
-    const managers = await tx.employeeReportingRelationship.findMany({ where: { employeeId: ctx.employee!.id }, select: { managerId: true } });
     const when = v.fromDate === v.toDate ? formatDate(from) : `${formatDate(from)} to ${formatDate(to)}`;
     const note = {
       type: "leave.requested",
       title: opts.source === "absent_intimation" ? `${ctx.employee!.firstName} cannot come today` : `Leave request from ${ctx.employee!.firstName}`,
       body: `${when}${session ? ` (${HALF_LABEL[session]})` : ""}${v.reason ? ` · ${v.reason}` : ""}${withIntimation ? "" : " · asked after the reporting time"}`,
-      link: "/app/attendance?tab=leave",
+      link: "/app/notifications?tab=requests",
     };
-    if (managers.length) await notifyEmployees(tx, ctx.organization.id, managers.map((m) => m.managerId), note);
-    else await notifyRoles(tx, ctx.organization.id, ["OWNER", "ADMIN"], note, ctx.user.id);
+    await notifyApprover(tx, ctx.organization.id, route.approverEmployeeId, note, ctx.user.id);
   });
-  return { withIntimation, sandwiched };
+  return { withIntimation, sandwiched, approverId: route.approverEmployeeId };
 }
 
 export async function decideLeave(ctx: AppContext, requestId: string, approve: boolean, note?: string) {
   const r = await prisma.leaveRequest.findFirst({ where: { id: requestId, organizationId: ctx.organization.id, status: "PENDING" } });
   if (!r) throw new BusinessRuleError("Leave request not found or already decided.");
   if (r.employeeId === ctx.employee?.id) throw new BusinessRuleError("You cannot decide your own leave request.");
-  // Owners/admins decide any request; managers and seniors only their own reportees.
-  if (!(await actsAsLeadFor(ctx, r.employeeId))) throw new BusinessRuleError("You can only decide leave for people who report to you.");
+  // Only the senior it is with now (S.No. 231, 233); the administrators once it reaches them.
+  assertApprover(ctx, r);
   await prisma.$transaction(async (tx) => {
     const res = await tx.leaveRequest.updateMany({
       where: { id: r.id, status: "PENDING" },
@@ -368,7 +370,7 @@ export function todayIso(ctx: AppContext) {
 
 // ---------------------------------------------------------------- team view & export
 
-export const ATTENDANCE_FILTERS = ["PRESENT", "ABSENT", "HALF_DAY", "LEAVE", "NOT_MARKED", "LATE", "NO_OUT", "PROXY", "STAYING"] as const;
+export const ATTENDANCE_FILTERS = ["PRESENT", "ABSENT", "HALF_DAY", "LEAVE", "CLIENT_HOLIDAY", "NOT_MARKED", "LATE", "NO_OUT", "PROXY", "STAYING"] as const;
 export type AttendanceFilter = (typeof ATTENDANCE_FILTERS)[number];
 export const MAX_RANGE_DAYS = 92;
 
@@ -424,9 +426,10 @@ export async function teamAttendanceRows(ctx: AppContext, policy: Policy, f: Tea
       include: { timeInProxyBy: { select: { name: true } }, timeOutProxyBy: { select: { name: true } }, photoReviewedBy: { select: { name: true } } },
     }),
     prisma.leaveRequest.findMany({ where: { organizationId, status: "APPROVED", fromDate: { lte: to }, toDate: { gte: from } }, select: { employeeId: true, fromDate: true, toDate: true, isHalfDay: true } }),
-    prisma.attendanceRequest.findMany({ where: { organizationId, requestDate: { gte: from, lte: to }, status: { not: "REJECTED" } }, select: { employeeId: true, requestDate: true, kind: true, status: true, inAdvance: true, atTime: true, reason: true } }),
+    prisma.attendanceRequest.findMany({ where: { organizationId, requestDate: { gte: from, lte: to }, OR: [{ status: { not: "REJECTED" } }, { kind: "CLIENT_HOLIDAY", task: { not: null } }] }, select: { employeeId: true, requestDate: true, kind: true, status: true, task: true, inAdvance: true, atTime: true, reason: true } }),
     holidaySet(organizationId, from, to),
   ]);
+  const cd = await clientDays(organizationId, from, to);
   const recBy = new Map(records.map((r) => [`${r.employeeId}|${toIsoDate(r.attendanceDate)}`, r]));
   const reqBy = new Map<string, typeof requests>();
   for (const r of requests) {
@@ -436,9 +439,10 @@ export async function teamAttendanceRows(ctx: AppContext, policy: Policy, f: Tea
   const rows = [];
   for (let d = from; d <= to && d <= today; d = addDays(d, 1)) {
     const iso = toIsoDate(d);
-    const off = isOffDay(iso, holidays);
     for (const e of employees) {
       if (e.dateOfJoining && e.dateOfJoining > d) continue;
+      // Sunday / holiday, or the weekly off of the fixed client the person sits at (S.No. 234).
+      const off = cd.off(e.id, iso, holidays);
       const record = recBy.get(`${e.id}|${iso}`) ?? null;
       // An approved weekly off on another day (tracker S.No. 79) is that person's off day.
       const weeklyOff = (reqBy.get(`${e.id}|${iso}`) ?? []).some((r) => r.kind === "WEEKLY_OFF" && r.status === "APPROVED");
@@ -451,7 +455,11 @@ export async function teamAttendanceRows(ctx: AppContext, policy: Policy, f: Tea
       const otApproved = dayReqs.some((r) => r.kind === "OVERTIME" && r.status === "APPROVED");
       const lateNote = dayReqs.find((r) => r.kind === "LATE_ARRIVAL");
       // Before the cut-off today, a person not yet in is "not marked"; after it the ERP has marked them absent.
-      const state: AttendanceFilter = record ? (record.status as AttendanceFilter) : leave ? "LEAVE" : "NOT_MARKED";
+      // The client's office is closed (S.No. 229): paid, not leave, not absent.
+      const clientHoliday = record?.timeIn ? null : cd.holiday(e.id, iso);
+      const state: AttendanceFilter = clientHoliday ? "CLIENT_HOLIDAY" : record ? (record.status as AttendanceFilter) : leave ? "LEAVE" : "NOT_MARKED";
+      // Closed client, other work given by the Team Lead: the late start is not counted.
+      const redirected = dayReqs.some((r) => r.kind === "CLIENT_HOLIDAY" && r.task);
       const lunch = record ? lunchMinutes(record.lunchOutAt, record.lunchInAt, now) : null;
       const isToday = d.getTime() === today.getTime();
       // Still in now, past the overtime start (18:45) — the Team Lead is answerable for it (§8).
@@ -460,8 +468,8 @@ export async function teamAttendanceRows(ctx: AppContext, policy: Policy, f: Tea
       // Driver policy (3 Dec 2026): overtime = actual hours beyond the duty, no request needed, at the hourly rate.
       const driverOtMinutes = isDriver ? driverOvertime(times?.workedMinutes ?? null, schedule, policy.numbers) : 0;
       rows.push({
-        key: `${e.id}|${iso}`, date: d, employee: e, record, approvedLeave: !record && !!leave, halfDayLeave: !!leave?.isHalfDay, state,
-        isLate: times?.lateBand === "LATE" || times?.lateBand === "VERY_LATE", lateMinutes: times?.lateMinutes ?? 0, lateBand: times?.lateBand ?? null,
+        key: `${e.id}|${iso}`, date: d, employee: e, record, clientHoliday, approvedLeave: !record && !!leave && !clientHoliday, halfDayLeave: !!leave?.isHalfDay, state,
+        isLate: !redirected && (times?.lateBand === "LATE" || times?.lateBand === "VERY_LATE"), lateMinutes: times?.lateMinutes ?? 0, lateBand: times?.lateBand ?? null,
         lateIntimation: lateNote ? { inAdvance: lateNote.inAdvance, atTime: lateNote.atTime, reason: lateNote.reason } : null,
         leftEarly: !!times?.leftEarly, earlyHalfDay: !!times?.earlyHalfDay, earlyApproved: dayReqs.some((r) => r.kind === "EARLY_LEAVE" && r.status === "APPROVED"),
         stayedMinutes: isDriver ? 0 : times?.stayedMinutes ?? 0, otApproved, otRequested: dayReqs.some((r) => r.kind === "OVERTIME"), stayingNow,
@@ -481,6 +489,7 @@ export async function teamAttendanceRows(ctx: AppContext, policy: Policy, f: Tea
     ABSENT: rows.filter((r) => r.state === "ABSENT").length,
     HALF_DAY: rows.filter((r) => r.state === "HALF_DAY").length,
     LEAVE: rows.filter((r) => r.state === "LEAVE").length,
+    CLIENT_HOLIDAY: rows.filter((r) => r.state === "CLIENT_HOLIDAY").length,
     NOT_MARKED: rows.filter((r) => r.state === "NOT_MARKED").length,
     LATE: rows.filter((r) => r.isLate).length,
     NO_OUT: rows.filter((r) => r.missingTimeOut).length,
@@ -512,7 +521,7 @@ export async function sweepAutoAbsent(organizationId: string, tz: string) {
   const day = todayDateOnly(tz);
   const iso = toIsoDate(day);
   const [policy, holidays] = await Promise.all([getPolicy(organizationId), holidaySet(organizationId, day, day)]);
-  if (isOffDay(iso, holidays)) return { marked: 0 };
+  const cd = await clientDays(organizationId, day, day);
   const subjects = await ruleSubjects(organizationId);
   if (!subjects.size) return { marked: 0 };
   const [employees, records, leaves, lateForms] = await Promise.all([
@@ -522,22 +531,23 @@ export async function sweepAutoAbsent(organizationId: string, tz: string) {
     }),
     prisma.attendanceRecord.findMany({ where: { organizationId, attendanceDate: day }, select: { employeeId: true } }),
     prisma.leaveRequest.findMany({ where: { organizationId, status: { in: ["APPROVED", "PENDING"] }, fromDate: { lte: day }, toDate: { gte: day } }, select: { employeeId: true } }),
-    prisma.attendanceRequest.findMany({ where: { organizationId, requestDate: day, kind: { in: ["LATE_ARRIVAL", "WEEKLY_OFF"] }, status: { in: ["APPROVED", "PENDING"] } }, select: { employeeId: true, kind: true } }),
+    prisma.attendanceRequest.findMany({ where: { organizationId, requestDate: day, OR: [{ kind: { in: ["LATE_ARRIVAL", "WEEKLY_OFF", "CLIENT_HOLIDAY"] }, status: { in: ["APPROVED", "PENDING"] } }, { kind: "CLIENT_HOLIDAY", status: "REJECTED", task: { not: null } }] }, select: { employeeId: true, kind: true, status: true } }),
   ]);
   const has = new Set(records.map((r) => r.employeeId));
   // A reporting time an administrator moved for today (driver policy) moves the absent cut-off with it.
   const revised = await overridesOn(organizationId, day);
-  for (const e of employees) (e as typeof e & { reportingOverride?: string | null }).reportingOverride = revised.get(e.id) ?? null;
+  for (const e of employees) Object.assign(e, { reportingOverride: revised.get(e.id) ?? null, dayTiming: cd.timing(e.id, iso) });
   // A late / half-day intimation waiting or approved: no Absent at 12:00 (tracker, 17 Nov 2026). Only
   // if the person still has not come by the end of the day is it marked.
-  const informedLate = new Set(lateForms.filter((r) => r.kind === "LATE_ARRIVAL").map((r) => r.employeeId));
-  // A weekly off asked for today (waiting or approved): never marked Absent; a rejected one is.
-  const weeklyOff = new Set(lateForms.filter((r) => r.kind === "WEEKLY_OFF").map((r) => r.employeeId));
+  const informedLate = new Set(lateForms.filter((r) => r.kind === "LATE_ARRIVAL" || (r.kind === "CLIENT_HOLIDAY" && r.status === "REJECTED")).map((r) => r.employeeId));
+  // A weekly off or client holiday asked for today (waiting or approved): never marked Absent; a rejected one is.
+  const weeklyOff = new Set(lateForms.filter((r) => r.kind !== "LATE_ARRIVAL" && r.status !== "REJECTED").map((r) => r.employeeId));
   const onLeave = new Set(leaves.map((l) => l.employeeId));
   const minute = minutesOfDayInTz(now, tz);
   const marked: typeof employees = [];
   for (const e of employees) {
     if (has.has(e.id) || onLeave.has(e.id) || weeklyOff.has(e.id)) continue;
+    if (cd.off(e.id, iso, holidays) || cd.holiday(e.id, iso)) continue;
     const s = scheduleOf(policy, e);
     if (minute < s.absentAt) continue;
     if (informedLate.has(e.id) && minute < s.end) continue;
@@ -556,7 +566,7 @@ export async function sweepAutoAbsent(organizationId: string, tz: string) {
   }
   if (!marked.length) return { marked: 0 };
   // Tell each person, and each Team Lead (or the administrators) who in their team is absent.
-  const leads = await leadsOf(marked.map((e) => e.id));
+  const leads = await immediateSeniors(organizationId, marked.map((e) => e.id));
   await prisma.$transaction(async (tx) => {
     for (const e of marked) {
       await notifyEmployees(tx, organizationId, [e.id], {

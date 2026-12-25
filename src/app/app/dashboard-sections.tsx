@@ -198,13 +198,13 @@ export function TeamToday({ data }: { data: NonNullable<Awaited<ReturnType<typeo
         </div>
       )}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Stat label="In today" value={`${data.present} / ${data.team}`} hint={data.off ? "Sunday / holiday" : `${data.onLeave} on leave`} href="/app/attendance?tab=team" icon={<CalendarCheck2 />} tone="ok" />
+        <Stat label="In today" value={`${data.present} / ${data.team}`} hint={data.off ? "Sunday / holiday" : `${data.onLeave} on leave${data.clientHoliday ? ` · ${data.clientHoliday} on client holiday` : ""}`} href="/app/attendance?tab=team" icon={<CalendarCheck2 />} tone="ok" />
         <Stat label="Not in yet" value={data.notIn} hint={`Absent automatically at ${data.absentAt}`} href="/app/attendance?tab=team&status=NOT_MARKED" icon={<Clock />} tone={data.notIn ? "warn" : "neutral"} />
         <Stat label="Late today" value={data.late} hint={data.absent ? `${data.absent} absent` : undefined} href="/app/attendance?tab=team&status=LATE" icon={<Hourglass />} tone={data.late ? "warn" : "neutral"} />
         <Stat label="Morning plans missing" value={data.noPlan} hint={data.planDue ? `Due by ${data.morningPlanBy}` : `Due by ${data.morningPlanBy} (not yet)`} href="/app/timesheet?tab=team-plans" icon={<NotebookPen />} tone={data.noPlan && data.planDue ? "danger" : "neutral"} />
         <Stat label="Plans to approve" value={data.plansToApprove} href="/app/timesheet?tab=team-plans" icon={<ClipboardCheck />} tone={data.plansToApprove ? "info" : "neutral"} />
-        <Stat label="Overtime / early-leave requests" value={data.requests} href="/app/attendance?tab=requests" icon={<Inbox />} tone={data.requests ? "info" : "neutral"} />
-        <Stat label="Leave requests" value={data.leaveWaiting} href="/app/attendance?tab=leave" icon={<CalendarClock />} tone={data.leaveWaiting ? "info" : "neutral"} />
+        <Stat label="Attendance requests for you" value={data.requests} href="/app/attendance?tab=requests" icon={<Inbox />} tone={data.requests ? "info" : "neutral"} />
+        <Stat label="Leave requests for you" value={data.leaveWaiting} href="/app/attendance?tab=leave" icon={<CalendarClock />} tone={data.leaveWaiting ? "info" : "neutral"} />
         <Stat label="EOD to escalate" value={data.escalate} href="/app/timesheet?tab=team-plans" icon={<Flag />} tone={data.escalate ? "danger" : "ok"} />
         <Stat label="Post-lunch review" value={data.middayToReview} hint={data.middayToReview ? "People still to review" : `Opens at ${data.lunchEnd}`} href={`/app/timesheet?tab=midday${data.firmWide ? "&scope=all" : ""}`} icon={<ClipboardCheck />} tone={data.middayToReview ? "warn" : "neutral"} />
         <Stat label="Tasks sent back to you" value={data.taskEscalations} hint="Someone can't do a task: decide" href="/app/notifications?tab=requests" icon={<Inbox />} tone={data.taskEscalations ? "warn" : "neutral"} />

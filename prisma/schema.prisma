@@ -803,6 +803,8 @@ model Organization {
   debtorFollowUps        DebtorFollowUp[]
   debtorSettings         DebtorSettings?
 
+  trackerRecords TrackerRecord[]
+
   @@index([pan])
   @@index([gstin])
   @@map("organizations")
@@ -962,6 +964,8 @@ model StoredFile {
   jobOpeningJd               JobOpening?                 @relation("JobOpeningJd")
   clientDueInvoice           ClientDue?                  @relation("ClientDueInvoice")
 
+  attendanceRequestProofs AttendanceRequest[] @relation("AttendanceRequestProof")
+
   @@index([organizationId])
   @@map("stored_files")
 }
@@ -1073,30 +1077,41 @@ model Client {
   complianceEntries         ComplianceEntry[]
 
   // Client Master columns.
-  state                      String?            @map("state")
-  dateOfBirth                DateTime?          @map("date_of_birth") @db.Date
-  itFileNo                   String?            @map("it_file_no")
-  masterRemark               String?            @map("master_remark") @db.Text
+  state                      String?              @map("state")
+  dateOfBirth                DateTime?            @map("date_of_birth") @db.Date
+  itFileNo                   String?              @map("it_file_no")
+  masterRemark               String?              @map("master_remark") @db.Text
   /// Columns of an imported sheet that have no field of their own, kept as { heading: value }.
-  extraFields                Json?              @map("extra_fields")
+  extraFields                Json?                @map("extra_fields")
   /// Applicable departments: "GST", "Income Tax", "TDS", "Day Book"…
-  departments                String[]           @default([])
-  gstUserId                  String?            @map("gst_user_id")
-  gstPasswordEncrypted       String?            @map("gst_password_encrypted") @db.Text
-  incomeTaxUserId            String?            @map("income_tax_user_id")
-  incomeTaxPasswordEncrypted String?            @map("income_tax_password_encrypted") @db.Text
-  tracesUserId               String?            @map("traces_user_id")
-  tracesPasswordEncrypted    String?            @map("traces_password_encrypted") @db.Text
+  departments                String[]             @default([])
+  gstUserId                  String?              @map("gst_user_id")
+  gstPasswordEncrypted       String?              @map("gst_password_encrypted") @db.Text
+  incomeTaxUserId            String?              @map("income_tax_user_id")
+  incomeTaxPasswordEncrypted String?              @map("income_tax_password_encrypted") @db.Text
+  tracesUserId               String?              @map("traces_user_id")
+  tracesPasswordEncrypted    String?              @map("traces_password_encrypted") @db.Text
   /// E-way bill portal login (tracker S.No. 101).
-  ewayBillUserId             String?            @map("eway_bill_user_id")
-  ewayBillPasswordEncrypted  String?            @map("eway_bill_password_encrypted") @db.Text
+  ewayBillUserId             String?              @map("eway_bill_user_id")
+  ewayBillPasswordEncrypted  String?              @map("eway_bill_password_encrypted") @db.Text
   /// Client group (tracker S.No. 107): clients of the same group (e.g. DNS, Tulip) are linked.
-  groupId                    String?            @map("group_id") @db.Uuid
-  group                      ClientGroup?       @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  groupId                    String?              @map("group_id") @db.Uuid
+  group                      ClientGroup?         @relation(fields: [groupId], references: [id], onDelete: SetNull)
   compliances                ClientCompliance[]
   trackerLines               TrackerLine[]
   visitTravels               VisitTravel[]
   debtor                     Debtor?
+  // Trackers round (25 Dec 2026).
+  /// E-invoice applicable (null = not entered) and from which date (S.No. 214).
+  einvoiceApplicable         Boolean?             @map("einvoice_applicable")
+  einvoiceFrom               DateTime?            @map("einvoice_from") @db.Date
+  /// Two witnesses for the LUT, used again every year (S.No. 224): [{ name, address, occupation }].
+  lutWitnesses               Json?                @map("lut_witnesses")
+  portalLogins               ClientPortalLogin[]
+  trackerRecords             TrackerRecord[]
+  weeklyTimings              ClientWeeklyTiming[]
+  clientHolidays             ClientHoliday[]
+  holidayRequests            AttendanceRequest[]  @relation("AttendanceRequestClient")
 
   @@unique([organizationId, clientCode])
   @@index([organizationId, status])
@@ -1158,6 +1173,10 @@ model ConstitutionMember {
   /// AES-256-GCM ciphertext. Never select into broad APIs.
   aadhaarEncrypted     String?                @map("aadhaar_encrypted")
   aadhaarLast4         String?                @map("aadhaar_last4") @db.Char(4)
+  /// Director's DIN and the last DIR-3 KYC (ROC tracker, S.No. 220).
+  din                  String?                @db.VarChar(8)
+  kycFiledOn           DateTime?              @map("kyc_filed_on") @db.Date
+  kycReference         String?                @map("kyc_reference") @db.VarChar(40)
   profilePictureFileId String?                @unique @map("profile_picture_file_id") @db.Uuid
   isPrimary            Boolean                @default(false) @map("is_primary")
   sortOrder            Int                    @default(0) @map("sort_order")
@@ -1527,6 +1546,9 @@ model Employee {
   taskEscalationsSuggested TaskEscalation[] @relation("TaskEscalationSuggested")
   middayReviews            MiddayReview[]
   debtorsOwned             Debtor[]         @relation("DebtorOwner")
+
+  attendanceRequestsToDecide AttendanceRequest[] @relation("AttendanceRequestApprover")
+  leaveRequestsToDecide      LeaveRequest[]      @relation("LeaveRequestApprover")
 
   @@unique([organizationId, temporaryEmployeeCode])
   @@unique([organizationId, permanentEmployeeCode])
@@ -2158,6 +2180,14 @@ model LeaveRequest {
   cancelDecidedById String?   @map("cancel_decided_by_id") @db.Uuid
   cancelDecidedAt   DateTime? @map("cancel_decided_at") @db.Timestamptz(3)
   cancelNote        String?   @map("cancel_note") @db.Text
+
+  /// The one senior who decides now (S.No. 231, 233); null = the administrators.
+  approverEmployeeId String?   @map("approver_employee_id") @db.Uuid
+  approverSince      DateTime? @map("approver_since") @db.Timestamptz(3)
+  approverLevel      Int       @default(0) @map("approver_level")
+  clientId           String?   @map("client_id") @db.Uuid
+  sittingAt          String?   @map("sitting_at") @db.VarChar(160)
+  approver           Employee? @relation("LeaveRequestApprover", fields: [approverEmployeeId], references: [id], onDelete: SetNull)
 
   @@index([organizationId, status])
   @@index([employeeId, fromDate])
@@ -2879,6 +2909,12 @@ model ComplianceEntry {
   autoCreated        Boolean   @default(false) @map("auto_created")
   /// The task went to the "if not allocated" person: the client has no team.
   unallocated        Boolean   @default(false)
+  /// Status chosen in the tracker (domain/tracker-registers.ts); null = it follows the work step (S.No. 212).
+  trackStatus        String?   @map("track_status") @db.VarChar(24)
+  /// Why it is on hold / pending (mandatory for those statuses).
+  holdReason         String?   @map("hold_reason") @db.Text
+  /// Return-wise details of the tracker row: { [field key]: value }.
+  trackerValues      Json      @default("{}") @map("tracker_values")
 
   organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   client       Client?         @relation(fields: [clientId], references: [id], onDelete: Cascade)
@@ -2966,6 +3002,9 @@ model AttendancePolicy {
   /// The plan is checked twice a day (tracker S.No. 208): at these times the person and the Team Lead are reminded.
   planCheckAt                 String       @default("10:00") @map("plan_check_at") @db.VarChar(5)
   progressCheckAt             String       @default("14:00") @map("progress_check_at") @db.VarChar(5)
+  /// Minutes a senior has to act before a request / a missing EOD goes one level up (S.No. 230, 231).
+  requestEscalateMinutes      Int          @default(240) @map("request_escalate_minutes")
+  eodEscalateMinutes          Int          @default(120) @map("eod_escalate_minutes")
   /// Advance policy (tracker S.No. 142): checked before a request goes for approval. 0 / null = no limit.
   advanceMinServiceMonths     Int          @default(3) @map("advance_min_service_months")
   advanceMaxTimesSalary       Decimal?     @default(1) @map("advance_max_times_salary") @db.Decimal(5, 2)
@@ -3323,6 +3362,8 @@ enum AttendanceRequestKind {
   /// "Please mark my attendance" (25 Nov 2026): forgot / could not mark in. Any senior up the line, or an
   /// administrator, marks it until the absent cut-off (12:00).
   MARK_ATTENDANCE
+  /// The client's office is closed (S.No. 229): on approval the day is paid, not leave, not absent.
+  CLIENT_HOLIDAY
 }
 
 /// Morning-plan line: planned that morning, carried over from an earlier day, or new work added at EOD.
@@ -3357,34 +3398,47 @@ model Holiday {
 /// cannot wait). Decided by the Team Lead. For a late intimation, PENDING / APPROVED = accepted as a
 /// genuine reason; REJECTED = not accepted.
 model AttendanceRequest {
-  id             String                @id @default(uuid(7)) @db.Uuid
-  organizationId String                @map("organization_id") @db.Uuid
-  employeeId     String                @map("employee_id") @db.Uuid
-  kind           AttendanceRequestKind
-  requestDate    DateTime              @map("request_date") @db.Date
+  id                 String                @id @default(uuid(7)) @db.Uuid
+  organizationId     String                @map("organization_id") @db.Uuid
+  employeeId         String                @map("employee_id") @db.Uuid
+  kind               AttendanceRequestKind
+  requestDate        DateTime              @map("request_date") @db.Date
   /// Expected arrival (late), leaving time (early leave) or expected finish (overtime), "HH:MM".
-  atTime         String?               @map("at_time") @db.VarChar(5)
-  reason         String                @db.Text
+  atTime             String?               @map("at_time") @db.VarChar(5)
+  reason             String                @db.Text
   /// Overtime: what task is being done, and why it cannot wait till tomorrow.
-  task           String?               @db.Text
-  whyNotTomorrow String?               @map("why_not_tomorrow") @db.Text
+  task               String?               @db.Text
+  whyNotTomorrow     String?               @map("why_not_tomorrow") @db.Text
   /// Mark-attendance request: where the person is (OFFICE / CLIENT_OFFICE / CLIENT_VISIT) and the client / place.
-  workLocation   String?               @map("work_location") @db.VarChar(16)
-  workPlace      String?               @map("work_place")
+  workLocation       String?               @map("work_location") @db.VarChar(16)
+  workPlace          String?               @map("work_place")
   /// Mark-attendance request sent on to the administrators.
-  escalatedAt    DateTime?             @map("escalated_at") @db.Timestamptz(3)
+  escalatedAt        DateTime?             @map("escalated_at") @db.Timestamptz(3)
+  /// The one senior who decides now (S.No. 231, 233); null = the administrators. Moves one level up when not acted on.
+  approverEmployeeId String?               @map("approver_employee_id") @db.Uuid
+  approverSince      DateTime?             @map("approver_since") @db.Timestamptz(3)
+  approverLevel      Int                   @default(0) @map("approver_level")
+  /// The client whose senior decides ("Work for client"); for a client holiday: the closed client.
+  clientId           String?               @map("client_id") @db.Uuid
+  /// Where the person sat when asking (the client checked in at), as text (S.No. 233).
+  sittingAt          String?               @map("sitting_at") @db.VarChar(160)
+  /// Client holiday: photo / message sent as proof (S.No. 229). One file may cover several days.
+  proofFileId        String?               @map("proof_file_id") @db.Uuid
   /// Raised before the deadline (reporting time / leaving time / 18:45): "beforehand" under the policy.
-  inAdvance      Boolean               @default(true) @map("in_advance")
-  status         LeaveRequestStatus    @default(PENDING)
-  decidedById    String?               @map("decided_by_id") @db.Uuid
-  decidedAt      DateTime?             @map("decided_at") @db.Timestamptz(3)
-  decisionNote   String?               @map("decision_note") @db.Text
-  createdAt      DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt      DateTime              @updatedAt @map("updated_at") @db.Timestamptz(3)
+  inAdvance          Boolean               @default(true) @map("in_advance")
+  status             LeaveRequestStatus    @default(PENDING)
+  decidedById        String?               @map("decided_by_id") @db.Uuid
+  decidedAt          DateTime?             @map("decided_at") @db.Timestamptz(3)
+  decisionNote       String?               @map("decision_note") @db.Text
+  createdAt          DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime              @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   employee     Employee     @relation(fields: [employeeId], references: [id], onDelete: Cascade)
   decidedBy    User?        @relation("AttendanceRequestDecidedBy", fields: [decidedById], references: [id], onDelete: SetNull)
+  approver     Employee?    @relation("AttendanceRequestApprover", fields: [approverEmployeeId], references: [id], onDelete: SetNull)
+  client       Client?      @relation("AttendanceRequestClient", fields: [clientId], references: [id], onDelete: SetNull)
+  proofFile    StoredFile?  @relation("AttendanceRequestProof", fields: [proofFileId], references: [id], onDelete: SetNull)
 
   @@unique([employeeId, requestDate, kind])
   @@index([organizationId, requestDate])
@@ -3412,6 +3466,10 @@ model DailyPlan {
   /// One-time automatic flags to the Team Lead (section 2 auto-flags).
   planFlaggedAt      DateTime? @map("plan_flagged_at") @db.Timestamptz(3)
   eodFlaggedAt       DateTime? @map("eod_flagged_at") @db.Timestamptz(3)
+  /// Missing timesheet / EOD (S.No. 230): who was told last, how many levels up, and when.
+  eodToldEmployeeId  String?   @map("eod_told_employee_id") @db.Uuid
+  eodLevel           Int       @default(0) @map("eod_level")
+  eodLevelAt         DateTime? @map("eod_level_at") @db.Timestamptz(3)
   /// One-time reminder to the approver: plan sent but not approved by the set time (tracker S.No. 175).
   approvalRemindedAt DateTime? @map("approval_reminded_at") @db.Timestamptz(3)
   /// When the last working day's unfinished lines were added to this plan (once; a removed line stays away).
@@ -4278,4 +4336,95 @@ model GeoAddress {
 
   @@id([latKey, lngKey])
   @@map("geo_addresses")
+}
+
+/// Portal logins of a client beyond the four kept on the client row (GST, Income Tax, TRACES, E-way bill), and the
+/// login check (OK / password incorrect / not available) of every portal (S.No. 214). One row per client + portal.
+model ClientPortalLogin {
+  id                String    @id @default(uuid(7)) @db.Uuid
+  clientId          String    @map("client_id") @db.Uuid
+  /// gst, incomeTax, traces, ewayBill, einvoice, dgft, mca, itTan
+  portal            String    @db.VarChar(12)
+  loginId           String?   @map("login_id")
+  /// AES-256-GCM ciphertext. Never select into broad APIs.
+  passwordEncrypted String?   @map("password_encrypted") @db.Text
+  /// OK, INCORRECT or NOT_AVAILABLE
+  status            String?   @db.VarChar(16)
+  checkedOn         DateTime? @map("checked_on") @db.Date
+  checkedById       String?   @map("checked_by_id") @db.Uuid
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  client Client @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@unique([clientId, portal])
+  @@map("client_portal_logins")
+}
+
+/// One line of a tracker that is not a periodic return: refund claims, income-tax and TDS demands, the e-way bill /
+/// e-invoice monthly check, and per-client details (IEC, 12AB / 80G, ITR and advance tax of a year). S.No. 213–225.
+model TrackerRecord {
+  id             String    @id @default(uuid(7)) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  clientId       String    @map("client_id") @db.Uuid
+  /// Register: refund, itdemand, tdsdemand, einvoice, iec, trustreg, itr, advtax
+  register       String    @db.VarChar(16)
+  /// "2026-11", "FY2026" … or "" when the line has no period.
+  periodKey      String    @default("") @map("period_key") @db.VarChar(30)
+  /// Tells several lines of one client and period apart (a claim, a demand, 12AB / 80G).
+  lineKey        String    @default("") @map("line_key") @db.VarChar(40)
+  status         String?   @db.VarChar(24)
+  values         Json      @default("{}")
+  nextAction     String?   @map("next_action") @db.Text
+  nextActionOn   DateTime? @map("next_action_on") @db.Date
+  /// One-time alerts already sent: { [alert key]: "YYYY-MM-DD" }.
+  alerts         Json      @default("{}")
+  closedAt       DateTime? @map("closed_at") @db.Timestamptz(3)
+  createdById    String?   @map("created_by_id") @db.Uuid
+  updatedById    String?   @map("updated_by_id") @db.Uuid
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  client       Client       @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@unique([clientId, register, periodKey, lineKey])
+  @@index([organizationId, register, periodKey])
+  @@map("tracker_records")
+}
+
+/// Fixed weekly timing of a dedicated client (S.No. 234), with history: the row with the latest `effectiveFrom`
+/// on or before a day applies to it.
+model ClientWeeklyTiming {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  clientId       String   @map("client_id") @db.Uuid
+  effectiveFrom  DateTime @map("effective_from") @db.Date
+  /// Seven days, Monday first: [{ opens: "09:30", closes: "18:30", off: false }, …].
+  days           Json
+  createdById    String?  @map("created_by_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  client Client @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@unique([clientId, effectiveFrom])
+  @@index([organizationId])
+  @@map("client_weekly_timings")
+}
+
+/// Holidays of a client's office (S.No. 229): apply to everyone allocated to the client that day.
+model ClientHoliday {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  clientId       String   @map("client_id") @db.Uuid
+  holidayDate    DateTime @map("holiday_date") @db.Date
+  name           String   @db.VarChar(120)
+  createdById    String?  @map("created_by_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  client Client @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@unique([clientId, holidayDate])
+  @@index([organizationId, holidayDate])
+  @@map("client_holidays")
 }

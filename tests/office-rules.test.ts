@@ -1,6 +1,6 @@
 // Leave, Timing and Office Decorum Rules (client PDF, 14 Nov 2026): each rule as a test.
 import { describe, expect, it } from "vitest";
-import { computePay, hhmm, leaveWithIntimation, noticeDays, scheduleFor, scoreMonth, timesOfDay, type DayInput, type PolicyNumbers, type PolicyTimes } from "@/lib/domain/attendance-policy";
+import { computePay, daySchedule, hhmm, leaveWithIntimation, noticeDays, scheduleFor, scoreMonth, timesOfDay, type DayInput, type PolicyNumbers, type PolicyTimes } from "@/lib/domain/attendance-policy";
 import { EOD_RULES_FROM, eodDeadlines, eodProblems, eodRuleApplies, eodState, leadFined, needsEscalation, nextWorkingDay, personFined, planIsLate } from "@/lib/domain/daily-plan";
 import { addDays, dateOnly, toIsoDate, zonedDateTime } from "@/lib/dates";
 
@@ -380,5 +380,33 @@ describe("21 Nov 2026: weekly off, Sunday / holiday work, conveyance and advance
     expect(pay.conveyance).toBe(850);
     expect(pay.advanceDeduction).toBe(2000);
     expect(pay.net).toBe(28850);
+  });
+});
+
+describe("client holiday and the client's own week (S.No. 229, 234; 25 Dec 2026)", () => {
+  it("a client holiday is paid, not leave, not absent, and keeps the no-leave bonus", () => {
+    const plain = scoreMonth(month(), NUM, TZ);
+    const s = scoreMonth(month({ "2026-11-10": { ...absent, clientHoliday: "Alpha" } }), NUM, TZ);
+    expect(s.clientHolidays).toBe(1);
+    expect(s.days.find((d) => d.iso === "2026-11-10")?.kind).toBe("CLIENT_HOLIDAY");
+    expect([s.absent, s.paidLeave, s.unpaidDays, s.leaveTaken]).toEqual([0, 0, 0, 0]);
+    expect(s.payableDays).toBe(plain.payableDays);
+  });
+  it("marking in on a client holiday counts as a day worked", () => {
+    const s = scoreMonth(month({ "2026-11-10": { ...at("2026-11-10", "09:30"), clientHoliday: "Alpha" } }), NUM, TZ);
+    expect(s.clientHolidays).toBe(0);
+    expect(s.days.find((d) => d.iso === "2026-11-10")?.kind).toBe("WORKED");
+  });
+  it("other work given for the day: the late start is not counted", () => {
+    const s = scoreMonth(month({ "2026-11-10": { ...at("2026-11-10", "13:00"), lateWaived: true } }), NUM, TZ);
+    expect([s.veryLateArrivals, s.lateArrivals, s.unpaidDays]).toEqual([0, 0, 0]);
+  });
+  it("closing at 14:00 on the client's short day is not leaving early, and lateness follows its opening", () => {
+    const monday = daySchedule(TIMES, { attendanceProfile: "ONSITE", siteReportingTime: "09:30", siteDayMinutes: null, dayTiming: { opens: "10:00", closes: "14:00" } });
+    expect([monday.start, monday.end].map(hhmm)).toEqual(["10:00", "14:00"]);
+    const s = scoreMonth(month({ "2026-11-09": { ...at("2026-11-09", "10:00", "14:00"), schedule: monday } }), NUM, TZ);
+    const day = s.days.find((d) => d.iso === "2026-11-09")!;
+    expect([day.earlyHalfDay, day.leftEarlyUnapproved, day.times?.lateBand === "LATE"]).toEqual([false, false, false]);
+    expect(s.unpaidDays).toBe(0);
   });
 });

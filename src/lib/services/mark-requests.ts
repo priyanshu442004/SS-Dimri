@@ -1,21 +1,22 @@
 import "server-only";
-import { withOverride } from "./reporting-overrides";
+import { clientTimes, withDay } from "./client-days";
+import { approverName, assertApprover, mineToDecide, notifyApprover, resolveRoute, routeSchema } from "./request-routing";
 import { z } from "zod";
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { BusinessRuleError, zOptionalText } from "@/lib/actions";
 import { formatDate, formatTime, hhmmToMinutes, minutesOfDayInTz, monthRange, toIsoDate, todayDateOnly, zonedDateTime } from "@/lib/dates";
-import { allowedWorkLocations, daySchedule, hhmm, isClientPlace, WORK_LOCATION_WORDS, type Schedule } from "@/lib/domain/attendance-policy";
+import { allowedWorkLocations, daySchedule, hhmm, WORK_LOCATION_WORDS, type Schedule } from "@/lib/domain/attendance-policy";
 import { can } from "@/lib/permissions";
 import type { AppContext } from "@/lib/session";
 import { NO_EMPLOYEE } from "@/lib/ids";
 import { audit } from "./audit";
 import { notifyEmployees, notifyRoles } from "./notifications";
-import { clientOpeningTime, getPolicy, scheduleOf, type Policy } from "./office-rules";
+import { getPolicy, scheduleOf, type Policy } from "./office-rules";
 
 // "Please mark my attendance" (client, 25 Nov 2026). Someone who forgot to mark in, or could not
-// (phone, location, network), asks in the ERP. Every senior above them (up to four levels) is told
-// and any of them can mark it; if nobody does, the person can send it on to the administrators.
+// (phone, location, network), asks in the ERP. Since 25 Dec 2026 (S.No. 231, 233) it goes to one senior — the
+// client's, or the reporting one — and moves up every half hour; the person can also send it to the administrators.
 // Nobody can mark it after the absent cut-off (12:00) — the ERP then marks the day Absent as usual.
 // Up to `requestMarksPerMonth` (3) such days a month count normally; each later one is a half day
 // (worked out in scoreMonth, so payroll and every page agree).
@@ -28,7 +29,7 @@ export const markRequestSchema = z.object({
   workLocation: z.enum(LOCATIONS, { error: "Choose where you are working today" }),
   workPlace: zOptionalText(200),
   reason: z.string({ error: "Say why you could not mark it yourself" }).trim().min(3, "Say why you could not mark it yourself").max(1000),
-});
+}).extend(routeSchema.shape);
 
 /** Everyone above this person in the reporting line, nearest first (up to four levels). */
 export async function seniorsAbove(employeeId: string, depth = DEPTH): Promise<string[]> {
@@ -54,10 +55,9 @@ async function scheduleForRequest(organizationId: string, policy: Policy, employ
   // The day by the person's team, as at their own mark-in (2 Dec 2026): with the place known, it is
   // worked out afresh (a client's opening time, the multi-client visit day); else the usual day.
   const today = todayDateOnly((await prisma.organization.findUniqueOrThrow({ where: { id: organizationId }, select: { timezone: true } })).timezone);
-  const emp = await withOverride(organizationId, await prisma.employee.findUniqueOrThrow({ where: { id: employeeId }, select: { id: true, attendanceProfile: true, siteReportingTime: true } }), today);
+  const emp = await withDay(organizationId, await prisma.employee.findUniqueOrThrow({ where: { id: employeeId }, select: { id: true, attendanceProfile: true, siteReportingTime: true } }), today);
   if (!loc.workLocation) return scheduleOf(policy, emp, existing);
-  const clientOpens = isClientPlace(loc.workLocation) ? await clientOpeningTime(organizationId, loc.workPlace) : null;
-  return daySchedule(policy.times, emp, { inLocation: loc.workLocation, clientOpens });
+  return daySchedule(policy.times, emp, { inLocation: loc.workLocation, ...(await clientTimes(organizationId, loc.workLocation, loc.workPlace, today)) });
 }
 
 /** Days already marked on request this month (before `day`), for the "3 a month" warning. */
@@ -91,17 +91,17 @@ export async function raiseMarkRequest(ctx: AppContext, v: z.infer<typeof markRe
   if (reached > nowMin + 1) throw new BusinessRuleError("The time you reached cannot be later than now.");
   if (reached < 5 * 60) throw new BusinessRuleError("Enter the time you actually reached today.");
 
-  const seniors = await seniorsAbove(ctx.employee.id);
+  const route = await resolveRoute(ctx, v);
   const used = await requestMarksThisMonth(ctx.employee.id, day);
   const limit = policy.row.requestMarksPerMonth;
   const existingReq = await prisma.attendanceRequest.findUnique({ where: { employeeId_requestDate_kind: { employeeId: ctx.employee.id, requestDate: day, kind: "MARK_ATTENDANCE" } } });
   if (existingReq?.status === "APPROVED") throw new BusinessRuleError("Your attendance for today was already marked on your request.");
   const who = nameOf(ctx.employee as { firstName: string; lastName: string | null });
-  const toAdmins = seniors.length === 0;
+  const toAdmins = !route.approverEmployeeId;
   await prisma.$transaction(async (tx) => {
     const fields = {
       atTime: v.atTime, reason: v.reason, workLocation: v.workLocation, workPlace: v.workLocation === "OFFICE" ? null : v.workPlace?.trim() ?? null,
-      inAdvance: true, status: "PENDING" as const, decidedById: null, decidedAt: null, decisionNote: null, escalatedAt: toAdmins ? new Date() : null,
+      inAdvance: true, status: "PENDING" as const, decidedById: null, decidedAt: null, decisionNote: null, escalatedAt: toAdmins ? new Date() : null, ...route,
     };
     const r = existingReq
       ? await tx.attendanceRequest.update({ where: { id: existingReq.id }, data: fields })
@@ -111,13 +111,12 @@ export async function raiseMarkRequest(ctx: AppContext, v: z.infer<typeof markRe
       type: "attendance.mark_request",
       title: `${who} asks you to mark their attendance today (reached ${v.atTime}, ${LOCATION_WORDS[v.workLocation]}${fields.workPlace ? ` · ${fields.workPlace}` : ""})`,
       body: `${v.reason} — Mark it before ${hhmm(schedule.absentAt)}; after that nobody can.`,
-      link: "/app/attendance?tab=requests",
+      link: "/app/notifications?tab=requests",
     };
-    if (toAdmins) await notifyRoles(tx, ctx.organization.id, ["OWNER", "ADMIN"], note, ctx.user.id);
-    else await notifyEmployees(tx, ctx.organization.id, seniors, note);
+    await notifyApprover(tx, ctx.organization.id, route.approverEmployeeId, note, ctx.user.id);
   });
   const over = used >= limit;
-  return `${toAdmins ? "Sent to the administrators" : `Sent to your seniors (${seniors.length})`}. Any of them can mark it before ${hhmm(schedule.absentAt)}; after that nobody can.${toAdmins ? "" : " If nobody marks it in time, use “Send to admin”."} ${over ? `This month ${used} day${used === 1 ? " was" : "s were"} already marked on request (allowed: ${limit}), so if this is marked it counts as a half day.` : `Days marked on request this month: ${used} of ${limit}; after ${limit}, each one counts as a half day.`}`;
+  return `Sent to ${await approverName(route.approverEmployeeId)}. It can be marked before ${hhmm(schedule.absentAt)}; after that nobody can.${toAdmins ? "" : " If it is not marked, it moves one level up every half hour; you can also use “Send to admin”."} ${over ? `This month ${used} day${used === 1 ? " was" : "s were"} already marked on request (allowed: ${limit}), so if this is marked it counts as a half day.` : `Days marked on request this month: ${used} of ${limit}; after ${limit}, each one counts as a half day.`}`;
 }
 
 /** The person sends a waiting request on to the administrators (their seniors have not marked it). */
@@ -133,7 +132,7 @@ export async function escalateMarkRequest(ctx: AppContext, id: string) {
   if (r.escalatedAt) throw new BusinessRuleError("It is already with the administrators.");
   const who = nameOf(ctx.employee as { firstName: string; lastName: string | null });
   await prisma.$transaction(async (tx) => {
-    await tx.attendanceRequest.update({ where: { id }, data: { escalatedAt: new Date() } });
+    await tx.attendanceRequest.update({ where: { id }, data: { escalatedAt: new Date(), approverEmployeeId: null, approverSince: new Date(), approverLevel: { increment: 1 } } });
     await audit(tx, ctx, "attendance_request.mark_escalated", "attendance_request", id);
     await notifyRoles(tx, ctx.organization.id, ["OWNER", "ADMIN"], {
       type: "attendance.mark_request",
@@ -150,7 +149,7 @@ export async function decideMarkRequest(ctx: AppContext, id: string, approve: bo
   const r = await prisma.attendanceRequest.findFirst({ where: { id, organizationId: ctx.organization.id, kind: "MARK_ATTENDANCE" }, include: { employee: { select: { id: true, firstName: true, lastName: true } } } });
   if (!r || r.status === "CANCELLED") throw new BusinessRuleError("Request not found or withdrawn.");
   if (r.status !== "PENDING") throw new BusinessRuleError("This request was already decided. Refresh the page.");
-  if (!(await maySeniorMark(ctx, r.employeeId))) throw new BusinessRuleError("Only their seniors or an administrator can mark this attendance.");
+  assertApprover(ctx, r);
   const tz = ctx.organization.timezone;
   const today = todayDateOnly(tz);
   const name = nameOf(r.employee);
@@ -210,18 +209,14 @@ export async function decideMarkRequest(ctx: AppContext, id: string, approve: bo
   return `${name} marked in at ${formatTime(timeIn, tz)}${halfDay ? ` — over ${policy.row.requestMarksPerMonth} request days this month, so it counts as a half day` : ""}.`;
 }
 
-/** Waiting mark-attendance requests of today this member may act on (admins: all; seniors: their whole line). */
+/** Waiting mark-attendance requests of today this member may act on (the one senior it is with; the administrators at the top). */
 export async function markRequestsToDecide(ctx: AppContext) {
   const today = todayDateOnly(ctx.organization.timezone);
-  const rows = await prisma.attendanceRequest.findMany({
-    where: { organizationId: ctx.organization.id, kind: "MARK_ATTENDANCE", requestDate: today, status: "PENDING", employeeId: { not: ctx.employee?.id ?? NO_EMPLOYEE } },
+  return prisma.attendanceRequest.findMany({
+    where: { organizationId: ctx.organization.id, kind: "MARK_ATTENDANCE", requestDate: today, status: "PENDING", ...mineToDecide(ctx) },
     orderBy: [{ escalatedAt: { sort: "desc", nulls: "last" } }, { createdAt: "asc" }],
     include: { employee: { select: { id: true, firstName: true, lastName: true, designation: { select: { name: true } } } } },
   });
-  if (can(ctx, "org.manage")) return rows;
-  const mine: typeof rows = [];
-  for (const r of rows) if (await maySeniorMark(ctx, r.employeeId)) mine.push(r);
-  return mine;
 }
 
 /** The absent cut-off for a person today (12:00 for office staff), as "HH:MM". */

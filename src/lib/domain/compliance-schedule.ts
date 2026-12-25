@@ -29,7 +29,7 @@ export const scheduleSchema = z.discriminatedUnion("kind", [
   /** Period = Apr–Sep / Oct–Mar; due on `day` of the `monthsAfter`-th month after it ends. */
   z.object({ kind: z.literal("half-yearly"), day, monthsAfter: z.number().int().min(1).max(3).default(1) }),
   /** Period = a financial year Y-(Y+1); due on `day`/`month` of year Y + `yearOffset`; every `everyYears` years. */
-  z.object({ kind: z.literal("annual"), month, day, yearOffset: z.number().int().min(0).max(2), everyYears: z.number().int().min(1).max(5).optional() }),
+  z.object({ kind: z.literal("annual"), month, day, yearOffset: z.number().int().min(0).max(2), everyYears: z.number().int().min(1).max(5).optional(), /** An optional compliance whose tasks still come every year without a date (IEC, S.No. 216). */ auto: z.boolean().optional() }),
   /** Fixed dates in each financial year (advance tax: 15 Jun / Sep / Dec / Mar). */
   z.object({ kind: z.literal("fixed"), dates: z.array(z.object({ month, day, label: z.string().max(40) })).min(1).max(12) }),
   /** Date-based ROC forms: due `days` after the AGM date entered for the company (30 Sep assumed when none). */
@@ -176,7 +176,7 @@ export type PlanInput = {
  * task date was entered. The date only moves the first task. It stays necessary where the rule alone cannot
  * say when: an AGM or event date, a rule once in several years, and compliances that are optional.
  */
-export const automaticWithoutDate = (s: Schedule, isOptional: boolean) => isPeriodic(s) && !isOptional && !(s.kind === "annual" && (s.everyYears ?? 1) > 1);
+export const automaticWithoutDate = (s: Schedule, isOptional: boolean) => isPeriodic(s) && (!isOptional || (s.kind === "annual" && !!s.auto)) && !(s.kind === "annual" && (s.everyYears ?? 1) > 1);
 
 /**
  * Internal due date of a task created after its rule's task date (the compliance was ticked late): today or a

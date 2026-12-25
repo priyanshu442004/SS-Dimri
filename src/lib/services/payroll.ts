@@ -11,7 +11,8 @@ import { audit } from "./audit";
 import { advanceTotals, conveyanceTotals } from "./claims";
 import { finesForMonth, type Fines } from "./daily-plans";
 import { notifyEmployees } from "./notifications";
-import { getPolicy, holidaySet, isOffDay, scheduleOf } from "./office-rules";
+import { getPolicy, holidaySet, scheduleOf } from "./office-rules";
+import { clientDays } from "./client-days";
 
 export type PayrollRow = {
   employeeId: string;
@@ -75,13 +76,14 @@ export async function payrollForMonth(ctx: AppContext, month: string, onlyEmploy
     prisma.attendanceRecord.findMany({ where: { organizationId, attendanceDate: { gte: from, lte: to } }, select: { employeeId: true, attendanceDate: true, status: true, timeIn: true, timeOut: true, autoAbsentAt: true, markedOnRequest: true, scheduledStart: true, scheduledEnd: true } }),
     prisma.leaveRequest.findMany({ where: { organizationId, status: "APPROVED", fromDate: { lte: to }, toDate: { gte: from } }, select: { employeeId: true, fromDate: true, toDate: true, isPaid: true, isHalfDay: true, withIntimation: true } }),
     prisma.leaveRequest.findMany({ where: { organizationId, status: { in: ["PENDING", "REJECTED"] }, fromDate: { lte: to }, toDate: { gte: from } }, select: { employeeId: true, fromDate: true, toDate: true } }),
-    prisma.attendanceRequest.findMany({ where: { organizationId, requestDate: { gte: from, lte: to }, status: { in: ["PENDING", "APPROVED"] } }, select: { employeeId: true, requestDate: true, kind: true, status: true, inAdvance: true } }),
+    prisma.attendanceRequest.findMany({ where: { organizationId, requestDate: { gte: from, lte: to }, OR: [{ status: { in: ["PENDING", "APPROVED"] } }, { kind: "CLIENT_HOLIDAY", task: { not: null } }] }, select: { employeeId: true, requestDate: true, kind: true, status: true, inAdvance: true, task: true } }),
     holidaySet(organizationId, from, to),
     finesForMonth(organizationId, tz, month, policy),
     conveyanceTotals(organizationId, month, onlyEmployeeId ? [onlyEmployeeId] : undefined),
     advanceTotals(organizationId, month, onlyEmployeeId ? [onlyEmployeeId] : undefined),
   ]);
 
+  const cd = await clientDays(organizationId, from, to, onlyEmployeeId ? [onlyEmployeeId] : undefined);
   const recBy = new Map(records.map((r) => [`${r.employeeId}|${toIsoDate(r.attendanceDate)}`, r]));
   const formBy = new Map<string, typeof forms>();
   for (const f of forms) {
@@ -97,14 +99,14 @@ export async function payrollForMonth(ctx: AppContext, month: string, onlyEmploy
       const iso = toIsoDate(d);
       const key = `${e.id}|${iso}`;
       const rec = recBy.get(key) ?? null;
-      const schedule = scheduleOf(policy, e, rec);
+      const schedule = scheduleOf(policy, { ...e, dayTiming: cd.timing(e.id, iso) }, rec);
       const leave = leaves.find((l) => l.employeeId === e.id && l.fromDate <= d && l.toDate >= d);
       const f = formBy.get(key) ?? [];
       days.push({
         iso,
         inMonth: d >= start && d <= end,
-        // A Sunday / holiday, or an approved weekly off on another day (tracker S.No. 79).
-        off: isOffDay(iso, holidays) || f.some((x) => x.kind === "WEEKLY_OFF" && x.status === "APPROVED"),
+        // A Sunday / holiday, the weekly off of a fixed client (S.No. 234), or an approved weekly off on another day (tracker S.No. 79).
+        off: cd.off(e.id, iso, holidays) || f.some((x) => x.kind === "WEEKLY_OFF" && x.status === "APPROVED"),
         employed: (!e.dateOfJoining || e.dateOfJoining <= d) && (!e.exitDate || e.exitDate >= d),
         // Today is counted once the person is in, or after the absent cut-off.
         future: iso > todayIso || (iso === todayIso && !rec && nowMin < schedule.absentAt),
@@ -117,6 +119,8 @@ export async function payrollForMonth(ctx: AppContext, month: string, onlyEmploy
         earlyLeaveApproved: f.some((x) => x.kind === "EARLY_LEAVE" && x.status === "APPROVED"),
         overtimeApproved: f.some((x) => x.kind === "OVERTIME" && x.status === "APPROVED"),
         offDayWorkApproved: f.some((x) => x.kind === "OFF_DAY_WORK" && x.status === "APPROVED"),
+        clientHoliday: cd.holiday(e.id, iso),
+        lateWaived: f.some((x) => x.kind === "CLIENT_HOLIDAY" && !!x.task),
         driver: e.attendanceProfile === "DRIVER",
       });
     }

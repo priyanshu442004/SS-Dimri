@@ -18,6 +18,7 @@ export async function syncComplianceCatalogue(prisma: PrismaClient) {
       code: c.code, department: c.department, name: c.name, form: c.form, frequency: c.frequency, dueDateRule: c.dueDateRule, applicableTo: c.applicableTo,
       workflowCode: c.workflow, schedule: c.schedule ? (c.schedule as Prisma.InputJsonValue) : Prisma.DbNull, taskLeadDays: c.leadDays, fallbackHint: c.fallback,
       isOptional: !!c.optional, isFirmOnly: !!c.firmOnly, isActive: true, sortOrder: i + 1,
+      internalDueDays: c.internalDays ?? 2,
       ...(c.remarks !== undefined ? { remarks: c.remarks } : {}),
     };
     const row = byCode.get(c.code) ?? (c.was ? byName.get(c.was) : undefined);
@@ -33,5 +34,7 @@ export async function syncComplianceCatalogue(prisma: PrismaClient) {
   // Earlier master rows the catalogue does not mention stay as they are, after the catalogue's.
   const leftover = [...byName.values()];
   for (const [i, e] of leftover.entries()) await prisma.complianceItem.update({ where: { id: e.id }, data: { sortOrder: COMPLIANCE_CATALOGUE.length + i + 1 } });
-  return { created, updated, untouched: leftover.length };
+  // Tax audits not started yet follow the client's eight steps; the ones under way or closed keep theirs (S.No. 219).
+  const audits = await prisma.task.updateMany({ where: { workflowCode: "WF_AUDIT", stageNo: 0, status: { notIn: ["COMPLETED", "CANCELLED"] }, complianceEntry: { item: { code: "TAR" } } }, data: { workflowCode: "WF_TAXAUDIT" } });
+  return { created, updated, untouched: leftover.length, audits: audits.count };
 }

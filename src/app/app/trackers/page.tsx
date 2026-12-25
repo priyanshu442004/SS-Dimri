@@ -12,7 +12,11 @@ import { CELL_LABELS, monthName, periodsText, TRACKER_STATUS_LABELS, TRACKER_STA
 import { applicabilityView, parseTrackerFilters, trackerOwners, trackerView } from "@/lib/services/trackers";
 import { billsHref } from "@/lib/domain/utility-bills";
 import { hasBillAccess } from "@/lib/services/utility-bills";
+import { PORTAL_LABELS } from "@/lib/domain/tracker-registers";
+import { LoginCell } from "./register-cells";
 import { BillsPanel } from "../utility-bills/bills-panel";
+import { registersOfTab } from "@/lib/domain/tracker-registers";
+import { RegisterChips, RegisterPanel } from "./register-panel";
 import { Badge, Card, DownloadButton, EmptyState, PageHeader, Stat, TabNav, Table, Td, Th } from "@/components/ui";
 
 export const metadata: Metadata = { title: "Trackers" };
@@ -35,9 +39,14 @@ export default async function TrackersPage({ searchParams }: { searchParams: Pro
   const f = parseTrackerFilters(steps ? sp : { ...sp, tab: "utility" });
   const tabs = TRACKER_TABS.filter((t) => (t.key === "utility" ? bills : steps));
   const utility = f.tab === "utility" && bills;
+  // The client's own trackers (25 Dec 2026) open first; the step-by-step grid of the tasks is "Work steps".
+  const registers = registersOfTab(f.tab);
+  const asked = typeof sp.reg === "string" ? sp.reg : undefined;
+  const register = utility || asked === "steps" ? null : registers.find((r) => r.key === asked)?.key ?? (!asked && (f.step || f.view || f.workflow || f.status || f.item || f.owner) ? null : registers[0]?.key ?? null);
+  const stepsTab = f.tab !== "iec";
   const qs = (patch: Record<string, string | undefined>) => {
     const p = new URLSearchParams();
-    const all = { tab: f.tab, view: f.view, show: f.show, workflow: f.workflow, item: f.item, month: f.month, owner: f.owner, q: f.q, status: f.status, step: f.step ? String(f.step) : undefined, ...patch };
+    const all = { tab: f.tab, reg: registers.length ? "steps" : undefined, view: f.view, show: f.show, workflow: f.workflow, item: f.item, month: f.month, owner: f.owner, q: f.q, status: f.status, step: f.step ? String(f.step) : undefined, ...patch };
     for (const [k, v] of Object.entries(all)) if (v) p.set(k, v);
     return `/app/trackers?${p.toString()}`;
   };
@@ -45,10 +54,11 @@ export default async function TrackersPage({ searchParams }: { searchParams: Pro
   return (
     <>
       <PageHeader icon={<ListChecks />} title="Trackers"
-        description={steps ? "Every client's returns and compliances with the step each one has reached. Pick a return (GSTR-1, GSTR-3B …) to see which clients have filed it and which are pending; tick a step right in the grid as the work is done. The firm's own bills are in Utility bills." : "The utility bills you pay, check or own."}
-        actions={f.tab !== "utility" && <DownloadButton href={qs({}).replace("/app/trackers?", "/app/trackers/export?")}>Export to Excel</DownloadButton>} />
+        description={steps ? "Every client's returns and compliances by period: who is on it, what is due, what is filed. Change the status right in the row; click a client for the other details. The firm's own bills are in Utility bills." : "The utility bills you pay, check or own."}
+        actions={f.tab !== "utility" && <DownloadButton href={register ? `/app/trackers/export?${new URLSearchParams({ ...Object.fromEntries(Object.entries(sp).filter((e): e is [string, string] => typeof e[1] === "string")), tab: f.tab, reg: register }).toString()}` : qs({}).replace("/app/trackers?", "/app/trackers/export?")}>Export to Excel</DownloadButton>} />
       <TabNav current={f.tab} tabs={tabs.map((t) => ({ key: t.key, label: t.label, href: t.key === "utility" ? billsHref() : `/app/trackers?tab=${t.key}${f.month ? `&month=${f.month}` : ""}` }))} />
-      {utility ? <BillsPanel ctx={ctx} sp={sp} /> : <Steps />}
+      {!utility && registers.length > 0 && <RegisterChips tab={f.tab} current={register ?? "steps"} steps={stepsTab} />}
+      {utility ? <BillsPanel ctx={ctx} sp={sp} /> : register ? <RegisterPanel ctx={ctx} tab={f.tab} reg={register} sp={sp} /> : <Steps />}
     </>
   );
 
@@ -60,6 +70,7 @@ export default async function TrackersPage({ searchParams }: { searchParams: Pro
     const filterForm = (
       <form className="flex flex-wrap items-end gap-2" role="search">
         <input type="hidden" name="tab" value={f.tab} />
+        {registers.length > 0 && <input type="hidden" name="reg" value="steps" />}
         {f.view && <input type="hidden" name="view" value={f.view} />}
         {f.show && <input type="hidden" name="show" value={f.show} />}
         {f.status && <input type="hidden" name="status" value={f.status} />}
@@ -88,7 +99,7 @@ export default async function TrackersPage({ searchParams }: { searchParams: Pro
         <button className="h-10 rounded-md border border-line bg-surface px-4 text-sm hover:bg-subtle">Apply</button>
         {!f.month && <Link href={qs({ month: thisMonth })} className="text-xs text-muted hover:text-ink">This month only</Link>}
         {f.step && v.workflow && <Badge tone="info">Waiting at step {f.step}: {v.workflow.stages[f.step - 1]?.name} · <Link href={qs({ step: undefined })} className="underline">show all steps</Link></Badge>}
-        {(f.month || f.owner || f.q || f.status || f.workflow || f.item || f.step) && <Link href={`/app/trackers?tab=${f.tab}`} className="text-xs text-muted hover:text-ink">Clear filters</Link>}
+        {(f.month || f.owner || f.q || f.status || f.workflow || f.item || f.step) && <Link href={`/app/trackers?tab=${f.tab}${registers.length ? "&reg=steps" : ""}`} className="text-xs text-muted hover:text-ink">Clear filters</Link>}
       </form>
     );
     const switcher = v.item && (
@@ -144,10 +155,10 @@ export default async function TrackersPage({ searchParams }: { searchParams: Pro
           <EmptyState kind="documents" title="Nothing matches">Try another filter.</EmptyState>
         ) : v.groups.filter((g) => g.rows.length).map((g) => (
           <Card key={g.workflow.code} title={`${v.item ? v.item.name : `${g.workflow.label} — ${g.workflow.usedFor}`} (${g.rows.length})`} padded={false}>
-            <Table minWidth={900 + g.workflow.stages.length * 34}>
+            <Table minWidth={1140 + g.workflow.stages.length * 34}>
               <thead>
                 <tr>
-                  <Th>Client</Th><Th>Return</Th><Th>Period</Th>
+                  <Th>Client</Th><Th>Login &amp; password</Th><Th>Coordinator</Th><Th>Return</Th><Th>Period</Th>
                   {g.workflow.stages.map((s, i) => <Th key={i} className="px-0.5 text-center"><span title={`${i + 1}. ${s.name} (${s.doneBy})`} className="cursor-help">{i + 1}</span></Th>)}
                   <Th>Status</Th><Th>Filed on / ARN</Th><Th>Maker</Th>
                 </tr>
@@ -160,6 +171,8 @@ export default async function TrackersPage({ searchParams }: { searchParams: Pro
                         : r.clientId ? <Link href={`/app/clients/${r.clientId}`} className="font-medium text-ink hover:underline">{r.client}</Link> : <span className="font-medium">{r.client}</span>}
                       <div className="max-w-56 truncate text-xs text-muted" title={r.title}>{r.gstin ?? r.title}</div>
                     </Td>
+                    <Td className="text-xs">{r.login && r.clientId ? <LoginCell clientId={r.clientId} client={r.client} portal={r.login.portal} label={PORTAL_LABELS[r.login.portal]} loginId={r.login.loginId} hasPassword={r.login.hasPassword} status={r.login.status} reveal={!!r.reveal} /> : "—"}</Td>
+                    <Td className="text-xs">{!r.clientId ? "—" : r.coordinator ?? <span className="font-medium text-danger">Not allocated</span>}</Td>
                     <Td className="max-w-44 text-xs">{r.returnName ?? r.title}</Td>
                     <Td className="whitespace-nowrap text-xs">{r.period ?? "—"}{r.due && <div className="text-muted">due {formatDate(r.due)}</div>}</Td>
                     {r.cells.map((c, i) => (

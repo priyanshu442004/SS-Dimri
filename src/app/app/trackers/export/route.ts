@@ -3,6 +3,9 @@ import { can } from "@/lib/permissions";
 import { getContext } from "@/lib/session";
 import { CELL_LABELS, monthName, TRACKER_STATUS_LABELS } from "@/lib/domain/trackers";
 import { parseTrackerFilters, trackerView } from "@/lib/services/trackers";
+import { registerOf } from "@/lib/domain/tracker-registers";
+import { registerView } from "@/lib/services/tracker-registers";
+import { parseRegFilters, registerSheet } from "../register-panel";
 import { xlsxResponse, type Sheet } from "@/lib/xlsx";
 
 /** Trackers → Excel (tracker S.No. 133): one sheet per return / work, the same rows and filters as the page. */
@@ -12,6 +15,15 @@ export async function GET(request: Request) {
     return new NextResponse("Not found", { status: 404 });
   }
   const sp = Object.fromEntries(new URL(request.url).searchParams.entries());
+  const reg = registerOf(sp.reg);
+  if (reg) {
+    const v = await registerView(ctx, parseRegFilters(reg.key, sp));
+    const name = v.ret ?? reg.label, period = v.period.options.find((o) => o.value === v.period.value)?.label ?? (v.period.value ? monthName(v.period.value) : "");
+    return xlsxResponse(`tracker-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.xlsx`, [
+      { name: name.replace(/[\/?*[\]:]/g, " ").slice(0, 31), title: `${ctx.organization.tradeName} – ${name}${period ? ` – ${reg.key === "gst" ? "due in " : ""}${period}` : ""}`, banded: true, rows: registerSheet(v) },
+      { name: "Summary", rows: [["Team lead", "Total", "Filed / done", "Pending", "Overdue", "On hold"], ...v.leads.map((l) => [l.name, l.total, l.done, l.pending, l.overdue, l.hold]), ["Total", v.summary.total, v.summary.done, v.summary.pending, v.summary.overdue, v.summary.hold]], widths: [28, 10, 14, 10, 10, 10] },
+    ]);
+  }
   const f = parseTrackerFilters(sp);
   const v = await trackerView(ctx, f);
   const sheets: Sheet[] = v.groups.map((g) => ({

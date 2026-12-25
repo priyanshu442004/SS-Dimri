@@ -11,8 +11,10 @@ import {
 import { CHECK_LABEL, type CheckState } from "@/lib/domain/plan-checks";
 import { penaltiesHref } from "@/lib/domain/penalties";
 import { distanceText, mapLink } from "@/lib/domain/geofence";
+import { clientHolidayReport } from "@/lib/services/client-calendar";
+import { unallocatedClients } from "@/lib/services/tracker-registers";
 
-const TABS = ["eod", "reasons", "checks", "plans", "location"] as const;
+const TABS = ["eod", "reasons", "checks", "plans", "location", "clients", "holidays"] as const;
 type Tab = (typeof TABS)[number];
 type Params = Record<string, string | string[] | undefined>;
 
@@ -54,25 +56,82 @@ export async function ExceptionReport({ ctx, scope, sp, embedded = false }: { ct
           { key: "checks", label: "Morning & 2 pm updates", href: href("checks") },
           { key: "plans", label: "Morning plan approval", href: href("plans") },
           { key: "location", label: "Attendance location", href: href("location") },
+          { key: "clients", label: "Clients without a coordinator", href: href("clients") },
+          { key: "holidays", label: "Client holidays", href: href("holidays") },
         ]}
       />
-      <form className="mb-4 flex flex-wrap items-end gap-2" role="search">
+      {tab !== "clients" && <form className="mb-4 flex flex-wrap items-end gap-2" role="search">
         {embedded && <input type="hidden" name="tab" value="exceptions" />}
         <input type="hidden" name={embedded ? "view" : "tab"} value={tab} />
         <label className="text-sm"><span className="mb-1 block font-medium">From</span><input type="date" name="from" defaultValue={f.from} className="h-10 rounded-md border border-line bg-surface px-2 text-sm" /></label>
         <label className="text-sm"><span className="mb-1 block font-medium">To</span><input type="date" name="to" defaultValue={f.to} className="h-10 rounded-md border border-line bg-surface px-2 text-sm" /></label>
-        <MultiSelect name="team" label="Team" allLabel="All teams" defaultValue={f.departments} options={options.departments} className="w-44" />
-        <MultiSelect name="employee" label="Employee" allLabel="All employees" defaultValue={f.employees} options={options.employees} className="w-52" />
-        {tab !== "location" && <MultiSelect name="approver" label={tab === "plans" ? "Approver" : "Team leader"} allLabel={tab === "plans" ? "All approvers" : "All team leaders"} defaultValue={f.approvers} options={options.approvers} className="w-52" />}
+        {tab !== "holidays" && <><MultiSelect name="team" label="Team" allLabel="All teams" defaultValue={f.departments} options={options.departments} className="w-44" />
+        <MultiSelect name="employee" label="Employee" allLabel="All employees" defaultValue={f.employees} options={options.employees} className="w-52" /></>}
+        {tab !== "location" && tab !== "holidays" && <MultiSelect name="approver" label={tab === "plans" ? "Approver" : "Team leader"} allLabel={tab === "plans" ? "All approvers" : "All team leaders"} defaultValue={f.approvers} options={options.approvers} className="w-52" />}
         <button className="h-10 rounded-md border border-line bg-surface px-4 text-sm hover:bg-subtle">Show</button>
-      </form>
+      </form>}
       {tab === "eod" && <Eod />}
       {tab === "reasons" && <Reasons />}
       {tab === "checks" && <Checks />}
       {tab === "plans" && <Plans />}
       {tab === "location" && <Location />}
+      {tab === "clients" && <Clients />}
+      {tab === "holidays" && <Holidays />}
     </section>
   );
+
+  /** A compliance is chosen but nobody is allocated: trackers show "Not allocated" and tasks have no coordinator (S.No. 227). */
+  async function Clients() {
+    const rows = await unallocatedClients(ctx);
+    const open = rows.reduce((n, r) => n + r.open, 0);
+    return (
+      <div className="space-y-4">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <Stat label="Clients without a coordinator" value={rows.length} tone={rows.length ? "danger" : "ok"} />
+          <Stat label="Their open compliance tasks" value={open} tone={open ? "warn" : "neutral"} />
+        </div>
+        {rows.length === 0 ? <EmptyState kind="people" title="Every client has a coordinator">Each active client with a compliance has someone in Team Allocation.</EmptyState> : (
+          <Table minWidth={760}>
+            <thead><tr><Th>Client</Th><Th>Departments</Th><Th>Compliances</Th><Th>Open tasks</Th><Th>Coordinator</Th><Th /></tr></thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.id}>
+                  <Td><Link href={`/app/clients/${r.id}`} className="font-medium text-brand-700 hover:underline">{r.name}</Link>{r.code && <div className="font-mono text-xs text-muted">{r.code}</div>}</Td>
+                  <Td className="text-xs">{r.departments.join(", ") || "—"}</Td>
+                  <Td>{r.compliances}</Td>
+                  <Td>{r.open || "—"}</Td>
+                  <Td className="font-medium text-danger">Not allocated</Td>
+                  <Td><Link href={`/app/allocations?client=${r.id}`} className="text-xs font-medium text-brand-700 hover:underline">Allocate</Link></Td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        )}
+      </div>
+    );
+  }
+
+  /** Client-wise client holidays (S.No. 229): the clients' holiday lists and the days approved for one person. */
+  async function Holidays() {
+    const rows = await clientHolidayReport(ctx, dateOnly(f.from), dateOnly(f.to));
+    return rows.length === 0 ? <EmptyState kind="calendar" title="No client holidays in this period">Dates on a client&apos;s holiday list and approved &ldquo;Client office closed&rdquo; requests appear here.</EmptyState> : (
+      <Table minWidth={860}>
+        <thead><tr><Th>Client</Th><Th>Date</Th><Th>Reason</Th><Th>For</Th><Th>From</Th><Th>Approved by</Th></tr></thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.key}>
+              <Td><Link href={`/app/clients/${r.clientId}?tab=logins`} className="font-medium text-brand-700 hover:underline">{r.client}</Link>{r.code && <div className="font-mono text-xs text-muted">{r.code}</div>}</Td>
+              <Td className="whitespace-nowrap">{formatDate(r.date)}</Td>
+              <Td className="text-xs">{r.reason}{r.proof && <> · <a href={`/api/files/${r.proof}`} target="_blank" rel="noopener noreferrer" className="text-brand-700 hover:underline">Proof</a></>}</Td>
+              <Td>{r.who}</Td>
+              <Td><Badge tone={r.source === "Holiday list" ? "info" : "ok"}>{r.source}</Badge></Td>
+              <Td className="text-xs">{r.by ?? "—"}</Td>
+            </tr>
+          ))}
+        </tbody>
+      </Table>
+    );
+  }
 
   async function Eod() {
     const all = await eodExceptions(ctx, scope, f);

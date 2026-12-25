@@ -136,7 +136,7 @@ export async function decideAdvanceRequestAction(id: string, _p: ActionState, fd
   const parsed = parseForm(advanceDecisionSchema, fd);
   if (!parsed.success) return parsed.state;
   return safeAction(async () => {
-    const ctx = await actionContext("payroll.manage");
+    const ctx = await actionContext("advances.approve");
     const r = await decideAdvanceRequest(ctx, id, parsed.data);
     revalidatePath("/app/payroll");
     revalidatePath("/app/notifications");

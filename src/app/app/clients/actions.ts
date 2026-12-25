@@ -268,11 +268,11 @@ export async function setPortalUserStatusAction(clientId: string, membershipId: 
   });
 }
 
-/** Shows one saved portal password to a member with the "clients.passwords" right (logged). */
+/** Shows one saved portal password to a member with the right to it, or allocated to the client (logged). */
 export async function revealClientPasswordAction(clientId: string, portal: string): Promise<ActionState & { password?: string }> {
   let password = "";
   const r = await safeAction(async () => {
-    const ctx = await actionContext("clients.passwords");
+    const ctx = await actionContext("clients.use");
     if (!isPortal(portal)) throw new BusinessRuleError("Unknown portal.");
     password = await revealClientPassword(ctx, clientId, portal);
   });

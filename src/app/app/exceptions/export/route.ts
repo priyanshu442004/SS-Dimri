@@ -8,6 +8,8 @@ import { EOD_EXCEPTION_LABEL, eodExceptions, exceptionScope, locationExceptions,
 import { CHECK_LABEL } from "@/lib/domain/plan-checks";
 import { mapLink } from "@/lib/domain/geofence";
 import { hoursUtilisation } from "@/lib/services/hours-utilisation";
+import { clientHolidayReport } from "@/lib/services/client-calendar";
+import { unallocatedClients } from "@/lib/services/tracker-registers";
 
 /** Exception reports as Excel (tracker S.No. 174–176): the tab and filters of the page. */
 export async function GET(request: Request) {
@@ -31,13 +33,24 @@ export async function GET(request: Request) {
     rows: [["Date", "Employee", "Team leader", "Team", "Morning plan", "Sent at", "2 pm update", "Sent at", "What they wrote"],
       ...rows.map((r) => [dateOnly(r.date), r.name, r.teamLeader ?? "", r.department ?? "", CHECK_LABEL[r.morning], local(r.planAt), CHECK_LABEL[r.progress], local(r.progressAt), r.note ?? ""])],
   });
+  const clientSheet = (rows: Awaited<ReturnType<typeof unallocatedClients>>) => ({
+    name: "No coordinator", title: `${firm} · Active clients with a compliance and no coordinator`,
+    rows: [["Client ID", "Client", "Departments", "Compliances", "Open compliance tasks", "Coordinator"], ...rows.map((r) => [r.code ?? "", r.name, r.departments.join(", "), r.compliances, r.open, "Not allocated"])],
+  });
+  const holidaySheet = (rows: Awaited<ReturnType<typeof clientHolidayReport>>) => ({
+    name: "Client holidays", title: `${firm} · Client holidays, client-wise · ${period}`,
+    rows: [["Client ID", "Client", "Date", "Reason", "For", "From", "Approved by"], ...rows.map((r) => [r.code ?? "", r.client, dateOnly(isoDateInTz(r.date, "UTC")), r.reason, r.who, r.source, r.by ?? ""])],
+  });
+  if (sp.tab === "clients") return xlsxResponse("clients-without-coordinator.xlsx", [clientSheet(await unallocatedClients(ctx))]);
+  if (sp.tab === "holidays") return xlsxResponse(`client-holidays-${f.from}-to-${f.to}.xlsx`, [holidaySheet(await clientHolidayReport(ctx, dateOnly(f.from), dateOnly(f.to)))]);
   if (sp.tab === "reasons") return xlsxResponse(`pending-work-reasons-${f.from}-to-${f.to}.xlsx`, [reasonSheet((await pendingReasons(ctx, scope, f)).filter((r) => sp.later === "1" || !r.notDue))]);
   if (sp.tab === "checks") return xlsxResponse(`daily-updates-${f.from}-to-${f.to}.xlsx`, [checkSheet(await planCheckExceptions(ctx, scope, f))]);
   // "Exception report" button of Timesheet → Team daily log (client, 8 Dec 2026): every exception in one file.
   if (sp.tab === "all") {
-    const [eod, plans, loc, hours, allReasons, checks] = await Promise.all([
+    const [eod, plans, loc, hours, allReasons, checks, noTeam, closed] = await Promise.all([
       eodExceptions(ctx, scope, f), pendingPlanApprovals(ctx, scope, f), locationExceptions(ctx, scope, f), hoursUtilisation(ctx, f.from, f.to, f.employees.length === 1 ? f.employees[0] : undefined),
       pendingReasons(ctx, scope, f), planCheckExceptions(ctx, scope, f),
+      unallocatedClients(ctx), clientHolidayReport(ctx, dateOnly(f.from), dateOnly(f.to)),
     ]);
     const reasons = allReasons.filter((r) => !r.notDue);
     const inScope = (id: string) => scope === "ALL" || scope.includes(id);
@@ -56,7 +69,9 @@ export async function GET(request: Request) {
           ["2 pm progress update not sent or late", checks.filter((r) => r.progress === "MISSING" || r.progress === "LATE").length],
           ["Morning plans waiting for approval", plans.length],
           ["Attendance / client check-in outside the location range", loc.length],
-          ["Person-days with unutilised hours", unused.length]],
+          ["Person-days with unutilised hours", unused.length],
+          ["Clients without a coordinator", noTeam.length],
+          ["Client holidays", closed.length]],
       },
       {
         name: "EOD report", title: `${firm} · EOD report exceptions · ${period}`,
@@ -80,6 +95,8 @@ export async function GET(request: Request) {
         rows: [["Date", "Employee", "Attendance", "Available (Hrs)", "Utilised (Hrs)", "Unutilised (Hrs)", "Utilisation %", "Timesheet entries", "Travel between clients (Hrs)"],
           ...unused.map((r) => [dateOnly(r.date), r.name, r.attendance === "HALF_DAY" ? "Half day" : "Present", h(r.available), h(r.utilised), h(r.remaining), r.percent, r.entries, h(r.travel)])],
       },
+      clientSheet(noTeam),
+      holidaySheet(closed),
     ]);
   }
   if (sp.tab === "plans") {

@@ -1,17 +1,19 @@
 import "server-only";
 import { z } from "zod";
-import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { BusinessRuleError, zIsoDate, zOptionalText } from "@/lib/actions";
-import { dateOnly, formatDate, hhmmToMinutes, minutesOfDayInTz, todayDateOnly } from "@/lib/dates";
+import { addDays, dateOnly, formatDate, hhmmToMinutes, minutesOfDayInTz, todayDateOnly, toIsoDate } from "@/lib/dates";
 import { hhmm } from "@/lib/domain/attendance-policy";
 import type { AppContext } from "@/lib/session";
 import { NO_EMPLOYEE } from "@/lib/ids";
 import { audit } from "./audit";
-import { notifyEmployees, notifyRoles } from "./notifications";
+import { notifyEmployees } from "./notifications";
+import { hasFile, storeUpload } from "./files";
+import { clientDays, withDay } from "./client-days";
+import { approverName, assertApprover, mineToDecide, notifyApprover, resolveRoute, routeSchema } from "./request-routing";
 import { requestLeave } from "./attendance";
 import { decideMarkRequest, markRequestsToDecide } from "./mark-requests";
-import { actsAsLeadFor, getPolicy, holidaySet, isOffDay, leadScopeIds, scheduleOf } from "./office-rules";
+import { getPolicy, holidaySet, scheduleOf } from "./office-rules";
 
 // Forms raised in the ERP (policy §2, §3, §6, §8, §9):
 //   - "I'll be late": reason and expected arrival time, before the reporting time. The first one
@@ -24,6 +26,9 @@ import { actsAsLeadFor, getPolicy, holidaySet, isOffDay, leadScopeIds, scheduleO
 //     day; once approved the day is a weekly off — not leave, not absent.
 //   - "Worked on a Sunday / holiday" (tracker S.No. 82): once approved, a day actually worked on a
 //     Sunday or office holiday is paid as an extra day (half a day for a half day).
+//   - "Client office closed" (S.No. 229): the client's office is shut; approved, the day is a client
+//     holiday — paid, not leave — or the Team Lead gives other work and the person checks in as usual.
+// Every form goes to one senior: the client's, or the reporting one (S.No. 231, 233; request-routing.ts).
 
 const hhmmField = z.string().regex(/^\d{2}:\d{2}$/, "Enter a time");
 
@@ -34,11 +39,11 @@ export const requestSchema = z.object({
   reason: z.string({ error: "Give the reason" }).trim().min(3, "Give the reason").max(1000),
   task: zOptionalText(1000),
   whyNotTomorrow: zOptionalText(1000),
-});
+}).extend(routeSchema.shape);
 
-export const KIND_LABEL = { LATE_ARRIVAL: "Late arrival", EARLY_LEAVE: "Leave early", OVERTIME: "Overtime", WEEKLY_OFF: "Weekly off", OFF_DAY_WORK: "Worked on Sunday / holiday", MARK_ATTENDANCE: "Please mark my attendance" } as const;
+export const KIND_LABEL = { LATE_ARRIVAL: "Late arrival", EARLY_LEAVE: "Leave early", OVERTIME: "Overtime", WEEKLY_OFF: "Weekly off", OFF_DAY_WORK: "Worked on Sunday / holiday", MARK_ATTENDANCE: "Please mark my attendance", CLIENT_HOLIDAY: "Client holiday" } as const;
 /** Permissions that wait for the Team Lead's decision (late intimations need none). */
-export const DECIDED_KINDS = ["EARLY_LEAVE", "OVERTIME", "WEEKLY_OFF", "OFF_DAY_WORK"] as const;
+export const DECIDED_KINDS = ["EARLY_LEAVE", "OVERTIME", "WEEKLY_OFF", "OFF_DAY_WORK", "CLIENT_HOLIDAY"] as const;
 
 export async function raiseRequest(ctx: AppContext, v: z.infer<typeof requestSchema>): Promise<string> {
   if (!ctx.employee) throw new BusinessRuleError("Your login is not linked to a staff record.");
@@ -51,18 +56,19 @@ export async function raiseRequest(ctx: AppContext, v: z.infer<typeof requestSch
     if (backDays > 31) throw new BusinessRuleError("This can be asked for at most a month back.");
   } else if (day < today) throw new BusinessRuleError("This form is for today or a later day. For a past day, speak to your Team Lead.");
   if (v.kind === "ABSENT") {
-    const r = await requestLeave(ctx, { fromDate: v.requestDate, toDate: v.requestDate, leaveType: "CASUAL", reason: v.reason }, { source: "absent_intimation" });
-    return `Your Team Lead is informed and a leave request for ${formatDate(day)} is raised${r.withIntimation ? "" : " (after the reporting time, so it counts as leave without prior intimation)"}.`;
+    const r = await requestLeave(ctx, { fromDate: v.requestDate, toDate: v.requestDate, leaveType: "CASUAL", reason: v.reason }, { source: "absent_intimation", route: v });
+    return `${await approverName(r.approverId)} is informed and a leave request for ${formatDate(day)} is raised${r.withIntimation ? "" : " (after the reporting time, so it counts as leave without prior intimation)"}.`;
   }
   const [policy, emp, holidays] = await Promise.all([
     getPolicy(ctx.organization.id),
-    prisma.employee.findUniqueOrThrow({ where: { id: ctx.employee.id }, select: { attendanceProfile: true, siteReportingTime: true, siteDayMinutes: true } }),
+    prisma.employee.findUniqueOrThrow({ where: { id: ctx.employee.id }, select: { id: true, attendanceProfile: true, siteReportingTime: true, siteDayMinutes: true } }).then((e) => withDay(ctx.organization.id, e, day)),
     holidaySet(ctx.organization.id, day, day),
   ]);
-  const off = isOffDay(v.requestDate, holidays);
+  // Sunday / holiday, or the weekly off of the fixed client the person sits at (S.No. 234).
+  const off = (await clientDays(ctx.organization.id, day, day, [ctx.employee.id])).off(ctx.employee.id, v.requestDate, holidays);
   if (v.kind === "OFF_DAY_WORK") {
     if (!off) throw new BusinessRuleError(`${formatDate(day)} is a working day. This form is for work on a Sunday or an office holiday.`);
-  } else if (off) throw new BusinessRuleError(`${formatDate(day)} is a Sunday or office holiday.`);
+  } else if (off) throw new BusinessRuleError(`${formatDate(day)} is a Sunday, weekly off or office holiday.`);
   const record = await prisma.attendanceRecord.findFirst({ where: { employeeId: ctx.employee.id, attendanceDate: day } });
   const s = scheduleOf(policy, emp, record);
   const isToday = day.getTime() === today.getTime();
@@ -113,9 +119,11 @@ export async function raiseRequest(ctx: AppContext, v: z.infer<typeof requestSch
   const existing = await prisma.attendanceRequest.findUnique({ where: { employeeId_requestDate_kind: { employeeId: ctx.employee.id, requestDate: day, kind: v.kind } } });
   // Waiting or not accepted: the person may send it again (updated reason / time, Team Lead told again).
   if (existing?.status === "APPROVED") throw new BusinessRuleError(`Your “${KIND_LABEL[v.kind]}” request for ${formatDate(day)} is already approved.`);
+  const route = await resolveRoute(ctx, v);
+  const to = await approverName(route.approverEmployeeId);
   const resent = !!existing && existing.status !== "CANCELLED";
   await prisma.$transaction(async (tx) => {
-    const fields = { reason: v.reason, inAdvance, ...data, status: "PENDING" as const, decidedById: null, decidedAt: null, decisionNote: null };
+    const fields = { reason: v.reason, inAdvance, ...data, status: "PENDING" as const, decidedById: null, decidedAt: null, decisionNote: null, ...route };
     const r = existing
       ? await tx.attendanceRequest.update({ where: { id: existing.id }, data: fields })
       : await tx.attendanceRequest.create({ data: { organizationId: ctx.organization.id, employeeId: ctx.employee!.id, kind: v.kind as Exclude<typeof v.kind, "ABSENT">, requestDate: day, ...fields } });
@@ -129,20 +137,102 @@ export async function raiseRequest(ctx: AppContext, v: z.infer<typeof requestSch
       : v.kind === "OFF_DAY_WORK" ? `${who} ${day > today ? "asks to work" : "worked"} on ${formatDate(day)} (Sunday / holiday): extra day`
       : `${who} asks to stay late ${when}${v.atTime ? ` (till ${v.atTime})` : ""}`);
     const body = v.kind === "OVERTIME" ? `Task: ${v.task} · Why it can't wait: ${v.whyNotTomorrow}` : v.reason;
-    await notifyLeads(tx, ctx, { type: "attendance.request", title, body, link: "/app/attendance?tab=requests" });
+    await notifyApprover(tx, ctx.organization.id, route.approverEmployeeId, { type: "attendance.request", title, body, link: "/app/notifications?tab=requests" }, ctx.user.id);
   });
-  if (v.kind === "LATE_ARRIVAL" && record?.autoAbsentAt) return "Sent to your Team Lead. The ERP has marked today Absent; once your Team Lead approves, you can mark in with your actual time (late, or a half day).";
-  if (v.kind === "LATE_ARRIVAL") return inAdvance ? "Your Team Lead is informed. One late arrival a month informed in advance is a warning only." : "Your Team Lead is informed. This was after your reporting time, so it does not count as informed in advance.";
-  if (v.kind === "EARLY_LEAVE") return `Request sent to your Team Lead.${hhmmToMinutes(v.atTime!) < s.halfDayBefore ? ` Leaving before ${hhmm(s.halfDayBefore)} counts as a half day even with permission.` : ""}`;
-  if (v.kind === "WEEKLY_OFF") return `Sent to your Team Lead. Once approved, ${formatDate(day)} is your weekly off (not leave).`;
-  if (v.kind === "OFF_DAY_WORK") return `Sent to your Team Lead. Once approved, the day you work on ${formatDate(day)} is paid as an extra day in that month's salary (half a day for a half day).`;
-  return "Overtime request sent to your Team Lead. Only approved overtime is counted.";
+  if (v.kind === "LATE_ARRIVAL" && record?.autoAbsentAt) return `Sent to ${to}. The ERP has marked today Absent; once it is approved, you can mark in with your actual time (late, or a half day).`;
+  if (v.kind === "LATE_ARRIVAL") return inAdvance ? `${to} is informed. One late arrival a month informed in advance is a warning only.` : `${to} is informed. This was after your reporting time, so it does not count as informed in advance.`;
+  if (v.kind === "EARLY_LEAVE") return `Request sent to ${to}.${hhmmToMinutes(v.atTime!) < s.halfDayBefore ? ` Leaving before ${hhmm(s.halfDayBefore)} counts as a half day even with permission.` : ""}`;
+  if (v.kind === "WEEKLY_OFF") return `Sent to ${to}. Once approved, ${formatDate(day)} is your weekly off (not leave).`;
+  if (v.kind === "OFF_DAY_WORK") return `Sent to ${to}. Once approved, the day you work on ${formatDate(day)} is paid as an extra day in that month's salary (half a day for a half day).`;
+  return `Overtime request sent to ${to}. Only approved overtime is counted.`;
 }
 
-async function notifyLeads(tx: Prisma.TransactionClient, ctx: AppContext, note: { type: string; title: string; body?: string; link: string }) {
-  const managers = await tx.employeeReportingRelationship.findMany({ where: { employeeId: ctx.employee!.id }, select: { managerId: true } });
-  if (managers.length) await notifyEmployees(tx, ctx.organization.id, managers.map((m) => m.managerId), note);
-  else await notifyRoles(tx, ctx.organization.id, ["OWNER", "ADMIN"], note, ctx.user.id);
+// ---------------------------------------------------------------- client office closed (S.No. 229)
+
+export const clientHolidaySchema = z.object({
+  clientId: z.uuid("Choose the client whose office is closed"),
+  fromDate: zIsoDate,
+  toDate: zIsoDate,
+  reason: z.string({ error: "Give the reason" }).trim().min(3, "Give the reason").max(1000),
+  approverId: routeSchema.shape.approverId,
+}).refine((v) => v.toDate >= v.fromDate, { path: ["toDate"], message: "The last date is before the first one" });
+
+/** "Client office closed today – mark client holiday": one request per day, to the client's senior, with an optional proof. */
+export async function raiseClientHoliday(ctx: AppContext, v: z.infer<typeof clientHolidaySchema>, fd: FormData): Promise<string> {
+  if (!ctx.employee) throw new BusinessRuleError("Your login is not linked to a staff record.");
+  const me = ctx.employee.id;
+  const today = todayDateOnly(ctx.organization.timezone);
+  const from = dateOnly(v.fromDate);
+  const to = dateOnly(v.toDate);
+  if (from < addDays(today, -7)) throw new BusinessRuleError("A client holiday can be marked for at most the last 7 days.");
+  if (to > addDays(today, 60)) throw new BusinessRuleError("Choose dates within the next two months.");
+  if (to.getTime() - from.getTime() > 14 * 86_400_000) throw new BusinessRuleError("Mark at most 15 days at a time.");
+  const client = await prisma.client.findFirst({ where: { id: v.clientId, organizationId: ctx.organization.id }, select: { tradeName: true } });
+  if (!client) throw new BusinessRuleError("Choose one of the clients allocated to you.");
+  const route = await resolveRoute(ctx, { workClientId: v.clientId, approverId: v.approverId }); // refuses a client that is not theirs
+  const [holidays, cd, records, existing] = await Promise.all([
+    holidaySet(ctx.organization.id, from, to),
+    clientDays(ctx.organization.id, from, to, [me]),
+    prisma.attendanceRecord.findMany({ where: { employeeId: me, attendanceDate: { gte: from, lte: to }, timeIn: { not: null } }, select: { attendanceDate: true } }),
+    prisma.attendanceRequest.findMany({ where: { employeeId: me, kind: "CLIENT_HOLIDAY", requestDate: { gte: from, lte: to } } }),
+  ]);
+  const days: Date[] = [];
+  for (let d = from; d <= to; d = addDays(d, 1)) {
+    const iso = toIsoDate(d);
+    if (cd.off(me, iso, holidays)) continue; // already a day off
+    const already = cd.holiday(me, iso);
+    if (already) throw new BusinessRuleError(`${formatDate(d)} is already a client holiday (${already}).`);
+    if (records.some((r) => r.attendanceDate.getTime() === d.getTime())) throw new BusinessRuleError(`You marked in on ${formatDate(d)}: it counts as a day worked, not a client holiday.`);
+    days.push(d);
+  }
+  if (!days.length) throw new BusinessRuleError("These dates are already Sundays, weekly offs or office holidays.");
+  const file = fd.get("proof");
+  const proofFileId = hasFile(file) ? (await storeUpload(ctx, file, { area: "attendance", ownerId: me })).id : null;
+  await prisma.$transaction(async (tx) => {
+    for (const d of days) {
+      const old = existing.find((x) => x.requestDate.getTime() === d.getTime());
+      const fields = { reason: v.reason, inAdvance: d > today, task: null, status: "PENDING" as const, decidedById: null, decidedAt: null, decisionNote: null, proofFileId: proofFileId ?? old?.proofFileId ?? null, ...route };
+      const r = old ? await tx.attendanceRequest.update({ where: { id: old.id }, data: fields })
+        : await tx.attendanceRequest.create({ data: { organizationId: ctx.organization.id, employeeId: me, kind: "CLIENT_HOLIDAY", requestDate: d, ...fields } });
+      await audit(tx, ctx, "attendance_request.client_holiday", "attendance_request", r.id, { clientId: v.clientId });
+    }
+    const span = days.length === 1 ? formatDate(days[0]) : `${formatDate(days[0])} to ${formatDate(days[days.length - 1])} (${days.length} days)`;
+    await notifyApprover(tx, ctx.organization.id, route.approverEmployeeId, {
+      type: "attendance.client_holiday", title: `${ctx.employee!.firstName}: ${client.tradeName} office is closed on ${span}`,
+      body: `${v.reason}${proofFileId ? " · proof attached" : ""}. Approve the client holiday, or give other work for the day.`, link: "/app/notifications?tab=requests",
+    }, ctx.user.id);
+  });
+  return `Sent to ${await approverName(route.approverEmployeeId)}. Once approved, ${days.length === 1 ? "the day is" : "the days are"} a client holiday: paid, not leave. If you are given other work, check in as usual.`;
+}
+
+export const clientHolidayDecisionSchema = z.object({
+  decision: z.enum(["approve", "other_work", "reject"]),
+  otherWork: zOptionalText(200),
+  note: zOptionalText(500),
+}).refine((v) => v.decision !== "other_work" || !!v.otherWork?.trim(), { path: ["otherWork"], message: "Say where they should work instead (office or the client)" });
+
+export async function decideClientHoliday(ctx: AppContext, id: string, v: z.infer<typeof clientHolidayDecisionSchema>) {
+  const r = await prisma.attendanceRequest.findFirst({ where: { id, organizationId: ctx.organization.id, kind: "CLIENT_HOLIDAY" }, include: { employee: { select: { firstName: true } }, client: { select: { tradeName: true } } } });
+  if (!r || r.status === "CANCELLED") throw new BusinessRuleError("Request not found or withdrawn.");
+  if (r.status !== "PENDING") throw new BusinessRuleError("This request was already decided. Refresh the page.");
+  assertApprover(ctx, r);
+  const approve = v.decision === "approve";
+  const other = v.decision === "other_work" ? v.otherWork!.trim() : null;
+  await prisma.$transaction(async (tx) => {
+    const res = await tx.attendanceRequest.updateMany({ where: { id, status: "PENDING" }, data: { status: approve ? "APPROVED" : "REJECTED", task: other, decidedById: ctx.user.id, decidedAt: new Date(), decisionNote: v.note ?? null } });
+    if (res.count !== 1) throw new BusinessRuleError("This request was already decided. Refresh the page.");
+    await audit(tx, ctx, approve ? "attendance_request.approved" : other ? "attendance_request.other_work" : "attendance_request.rejected", "attendance_request", id);
+    // The ERP's Absent mark goes when the day is a client holiday, or other work was given.
+    if (approve || other) await tx.attendanceRecord.deleteMany({ where: { employeeId: r.employeeId, attendanceDate: r.requestDate, autoAbsentAt: { not: null }, timeIn: null } });
+    const day = formatDate(r.requestDate);
+    await notifyEmployees(tx, ctx.organization.id, [r.employeeId], {
+      type: "attendance.request_decided",
+      title: approve ? `${day} is a client holiday (${r.client?.tradeName ?? "client"}): paid, not leave` : other ? `${day}: work at ${other} instead` : `Client holiday for ${day} was not approved`,
+      body: [other ? "Check in there as usual; the late start is not counted." : null, v.note].filter(Boolean).join(" ") || undefined,
+      link: "/app/attendance",
+    });
+  });
+  return { name: r.employee.firstName, approve, other };
 }
 
 export async function cancelRequest(ctx: AppContext, id: string) {
@@ -160,7 +250,9 @@ export async function decideRequest(ctx: AppContext, id: string, v: z.infer<type
   const r = await prisma.attendanceRequest.findFirst({ where: { id, organizationId: ctx.organization.id }, include: { employee: { select: { firstName: true } } } });
   if (!r || r.status === "CANCELLED") throw new BusinessRuleError("Request not found or withdrawn.");
   if (r.kind === "MARK_ATTENDANCE") { await decideMarkRequest(ctx, id, v.decision === "approve", v.note); return r.employee.firstName; }
-  if (!(await actsAsLeadFor(ctx, r.employeeId))) throw new BusinessRuleError("You can only decide for people who report to you.");
+  if (r.kind === "CLIENT_HOLIDAY") throw new BusinessRuleError("Use the client holiday buttons on this request.");
+  // One senior decides (S.No. 231). A late reason they decided may be changed by the same person.
+  if (r.status === "PENDING" || r.decidedById !== ctx.user.id) assertApprover(ctx, r);
   // A late intimation may be changed later (accepted ↔ not genuine); permissions are decided once.
   if (r.kind !== "LATE_ARRIVAL" && r.status !== "PENDING") throw new BusinessRuleError("This request was already decided. Refresh the page.");
   const approve = v.decision === "approve";
@@ -193,35 +285,34 @@ export async function myRequests(ctx: AppContext) {
     where: { employeeId: ctx.employee.id },
     orderBy: [{ requestDate: "desc" }, { createdAt: "desc" }],
     take: 30,
-    include: { decidedBy: { select: { name: true } } },
+    include: { decidedBy: { select: { name: true } }, approver: { select: { firstName: true, lastName: true } }, client: { select: { tradeName: true } } },
   });
 }
 
 /** Forms to decide: pending permissions, and recent late intimations (to mark one not genuine). */
 export async function requestsToDecide(ctx: AppContext) {
-  const scope = await leadScopeIds(ctx);
-  if (scope !== "ALL" && !scope.length) return [];
   const since = new Date(todayDateOnly(ctx.organization.timezone).getTime() - 7 * 86_400_000);
   return prisma.attendanceRequest.findMany({
     where: {
       organizationId: ctx.organization.id,
-      employeeId: scope === "ALL" ? { not: ctx.employee?.id ?? NO_EMPLOYEE } : { in: scope },
-      kind: { not: "MARK_ATTENDANCE" }, // listed on their own, for the whole line (see markRequestsToDecide)
-      OR: [{ status: "PENDING" }, { kind: "LATE_ARRIVAL", requestDate: { gte: since }, status: { not: "CANCELLED" } }],
+      kind: { not: "MARK_ATTENDANCE" }, // listed on their own (see markRequestsToDecide)
+      OR: [
+        { AND: [mineToDecide(ctx), { status: "PENDING" }] },
+        // Late reasons this member accepted or refused lately: may still be corrected.
+        { kind: "LATE_ARRIVAL", requestDate: { gte: since }, status: { in: ["APPROVED", "REJECTED"] }, decidedById: ctx.user.id },
+      ],
     },
     orderBy: [{ status: "asc" }, { requestDate: "asc" }, { createdAt: "asc" }],
     take: 100,
-    include: { employee: { select: { id: true, firstName: true, lastName: true } }, decidedBy: { select: { name: true } } },
+    include: { employee: { select: { id: true, firstName: true, lastName: true } }, decidedBy: { select: { name: true } }, client: { select: { tradeName: true } } },
   });
 }
 
 /** Count for the tab badge and the dashboards: permissions waiting (late intimations need no action). */
 export async function pendingRequestCount(ctx: AppContext) {
   const marks = (await markRequestsToDecide(ctx)).length;
-  const scope = await leadScopeIds(ctx);
-  if (scope !== "ALL" && !scope.length) return marks;
   return marks + await prisma.attendanceRequest.count({
-    where: { organizationId: ctx.organization.id, status: "PENDING", kind: { in: [...DECIDED_KINDS] }, employeeId: scope === "ALL" ? { not: ctx.employee?.id ?? NO_EMPLOYEE } : { in: scope } },
+    where: { organizationId: ctx.organization.id, status: "PENDING", kind: { in: [...DECIDED_KINDS] }, ...mineToDecide(ctx) },
   });
 }
 
