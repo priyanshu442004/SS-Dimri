@@ -72,14 +72,17 @@ export function stageOfStatus(workflowCode: string | null | undefined, status: E
   if (statusOfStage(workflowCode, current) === status) return current;
   const at = (...s: string[]) => wf.stages.findIndex((x) => s.includes(x.status)) + 1 || null;
   const filed = at("FILED") ?? at("COMPLETED");
+  // A return marked Filed by mistake: the filing step is taken back, or the line would go on showing Filed.
+  const back = (n: number | null) => (filed && current >= filed && (n === null || n >= filed) ? filed - 1 : n);
   switch (status) {
-    case "IN_PROGRESS": return at("DATA_RECEIVED", "IN_PROGRESS");
-    case "APPROVAL": return at("UNDER_REVIEW");
+    case "IN_PROGRESS": return back(at("DATA_RECEIVED", "IN_PROGRESS"));
+    case "APPROVAL": return back(at("UNDER_REVIEW"));
     case "APPROVED": return filed && filed > 1 ? filed - 1 : null;
-    case "CHALLAN": return at("WAITING_PAYMENT");
-    case "PAID": return at("PAID");
+    case "CHALLAN": return back(at("WAITING_PAYMENT"));
+    case "PAID": return back(at("PAID"));
     case "FILED": case "FILED_NIL": return filed;
-    default: return null;
+    case "NA": return null;
+    default: return back(null);
   }
 }
 

@@ -76,6 +76,18 @@ describe("tracker statuses (S.No. 212)", () => {
     expect(entryStatus({ trackStatus: null, workflowCode: "WF_GSTR1", stageNo: 7, taskStatus: "COMPLETED", filedOn: d("2026-12-10"), reference: "AA1" })).toBe("FILED");
     expect(entryStatus({ trackStatus: "HOLD", workflowCode: "WF_GSTR1", stageNo: 2, taskStatus: "IN_PROGRESS", filedOn: null, reference: null })).toBe("HOLD");
   });
+  it("a return marked Filed by mistake can be taken back", () => {
+    for (const code of ["WF_GSTR1", "WF_GST", "WF_ITR", "WF_TAXAUDIT"]) {
+      const filed = stageOfStatus(code, "FILED", 0)!;
+      for (const s of ["HOLD", "PENDING_PREV", "DATA_AWAITED", "IN_PROGRESS", "NOT_STARTED"] as const) {
+        const stageNo = stageOfStatus(code, s, filed)!;
+        expect(stageNo, `${code} ${s}`).toBeLessThan(filed);
+        expect(entryStatus({ trackStatus: s, workflowCode: code, stageNo, taskStatus: "IN_PROGRESS", filedOn: null, reference: null }), `${code} ${s}`).toBe(s);
+      }
+      // Not filed yet: Hold leaves the step alone.
+      expect(stageOfStatus(code, "HOLD", 1)).toBeNull();
+    }
+  });
   it("each compliance code belongs to one register and every register has a portal", () => {
     expect(registerOfCode("GSTR1")?.key).toBe("gst");
     expect(registerOfCode("LUT")?.key).toBe("lut");

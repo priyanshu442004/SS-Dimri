@@ -22,7 +22,7 @@ export function RouteFields({ route, client = true, clientId, idPrefix = "" }: {
       {client && (
         <p className="flex items-center gap-1.5 text-sm"><MapPin aria-hidden className="size-4 text-muted" /> <span className="text-muted">Sitting at:</span> <strong>{route.sitting ?? "Not checked in at a client"}</strong></p>
       )}
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className={client && route.clients.length > 0 ? "grid gap-3 sm:grid-cols-2" : "grid gap-3"}>
         {client && route.clients.length > 0 && (
           <SelectField label="Work for client" name="workClientId" placeholder="No particular client" value={own} onChange={(e) => { setOwn(e.target.value); setPicked(null); }} options={route.clients.map((c) => ({ value: c.value, label: c.label }))} />
         )}

@@ -438,8 +438,10 @@ async function saveEntry(ctx: AppContext, id: string, patch: RowPatch, today: Da
   const status = patch.status ?? before;
   if (!isEntryStatus(status)) throw new BusinessRuleError("Choose a status from the list.");
   const reason = patch.reason !== undefined ? patch.reason?.trim().slice(0, 1000) || null : e.holdReason;
-  const reference = patch.reference !== undefined ? patch.reference?.trim().slice(0, 100) || null : e.filingReference;
-  const filedOn = patch.filedOn !== undefined ? day(patch.filedOn, "Filed on", today) : e.filedOn;
+  // Taken back from Filed: the acknowledgement no longer holds (the old one stays in the history).
+  const undone = isFiled(before) && !isFiled(status) && patch.status !== undefined;
+  const reference = undone ? null : patch.reference !== undefined ? patch.reference?.trim().slice(0, 100) || null : e.filingReference;
+  const filedOn = undone ? null : patch.filedOn !== undefined ? day(patch.filedOn, "Filed on", today) : e.filedOn;
   const changed = status !== before;
   if (needsReason(status) && !reason) throw new BusinessRuleError(`Give the reason for “${ENTRY_STATUSES[status].label}”.`);
   // Mandatory whenever the row is marked Filed here; a return closed earlier without it can still be edited.
@@ -454,7 +456,7 @@ async function saveEntry(ctx: AppContext, id: string, patch: RowPatch, today: Da
   if (patch.nextAction !== undefined) values.nextAction = patch.nextAction || null;
   if (patch.nextActionOn !== undefined) values.nextActionOn = patch.nextActionOn || null;
   if (reg.key === "tdsret" && values.processing === "DEFAULT" && (!num(values.defaultAmount) || !has(values.defaultType))) throw new BusinessRuleError("Processed with default: enter the default amount and its type.");
-  if (status === "NOT_STARTED" && patch.status && e.task?.status === "COMPLETED") throw new BusinessRuleError("The task of this return is closed. Reopen the task first.");
+  if ((status === "NOT_STARTED" || (undone && status !== "NA")) && patch.status && e.task?.status === "COMPLETED") throw new BusinessRuleError("The task of this return is closed. Reopen the task first.");
 
   const task = e.task, open = !!task && !["COMPLETED", "CANCELLED"].includes(task.status);
   const stage = changed && open ? stageOfStatus(task!.workflowCode, status, task!.stageNo) : null;
@@ -467,9 +469,9 @@ async function saveEntry(ctx: AppContext, id: string, patch: RowPatch, today: Da
       await tx.task.update({ where: { id: task.id }, data: { ...(stage !== null && stage !== task.stageNo ? { stageNo: stage, stageUpdatedAt: new Date() } : {}), ...(next ? { status: next } : {}) } });
       if (isFiled(status) || status === "NA") await markPlanLines(tx, task.id, today, true);
       const moved = stage !== null && stage !== task.stageNo && wf;
-      await tx.taskActivity.create({ data: { taskId: task.id, actorUserId: ctx.user.id, type: "UPDATED", ...(moved ? { fromValue: String(task.stageNo), toValue: String(stage) } : {}), note: `${moved ? (stage ? `Step ${stage} of ${wf.stages.length}: ${wf.stages[stage - 1].name} — ` : "Steps reset to not started — ") : ""}tracker status: ${ENTRY_STATUSES[status].label}${needsReason(status) ? ` (${reason})` : ""}${isFiled(status) ? ` · ${reg.refLabel} ${reference} · filed on ${formatDate(filedOn)}` : ""}` } });
+      await tx.taskActivity.create({ data: { taskId: task.id, actorUserId: ctx.user.id, type: "UPDATED", ...(moved ? { fromValue: String(task.stageNo), toValue: String(stage) } : {}), note: `${moved ? (stage ? `Step ${stage} of ${wf.stages.length}: ${wf.stages[stage - 1].name} — ` : "Steps reset to not started — ") : ""}tracker status: ${ENTRY_STATUSES[status].label}${needsReason(status) ? ` (${reason})` : ""}${isFiled(status) ? ` · ${reg.refLabel} ${reference} · filed on ${formatDate(filedOn)}` : ""}${undone && (e.filingReference || e.filedOn) ? ` · was Filed: ${e.filingReference ?? "no reference"}${e.filedOn ? `, ${formatDate(e.filedOn)}` : ""}` : ""}` } });
     }
-    await audit(tx, ctx, "tracker.saved", "compliance_entry", id, { register: reg.key, status, from: before, fields: Object.keys(c.values) });
+    await audit(tx, ctx, "tracker.saved", "compliance_entry", id, { register: reg.key, status, from: before, fields: Object.keys(c.values), ...(undone ? { undoneReference: e.filingReference } : {}) });
     if (reg.key === "tdsret" && values.processing === "DEFAULT") await openTdsDemand(tx, ctx, e, values);
     // The LUT flag of a GSTR-1 reaches that year's LUT line too.
     if (["GSTR1", "GSTR1Q", "IFF"].includes(code) && values.exportInvoice === "Yes" && e.periodKey) await flagLut(tx, e.clientId!, e.dueDate);

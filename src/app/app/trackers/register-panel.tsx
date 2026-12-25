@@ -49,6 +49,14 @@ export async function RegisterPanel({ ctx, tab, reg, sp }: { ctx: AppContext; ta
   const dueCol = entries || r.key !== "itdemand" && r.key !== "tdsdemand";
   const refCol = !!r.refLabel;
   const active = !!(f.lead || f.coord || f.status || f.state || f.overdue || f.q);
+  // A register with many columns of its own shows the due date and status first, so they are seen without scrolling.
+  const searchHint = r.idLabel === "PAN" ? "Client or PAN" : `Client, ${r.idLabel} or PAN`;
+  const wide = extra.length + stages.length > 3;
+  const detailHead = <>{extra.map((c) => <Th key={c}>{c}</Th>)}{stages.map((x) => <Th key={x.n} className="px-0.5 text-center"><span title={`${x.n}. ${x.name}`} className="cursor-help">{x.n}</span></Th>)}</>;
+  const detailCells = (x: RegRow) => <>
+    {extra.map((c, k) => { const cell = x.cells[k]; return <Td key={c} className="max-w-44 text-xs"><span className={clsx(cell?.tone && CELL_TONE[cell.tone])}>{cell?.text ?? "—"}</span>{cell?.sub && <div className="text-muted">{cell.sub}</div>}</Td>; })}
+    {stages.length > 0 && stages.map((_, k) => { const g = x.stages[k]; return <Td key={k} className="px-0.5 text-center"><StepCell taskId={x.taskId} n={k + 1} name={`${g?.name ?? ""}${g?.on ? ` (${g.on}${g.by ? `, ${g.by}` : ""})` : ""}`} state={g?.done ? "done" : "todo"} label={g?.done ? "Done" : "Not done"} cls={g?.done ? "bg-ok/80 text-white" : "bg-subtle text-muted"} mark={g?.done ? "✓" : ""} last={k + 1 === x.stageNo} tickable={x.taskOpen} /></Td>; })}
+  </>;
   return (
     <div className="space-y-4">
       {r.key === "gst" && (
@@ -74,7 +82,7 @@ export async function RegisterPanel({ ctx, tab, reg, sp }: { ctx: AppContext; ta
         <label className="text-xs text-muted">Coordinator<AutoSubmitSelect name="coord" defaultValue={f.coord ?? ""} className={`${selectCls} block max-w-44`}><option value="">All</option>{v.people.coordinators.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}{v.people.noCoordinator && <option value="none">Not allocated</option>}</AutoSubmitSelect></label>
         <label className="text-xs text-muted">Status<AutoSubmitSelect name="st" key={f.status ?? ""} defaultValue={f.status ?? ""} className={`${selectCls} block max-w-52`}><option value="">All</option><option value="pending">All pending</option><option value="done">All {entries ? "filed" : "done"}</option>{Object.entries(r.statuses ?? ENTRY_STATUSES).map(([k, x]) => <option key={k} value={k}>{x.label}</option>)}</AutoSubmitSelect></label>
         {v.people.states.length > 1 && <label className="text-xs text-muted">State<AutoSubmitSelect name="state" defaultValue={f.state ?? ""} className={`${selectCls} block max-w-40`}><option value="">All</option>{v.people.states.map((x) => <option key={x}>{x}</option>)}</AutoSubmitSelect></label>}
-        <SearchBox key={f.q ?? ""} defaultValue={f.q ?? ""} placeholder={`Client, ${r.idLabel} or PAN`} ariaLabel={`Search client, ${r.idLabel} or PAN`} kinds={["clients"]} className="w-56" />
+        <SearchBox key={f.q ?? ""} defaultValue={f.q ?? ""} placeholder={searchHint} ariaLabel={`Search ${searchHint.toLowerCase()}`} kinds={["clients"]} className="w-56" />
         <label className="flex h-10 items-center gap-1.5 text-sm"><input type="checkbox" name="overdue" value="1" defaultChecked={f.overdue} className="size-4 accent-ink" />Overdue only</label>
         <button className="h-10 rounded-md border border-line bg-surface px-4 text-sm hover:bg-subtle">Apply</button>
         {active && <Link href={`/app/trackers?${regQuery(tab, { reg: r.key, ret: v.ret ?? undefined, period: f.period })}`} className="text-xs text-muted hover:text-ink">Clear filters</Link>}
@@ -113,10 +121,9 @@ export async function RegisterPanel({ ctx, tab, reg, sp }: { ctx: AppContext; ta
               <tr>
                 <Th>S.No</Th><Th className="left-0 z-10 bg-paper">Client</Th><Th>{PORTAL_LABELS[r.portal]} login &amp; password</Th><Th>Coordinator</Th>
                 {periodCol && <Th>Period</Th>}
-                {extra.map((c) => <Th key={c}>{c}</Th>)}
-                {stages.map((x) => <Th key={x.n} className="px-0.5 text-center"><span title={`${x.n}. ${x.name}`} className="cursor-help">{x.n}</span></Th>)}
+                {!wide && detailHead}
                 {dueCol && <Th>{r.key === "refund" ? "Next deadline" : "Internal due / due date"}</Th>}{dueCol && <Th>Days left</Th>}
-                <Th>Status</Th>{entries && <Th>Reason (hold / pending)</Th>}{refCol && <Th>{r.source === "records" && r.key !== "refund" ? "Paid on / challan" : `Filed on / ${r.refLabel}`}</Th>}<Th>Remark</Th>
+                <Th>Status</Th>{entries && <Th>Reason (hold / pending)</Th>}{refCol && <Th>{r.source === "records" && r.key !== "refund" ? "Paid on / challan" : `Filed on / ${r.refLabel}`}</Th>}{wide && detailHead}<Th>Remark</Th>
               </tr>
             </thead>
             <tbody>
@@ -131,8 +138,7 @@ export async function RegisterPanel({ ctx, tab, reg, sp }: { ctx: AppContext; ta
                   <Td className="text-xs"><LoginCell clientId={x.clientId} client={x.client} portal={r.portal} label={PORTAL_LABELS[r.portal]} loginId={x.login?.loginId ?? null} hasPassword={!!x.login?.hasPassword} status={x.login?.status ?? null} reveal={x.reveal} /></Td>
                   <Td className="text-xs">{x.coordinator?.name ?? <span className="font-medium text-danger">Not allocated</span>}</Td>
                   {periodCol && <Td className="text-xs whitespace-nowrap">{x.period}{x.periodicity && <div className="text-muted">{x.periodicity}</div>}</Td>}
-                  {extra.map((c, k) => { const cell = x.cells[k]; return <Td key={c} className="max-w-44 text-xs"><span className={clsx(cell?.tone && CELL_TONE[cell.tone])}>{cell?.text ?? "—"}</span>{cell?.sub && <div className="text-muted">{cell.sub}</div>}</Td>; })}
-                  {stages.length > 0 && stages.map((_, k) => { const g = x.stages[k]; return <Td key={k} className="px-0.5 text-center"><StepCell taskId={x.taskId} n={k + 1} name={`${g?.name ?? ""}${g?.on ? ` (${g.on}${g.by ? `, ${g.by}` : ""})` : ""}`} state={g?.done ? "done" : "todo"} label={g?.done ? "Done" : "Not done"} cls={g?.done ? "bg-ok/80 text-white" : "bg-subtle text-muted"} mark={g?.done ? "✓" : ""} last={k + 1 === x.stageNo} tickable={x.taskOpen} /></Td>; })}
+                  {!wide && detailCells(x)}
                   {dueCol && <Td className="text-xs whitespace-nowrap">{x.internalDue && <div className="text-muted">{formatDate(x.internalDue)}</div>}{x.due ? formatDate(x.due) : "—"}</Td>}
                   {dueCol && <Td className="text-xs whitespace-nowrap">{x.late > 0 ? <Badge tone="warn">Filed {x.late} day{x.late === 1 ? "" : "s"} late</Badge> : x.daysLeft === null ? "—" : <Badge tone={daysTone(x.daysLeft)}>{daysText(x.daysLeft)}</Badge>}</Td>}
                   <Td className="text-xs">
@@ -141,6 +147,7 @@ export async function RegisterPanel({ ctx, tab, reg, sp }: { ctx: AppContext; ta
                   </Td>
                   {entries && <Td className="max-w-44 text-xs">{x.reason ?? "—"}</Td>}
                   {refCol && <Td className="text-xs whitespace-nowrap">{x.filedOn ? formatDate(x.filedOn) : "—"}{x.reference && <div className="max-w-40 truncate font-mono text-[11px] text-muted" title={x.reference}>{x.reference}</div>}</Td>}
+                  {wide && detailCells(x)}
                   <Td className="max-w-48 text-xs">{x.remark ? <span className="line-clamp-2" title={x.remark}>{x.remark}</span> : "—"}</Td>
                 </tr>
               ))}

@@ -31,7 +31,7 @@ export async function LoginsTab({ ctx, c }: { ctx: AppContext; c: C }) {
           {PORTAL_KEYS.map((p) => {
             const l = info[p];
             return (
-              <li key={p} className="flex flex-wrap items-start justify-between gap-2 rounded-lg border border-line p-3">
+              <li key={p} className="flex flex-wrap items-start justify-between gap-2 rounded-lg border border-line p-3 md:has-[form]:col-span-2">
                 <div className="min-w-0">
                   <div className="mb-1 flex flex-wrap items-center gap-1.5 text-sm font-medium">{PORTAL_LABELS[p]}{l?.status === "OK" && <Badge tone="ok">{LOGIN_STATUS.OK.label}</Badge>}</div>
                   <div className="text-xs"><LoginCell clientId={c.id} client={c.tradeName} portal={p} label={PORTAL_LABELS[p]} loginId={l?.loginId ?? null} hasPassword={!!l?.hasPassword} status={l?.status ?? null} reveal={mine} /></div>

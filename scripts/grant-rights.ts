@@ -25,7 +25,7 @@ async function main() {
     await pool.query(
       `insert into audit_logs (id, organization_id, action, entity_type, entity_id, metadata, created_at)
        values ($1, $2, 'employee.rights_updated', 'employee', $3, $4, now())`,
-      [randomUUID(), m.organization_id, m.employee_id, JSON.stringify({ rights: next, source: "client feedback, 5 Nov 2026" })],
+      [randomUUID(), m.organization_id, m.employee_id, JSON.stringify({ rights: next, source: process.env.GRANT_SOURCE ?? "client feedback" })],
     );
     console.log(`${m.name} (${m.role}): ${next.join(", ")}`);
   } finally {

@@ -64,7 +64,7 @@ async function recordAlerts(organizationId: string, today: Date): Promise<Found[
     return [{
       clientId: r.clientId, client, department: "Trust / NGO", key: `renew:${stage}:${toIsoDate(x.renewBy)}`, line: r.id,
       title: `${name} registration of ${client}: ${stage === "late" ? "renewal is overdue" : "renewal is due"}`,
-      body: `Apply by ${formatDate(x.renewBy)}, six months before it expires.`, link: "/app/trackers?reg=trust",
+      body: `Apply by ${formatDate(x.renewBy)}, six months before it expires.`, link: "/app/trackers?tab=itr&reg=trust",
     }];
   });
 }
@@ -129,7 +129,7 @@ async function advanceTaxReminders(organizationId: string, today: Date) {
   }
   for (const [who, names] of by) {
     const shown = names.slice(0, 15).join(", ");
-    const note = { type: "tracker.alert", title: `Advance tax due on ${formatDate(next.due)}: ${names.length} client${names.length === 1 ? "" : "s"}`, body: `${shown}${names.length > 15 ? ` and ${names.length - 15} more` : ""}.${who ? "" : " Nobody is allocated to these clients."}`, link: "/app/trackers?reg=advtax" };
+    const note = { type: "tracker.alert", title: `Advance tax due on ${formatDate(next.due)}: ${names.length} client${names.length === 1 ? "" : "s"}`, body: `${shown}${names.length > 15 ? ` and ${names.length - 15} more` : ""}.${who ? "" : " Nobody is allocated to these clients."}`, link: "/app/trackers?tab=itr&reg=advtax" };
     await prisma.$transaction((tx) => (who ? notifyEmployees(tx, organizationId, [who], note) : notifyRoles(tx, organizationId, ["OWNER", "ADMIN"], note)));
   }
   return by.size;
