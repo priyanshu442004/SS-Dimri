@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { after } from "next/server";
 import { prisma } from "@/lib/db";
-import { can, ROLE_LABELS } from "@/lib/permissions";
+import { can, isAttendanceOnly, ROLE_LABELS } from "@/lib/permissions";
 import { NO_EMPLOYEE } from "@/lib/ids";
 import { OPEN_STATUSES } from "@/lib/domain/task-workflow";
 import { isAwaitingApproval, requireContext } from "@/lib/session";
@@ -68,7 +68,7 @@ export default async function AppLayout({ children }: LayoutProps<"/app">) {
       orgName={ctx.organization.tradeName}
       userName={ctx.employee ? `${ctx.employee.firstName} ${ctx.employee.lastName ?? ""}`.trim() : ctx.user.name}
       roleLabel={ctx.viewOnly ? `${ROLE_LABELS[ctx.role]} (view only)` : ROLE_LABELS[ctx.role]}
-      unread={unread}
+      unread={isAttendanceOnly(ctx) ? null : unread}
       signOut={signOutAction}
     >
       <AccessWatcher initial={ctx.access.state} />

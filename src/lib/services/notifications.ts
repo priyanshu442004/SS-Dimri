@@ -1,12 +1,16 @@
 import "server-only";
 import type { Prisma } from "@/generated/prisma/client";
 import type { Role } from "@/lib/permissions";
+import { attendanceOnlyPeople } from "./attendance-only";
 import { queueExternal } from "./messaging";
 
 type Note = { type: string; title: string; body?: string; link?: string };
 
 export async function notifyUsers(tx: Prisma.TransactionClient, organizationId: string, userIds: string[], note: Note) {
-  const unique = [...new Set(userIds)];
+  if (!userIds.length) return;
+  // People who only mark attendance get no notices, in the app or by email / WhatsApp.
+  const quiet = (await attendanceOnlyPeople(organizationId)).userIds;
+  const unique = [...new Set(userIds)].filter((id) => !quiet.has(id));
   if (!unique.length) return;
   const rows = await tx.notification.createManyAndReturn({ data: unique.map((userId) => ({ organizationId, userId, ...note })), select: { id: true } });
   // Email / WhatsApp for the events the firm chose (Settings → Email & WhatsApp); sent after this is saved.

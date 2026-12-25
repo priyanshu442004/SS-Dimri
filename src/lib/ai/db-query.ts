@@ -49,6 +49,7 @@ export const MODEL_POLICY: Record<string, ModelPolicy> = {
   LeaveRequest: { cap: "attendance.view_all", scope: ORG },
   LeaveBalance: { cap: "attendance.view_all", scope: ORG },
   Holiday: { cap: "app.use", scope: ORG },
+  FixedHoliday: { cap: "app.use", scope: ORG },
   ClientVisit: { cap: "attendance.view_all", scope: ORG },
   VisitTravel: { cap: "attendance.view_all", scope: ORG, note: "Travel between clients: from Move to until Reached." },
   DailyWorker: { cap: "attendance.workers", scope: ORG },

@@ -35,7 +35,7 @@ export function RightsForm({ action, role, rights, restricted, modules, until = 
         <div className="space-y-1.5 text-sm">
           {([
             ["FULL", "Everything their role allows"],
-            ["SUPPORT", "Attendance & payroll only (peon, driver, support staff)"],
+            ["SUPPORT", "Attendance & payroll only (caretaker, driver, support staff): no timesheet, work or alerts"],
             ["CUSTOM", "Only the modules I choose"],
           ] as const).map(([v, label]) => (
             <label key={v} className="flex items-start gap-2">

@@ -1,5 +1,6 @@
 "use server";
 
+import { forgetAttendanceOnly } from "@/lib/services/attendance-only";
 import { can } from "@/lib/permissions";
 import { teamOfDepartment } from "@/lib/domain/staff-departments";
 import { revalidatePath } from "next/cache";
@@ -204,6 +205,7 @@ export async function updateRightsAction(employeeId: string, _p: ActionState, fd
       });
       await audit(tx, ctx, "employee.rights_updated", "employee", employeeId, { rights, until, moduleRestricted: restricted, modules: restricted ? modules : [], revoked });
     });
+    forgetAttendanceOnly(ctx.organization.id);
     revalidatePath(`/app/employees/${employeeId}`);
     const temp = Object.keys(until).length;
     return { ok: true, message: temp ? `Rights updated. ${temp} temporary right${temp > 1 ? "s end" : " ends"} automatically after the date given.` : "Rights updated." };

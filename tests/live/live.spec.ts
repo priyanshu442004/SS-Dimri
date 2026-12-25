@@ -289,7 +289,8 @@ test("office rules (14 Nov 2026): rules page, mark in with location, plans, requ
   await expect(page.getByLabel("Office name")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Office holidays" })).toBeVisible();
   // Tracker 14 Nov: holiday list upload, Ex-employees, several clients on a task, task correction.
-  await expect(page.getByText("Upload the holiday list")).toBeVisible();
+  await page.goto("/app/settings?tab=holidays");
+  await expect(page.getByLabel("Holiday list (Excel or CSV)")).toBeVisible();
   await page.goto("/app/rules");
   await expect(page.getByRole("heading", { name: /Office holidays \d{4}/ })).toBeVisible();
   await page.goto("/app/employees");

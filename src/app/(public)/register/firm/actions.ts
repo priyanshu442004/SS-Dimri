@@ -6,8 +6,9 @@ import { z } from "zod";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { BusinessRuleError, parseForm, safeAction, zInt, zIsoDate, zOptionalText, zRequiredText, type ActionState } from "@/lib/actions";
-import { dateOnly } from "@/lib/dates";
+import { dateOnly, isoDateInTz } from "@/lib/dates";
 import { createOrganizationDefaults } from "@/lib/domain/organization-defaults";
+import { createNationalHolidays } from "@/lib/services/holidays";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { createCredentialUser } from "@/lib/services/accounts";
 import { assertRepresentatives, peopleField, representativeRows } from "@/lib/services/client-registration";
@@ -85,6 +86,7 @@ export async function createAccount(_prev: ActionState, fd: FormData): Promise<A
         // The firm's own proprietor/partners/directors: constitution members without a client.
         if (v.people.length) await tx.constitutionMember.createMany({ data: representativeRows(org.id, null, v.people) });
         await createOrganizationDefaults(tx, org.id);
+        await createNationalHolidays(tx, org.id, isoDateInTz(new Date(), org.timezone));
         await tx.auditLog.create({
           data: { organizationId: org.id, actorUserId: user.id, action: "organization.registered", entityType: "organization", entityId: org.id },
         });

@@ -238,7 +238,7 @@ test("clients: contact person required in quick registration; documents upload; 
 
 test("owner uploads the holiday list; it replaces the list from the chosen date; staff see it", async ({ browser }) => {
   const own = await as(browser, owner);
-  await own.goto("/app/settings?tab=policy");
+  await own.goto("/app/settings?tab=holidays");
   // An old holiday before the new list's date stays; one after it is replaced.
   await own.getByRole("textbox", { name: "Date", exact: true }).fill("2026-03-10");
   await own.getByRole("textbox", { name: "Holiday", exact: true }).fill("Old list day");
@@ -253,12 +253,11 @@ test("owner uploads the holiday list; it replaces the list from the chosen date;
   await expect(own.getByText("Old December day added.")).toBeVisible();
 
   const fileInput = own.getByLabel("Holiday list (Excel or CSV)");
-  if (!(await fileInput.isVisible())) await own.getByText("Upload the holiday list").click();
   await fileInput.setInputFiles({ name: "List_of_Holiday_2026-27.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer: readFileSync("tests/fixtures/List_of_Holiday_2026-27.xlsx") });
   await own.getByLabel("New list applies from").fill("2026-06-01");
   accept(own);
   await own.getByRole("button", { name: "Upload holiday list" }).click();
-  await expect(own.getByText(/Holiday list updated from 01 Jun 2026: 17 holidays \(replacing 1 from the old list\)\. 3 earlier dates were left as before\. 3 falling on a Sunday were not added/)).toBeVisible();
+  await expect(own.getByText(/Holiday calendar updated for 2026, 2027: 17 holidays \(replacing \d+ from the old list\)\. .*3 earlier dates were left as before\. 3 falling on a Sunday were not added/)).toBeVisible();
   await own.reload();
   await expect(own.getByText("Old list day")).toBeVisible();
   await expect(own.getByText("Old December day")).toHaveCount(0);

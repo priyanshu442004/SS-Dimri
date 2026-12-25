@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db";
 import { serverEnv } from "@/lib/env";
 import { addDays, formatDate, formatTime, minutesOfDayInTz, toIsoDate, todayDateOnly } from "@/lib/dates";
 import { markOutReminderDue } from "@/lib/domain/attendance-extras";
+import { attendanceOnlyPeople } from "./attendance-only";
 import { getPolicy, sweepAutoAbsent } from "./attendance";
 import { expireTemporaryRights } from "./access-rights";
 import { sweepPlanFlags } from "./daily-plans";
@@ -39,12 +40,13 @@ export async function sweepAttendanceReminders(organizationId: string, opts: { f
   const { row } = await getPolicy(organizationId);
   const today = todayDateOnly(tz);
   const mails: Mail[] = [];
+  const quiet = [...(await attendanceOnlyPeople(organizationId)).employeeIds];
   const base = baseUrl();
 
   // 1. Still marked in after the reminder time.
   if (markOutReminderDue(new Date(), row.markOutReminderAt, tz)) {
     const open = await prisma.attendanceRecord.findMany({
-      where: { organizationId, attendanceDate: today, timeIn: { not: null }, timeOut: null, markOutReminderSentAt: null, status: { in: ["PRESENT", "HALF_DAY"] } },
+      where: { organizationId, attendanceDate: today, timeIn: { not: null }, timeOut: null, employeeId: { notIn: quiet }, markOutReminderSentAt: null, status: { in: ["PRESENT", "HALF_DAY"] } },
       take: 200,
       select: { id: true, timeIn: true, employeeId: true, employee: { select: { firstName: true } } },
     });
@@ -77,6 +79,7 @@ export async function sweepAttendanceReminders(organizationId: string, opts: { f
       timeIn: { not: null },
       timeOut: null,
       missedMarkOutNotifiedAt: null,
+      employeeId: { notIn: quiet },
       status: { in: ["PRESENT", "HALF_DAY"] },
     },
     take: 200,
@@ -145,7 +148,7 @@ async function flagLateStays(organizationId: string, tz: string) {
   const nowMin = minutesOfDayInTz(new Date(), tz);
   const policy = await getPolicy(organizationId);
   const open = await prisma.attendanceRecord.findMany({
-    where: { organizationId, attendanceDate: today, timeIn: { not: null }, timeOut: null, lateStayFlaggedAt: null, status: { in: ["PRESENT", "HALF_DAY"] } },
+    where: { organizationId, attendanceDate: today, timeIn: { not: null }, timeOut: null, employeeId: { notIn: [...(await attendanceOnlyPeople(organizationId)).employeeIds] }, lateStayFlaggedAt: null, status: { in: ["PRESENT", "HALF_DAY"] } },
     select: { id: true, employeeId: true, scheduledStart: true, scheduledEnd: true, employee: { select: { firstName: true, lastName: true, attendanceProfile: true, siteReportingTime: true, siteDayMinutes: true } } },
     take: 200,
   });
@@ -200,6 +203,8 @@ export async function sweepAllFirms() {
   let absent = 0;
   let flags = 0;
   for (const o of orgs) {
+    // Yearly fixed holidays of the coming years (25 Dec 2026), before anyone is marked absent.
+    await import("./holidays").then((m) => m.sweepFixedHolidays(o.id, o.timezone)).catch((e) => console.error("fixed holidays failed", e instanceof Error ? e.message : e));
     // Office rules: absent at the cut-off, then the morning-plan / EOD flags to Team Leads.
     absent += (await sweepAutoAbsent(o.id, o.timezone).catch((e) => (console.error("auto-absent failed", e instanceof Error ? e.message : e), { marked: 0 }))).marked;
     flags += await sweepPlanFlags(o.id, o.timezone).then((r) => r.plans + r.eods, (e) => (console.error("plan flags failed", e instanceof Error ? e.message : e), 0));

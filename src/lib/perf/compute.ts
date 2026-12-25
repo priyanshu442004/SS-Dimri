@@ -1,7 +1,7 @@
 import "server-only";
 import { prisma } from "@/lib/db";
 import { dateOnly, isoDateInTz, minutesOfDayInTz, hhmmToMinutes } from "@/lib/dates";
-import { getPolicy } from "@/lib/services/office-rules";
+import { getPolicy, noTimesheetIds } from "@/lib/services/office-rules";
 import { AI_REPORTING_EMAILS } from "@/lib/permissions";
 import { finesForMonth } from "@/lib/services/daily-plans";
 import { DIM_COLORS, type ChartWidget, type Detail, type Kpi, type Status } from "./types";
@@ -246,9 +246,12 @@ const ageBucket = (days: number, edges: [number, number]) => (days <= edges[0] ?
 // ================================================================ 1. Resource Utilisation
 
 type Util = { id: string; name: string; full: string; available: number; recorded: number; util: number | null };
+/** Caretaker, driver …: no timesheet, so they are neither "missing" one nor part of the utilisation (25 Dec 2026). */
+const noTimesheet = (s: Scope) => onceBase(s, "notimesheet", () => noTimesheetIds(s.orgId));
 /** 1.1 / 1.3 — available minutes (working days × 9 h, holidays and approved leave removed) and recorded minutes per person. */
 const utilisationIn = (s: Scope, r: Range) => once(s, `util:${r.from}:${r.to}`, async () => {
-  const [staff, holidays, leave, ts, policy] = await Promise.all([staffOf(s), holidaysOf(s), leaveOf(s), tsWide(s), policyOf(s)]);
+  const [everyone, holidays, leave, ts, policy, none] = await Promise.all([staffOf(s), holidaysOf(s), leaveOf(s), tsWide(s), policyOf(s), noTimesheet(s)]);
+  const staff = everyone.filter((e) => !none.has(e.id));
   const dayMin = policy.requiredMinutes || 540;
   const rec = new Map<string, number>();
   for (const e of ts) if (inRange(e.day, r)) rec.set(e.employeeId, (rec.get(e.employeeId) ?? 0) + e.minutes);
@@ -935,8 +938,8 @@ export async function chartDelayed(s: Scope): Promise<ChartWidget> {
 /** Present (or half) days on working days, not on full leave — the base of 4.4 and 4.6. */
 const union = (a: Range, b: Range): Range => ({ from: a.from < b.from ? a.from : b.from, to: a.to > b.to ? a.to : b.to });
 const presentDays = async (s: Scope, r: Range) => {
-  const [att, holidays, leave, staff] = await Promise.all([attendanceIn(s, union(r, wide(s))), holidaysOf(s), leaveOf(s), staffMap(s)]);
-  return att.filter((a) => inRange(a.day, r) && staff.has(a.employeeId) && (a.status === "PRESENT" || a.status === "HALF_DAY") && !offDay(a.day, holidays) && (leave.get(a.employeeId)?.get(a.day) ?? 0) < 1);
+  const [att, holidays, leave, staff, none] = await Promise.all([attendanceIn(s, union(r, wide(s))), holidaysOf(s), leaveOf(s), staffMap(s), noTimesheet(s)]);
+  return att.filter((a) => inRange(a.day, r) && staff.has(a.employeeId) && !none.has(a.employeeId) && (a.status === "PRESENT" || a.status === "HALF_DAY") && !offDay(a.day, holidays) && (leave.get(a.employeeId)?.get(a.day) ?? 0) < 1);
 };
 /** 4.4 — present days with no timesheet entry. */
 const missingIn = (s: Scope, r: Range) => once(s, `missing:${r.from}:${r.to}`, async () => {

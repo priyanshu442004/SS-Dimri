@@ -1,4 +1,4 @@
-import { can, type Capability, type Member } from "@/lib/permissions";
+import { can, isAttendanceOnly, type Capability, type Member } from "@/lib/permissions";
 import { AI_PRODUCTS } from "@/lib/ai-products";
 
 export type NavItem = { href: string; label: string; icon: string; section: string };
@@ -49,6 +49,11 @@ export function navFor(member: Member, awaitingApproval: boolean, hasEmployee: b
 
 function navItems(member: Member, awaitingApproval: boolean, hasEmployee: boolean, extra: { bills?: boolean; lead?: boolean; debtors?: boolean }): NavItem[] {
   if (awaitingApproval) return [{ href: "/app/onboarding", label: "My onboarding", icon: "id", section: "Getting started" }];
+  // Caretaker, driver: attendance (and their salary), their profile and the office rules, nothing else (25 Dec 2026).
+  if (isAttendanceOnly(member)) {
+    const own = ITEMS.filter((i) => ["/app/attendance", "/app/payroll", "/app/rules"].includes(i.href) && (!i.cap || can(member, i.cap)));
+    return [...own, { href: "/app/profile", label: "My profile", icon: "id", section: "People" }];
+  }
   // Debtors: also for anyone who follows up a client's payment. Trackers holds the utility bills: also for anyone who is Maker, Checker or Owner of a bill.
   const items = ITEMS.filter((i) => (i.href !== "/app/exceptions" || extra.lead) && (!i.cap || can(member, i.cap) || (i.href === "/app/trackers" && extra.bills) || (i.href === "/app/dues" && extra.debtors)));
   const after = items.findIndex((i) => i.href === "/app/notifications") + 1;

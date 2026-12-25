@@ -3,6 +3,7 @@ import { prisma } from "@/lib/db";
 import { addDays, dateOnly, formatDate, hhmmToMinutes, isoDateInTz, toIsoDate, todayDateOnly, zonedDateTime } from "@/lib/dates";
 import { eodRuleApplies } from "@/lib/domain/daily-plan";
 import { eodExceptions, locationExceptions, pendingPlanApprovals, type ExceptionFilters } from "./exception-reports";
+import { attendanceOnlyPeople } from "./attendance-only";
 import { notifyEmployees, notifyUsers } from "./notifications";
 import { holidaySet, leadsOf, ruleSubjects } from "./office-rules";
 
@@ -56,7 +57,8 @@ export async function sendExceptionDigest(organizationId: string, tz: string, no
   };
   for (const r of eods) if (r.kind !== "DUE") add(r.employeeId, r.employee, r.kind === "MISSED" ? "notFiled" : r.kind === "FILED_LATE" ? "late" : "afterCheckout");
   for (const r of plans) add(r.employeeId, r.employee, "plans", r.approverIds);
-  for (const r of places) add(r.employeeId, r.employee, "location");
+  const quiet = (await attendanceOnlyPeople(organizationId)).employeeIds;
+  for (const r of places) if (!quiet.has(r.employeeId)) add(r.employeeId, r.employee, "location");
 
   const admins = (await prisma.organizationMembership.findMany({ where: { organizationId, status: "ACTIVE", role: { in: ["OWNER", "ADMIN"] } }, select: { userId: true, employeeId: true } }));
   const adminEmployees = new Set(admins.map((a) => a.employeeId).filter(Boolean));

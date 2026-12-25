@@ -783,6 +783,7 @@ model Organization {
   clientVisits           ClientVisit[]
   dailyWorkers           DailyWorker[]
   holidays               Holiday[]
+  fixedHolidays          FixedHoliday[]
   attendanceRequests     AttendanceRequest[]
   dailyPlans             DailyPlan[]
   dailyWorkerDays        DailyWorkerDay[]
@@ -3386,12 +3387,34 @@ model Holiday {
   organizationId String   @map("organization_id") @db.Uuid
   holidayDate    DateTime @map("holiday_date") @db.Date
   name           String
+  /// Set when the day was filled in from a yearly fixed holiday (not from the uploaded calendar).
+  fixedHolidayId String?  @map("fixed_holiday_id") @db.Uuid
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
-  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  fixedHoliday FixedHoliday? @relation(fields: [fixedHolidayId], references: [id], onDelete: SetNull)
 
   @@unique([organizationId, holidayDate])
   @@map("holidays")
+}
+
+/// A holiday on the same date every year (26 January, 15 August …). The coming years are filled into `holidays` from it,
+/// whether or not the uploaded calendar has the date.
+model FixedHoliday {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  month          Int
+  day            Int
+  name           String   @db.VarChar(120)
+  /// Years in which the office works on this day all the same.
+  skippedYears   Int[]    @default([]) @map("skipped_years")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  holidays     Holiday[]
+
+  @@unique([organizationId, month, day])
+  @@map("fixed_holidays")
 }
 
 /// Late intimation (reason + expected arrival), permission to leave early, or overtime (task + why it

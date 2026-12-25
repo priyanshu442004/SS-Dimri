@@ -99,7 +99,8 @@ export function AppShell({
   orgName: string;
   userName: string;
   roleLabel: string;
-  unread: number;
+  /** null = no bell (someone who only marks attendance). */
+  unread: number | null;
   signOut: () => Promise<void>;
   children: ReactNode;
 }) {
@@ -119,7 +120,7 @@ export function AppShell({
     href === "/app" ? pathname === "/app" || /^\/app\/(admin|manager|senior|workspace)$/.test(pathname)
       : under(href) && !nav.some((n) => n.href !== href && n.href.length > href.length && n.href.startsWith(`${href}/`) && under(n.href));
   const sections = [...new Set(nav.map((n) => n.section))];
-  const countFor = (n: NavItem) => (n.icon === "bell" ? unread : badges[n.href] ?? 0);
+  const countFor = (n: NavItem) => (n.icon === "bell" ? unread ?? 0 : badges[n.href] ?? 0);
   const tabs = TAB_PRIORITY.map((h) => nav.find((n) => n.href === h)).filter((n): n is NavItem => !!n).slice(0, 4);
 
   const sidebar = (mini: boolean) => (
@@ -210,7 +211,7 @@ export function AppShell({
     </button>
   );
 
-  const bell = (
+  const bell = unread === null ? null : (
     <Link href="/app/notifications" className="relative grid size-10 place-items-center rounded-lg text-muted transition-colors hover:bg-subtle hover:text-ink" aria-label={`Notifications (${unread} unread)`}>
       <Bell className="size-5" aria-hidden />
       {unread > 0 && <span className="app-bump absolute right-1 top-1 grid min-w-4 place-items-center rounded-full bg-stamp-bright px-1 text-[10px] font-semibold text-white ring-2 ring-surface">{unread}</span>}

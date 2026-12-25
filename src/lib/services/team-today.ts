@@ -56,7 +56,7 @@ export async function teamToday(ctx: AppContext) {
       present++;
       const t = timesOfDay({ timeIn: r.timeIn, timeOut: null }, iso, s, policy.numbers.veryLateAfterMinutes, tz);
       if (t.lateBand === "LATE" || t.lateBand === "VERY_LATE") late++;
-      if (!r.timeOut && nowMin > s.overtimeAfter && !ot.has(e.id) && e.attendanceProfile !== "DRIVER") staying++;
+      if (!r.timeOut && nowMin > s.overtimeAfter && !ot.has(e.id) && e.attendanceProfile !== "DRIVER" && !subjects.get(e.id)?.attendanceOnly) staying++;
       if (subjects.get(e.id)?.plans && !planned.has(e.id)) noPlan++;
     } else if (cd.holiday(e.id, iso)) clientHoliday++;
     else if (r?.status === "ABSENT") absent++;

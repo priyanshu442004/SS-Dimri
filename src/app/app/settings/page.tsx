@@ -4,13 +4,15 @@ import { canDeleteFiles } from "@/lib/services/file-removal";
 import { prisma } from "@/lib/db";
 import { requireCapability } from "@/lib/session";
 import { CAPABILITIES, can, ROLE_LABELS, type Capability, type Role } from "@/lib/permissions";
-import { formatDate, formatDateTime, isoDateInTz, toIsoDate } from "@/lib/dates";
+import { formatDate, formatDateTime, toIsoDate } from "@/lib/dates";
 import { getPolicy } from "@/lib/services/attendance";
 import { Card, DetailList, humanize, Notice, PageHeader, Pagination, TabNav, Table, Td, Th } from "@/components/ui";
 import { ActionButton } from "@/components/action-button";
-import { addHolidayAction, uploadHolidaysAction, addListItemAction, removeHolidayAction, saveCertificateAction, saveLetterheadAction, saveOrganizationAction, savePolicyAction, savePreferencesAction, toggleListItemAction, uploadLeavePolicyAction } from "./actions";
-import { CertificateForm, HolidayForm, HolidayUploadForm, LeavePolicyDocForm, LetterheadForm, ListItemForm, OrganizationForm, PolicyForm, PreferencesForm } from "./forms";
+import { addListItemAction, saveCertificateAction, saveLetterheadAction, saveOrganizationAction, savePolicyAction, savePreferencesAction, toggleListItemAction, uploadLeavePolicyAction } from "./actions";
+import { CertificateForm, LeavePolicyDocForm, LetterheadForm, ListItemForm, OrganizationForm, PolicyForm, PreferencesForm } from "./forms";
 import { Settings } from "lucide-react";
+import { attendanceOnlyPeople } from "@/lib/services/attendance-only";
+import { HolidayCalendar } from "./holiday-calendar";
 import { DEFAULT_PARAMS, MESSAGE_EVENTS, parseTriggers } from "@/lib/services/messaging";
 import { saveMessagingAction, testMessageAction } from "./messaging-actions";
 import { MessagingForm, TestMessageForm } from "./messaging-forms";
@@ -21,7 +23,7 @@ import { removePlaceAction, savePlaceAction } from "../geo-actions";
 export default async function SettingsPage({ searchParams }: PageProps<"/app/settings">) {
   const ctx = await requireCapability("org.manage");
   const sp = await searchParams;
-  const tab = (["policy", "locations", "audit", "roles", "lists", "messaging"] as const).find((t) => t === sp.tab) ?? "organization";
+  const tab = (["policy", "holidays", "locations", "audit", "roles", "lists", "messaging"] as const).find((t) => t === sp.tab) ?? "organization";
   return (
     <>
       <PageHeader icon={<Settings />} title="Settings" description="Organization registration, certificate, leave & timing policy, email & WhatsApp, and audit log." />
@@ -30,6 +32,7 @@ export default async function SettingsPage({ searchParams }: PageProps<"/app/set
         tabs={[
           { key: "organization", label: "Organization", href: "/app/settings" },
           { key: "policy", label: "Leave & timing policy", href: "/app/settings?tab=policy" },
+          { key: "holidays", label: "Holidays", href: "/app/settings?tab=holidays" },
           { key: "locations", label: "Attendance locations", href: "/app/settings?tab=locations" },
           { key: "lists", label: "Lists & preferences", href: "/app/settings?tab=lists" },
           { key: "messaging", label: "Email & WhatsApp", href: "/app/settings?tab=messaging" },
@@ -38,6 +41,7 @@ export default async function SettingsPage({ searchParams }: PageProps<"/app/set
         ]}
       />
       {tab === "organization" && <OrgTab />}
+      {tab === "holidays" && <HolidayCalendar ctx={ctx} />}
       {tab === "policy" && <PolicyTab />}
       {tab === "locations" && <LocationsTab />}
       {tab === "audit" && <AuditTab />}
@@ -225,9 +229,6 @@ export default async function SettingsPage({ searchParams }: PageProps<"/app/set
 
   async function PolicyTab() {
     const { row } = await getPolicy(ctx.organization.id);
-    const year = new Date().getUTCFullYear();
-    const holidays = await prisma.holiday.findMany({ where: { organizationId: ctx.organization.id, holidayDate: { gte: new Date(Date.UTC(year - 1, 0, 1)) } }, orderBy: { holidayDate: "asc" } });
-    const upcoming = holidays.filter((h) => h.holidayDate >= new Date(Date.UTC(year, 0, 1)));
     return (
       <div className="grid gap-6 xl:grid-cols-[2fr_1fr]">
         <div className="space-y-4">
@@ -244,22 +245,7 @@ export default async function SettingsPage({ searchParams }: PageProps<"/app/set
         </div>
         <div className="space-y-6">
           <Card title="Office holidays">
-            <p className="mb-3 text-xs text-muted">Sundays are always off. Holidays are not working days: nobody is marked absent, and a holiday inside a continuous leave counts as leave (rule 10).</p>
-            <ul className="mb-4 divide-y divide-line text-sm">
-              {upcoming.map((h) => (
-                <li key={h.id} className="flex items-center justify-between gap-2 py-2">
-                  <span><span className="font-medium">{formatDate(h.holidayDate)}</span> · {h.name}</span>
-                  <ActionButton variant="ghost" action={removeHolidayAction.bind(null, h.id)} confirm={`Remove ${h.name}?`}>Remove</ActionButton>
-                </li>
-              ))}
-              {upcoming.length === 0 && <li className="py-2 text-muted">No holidays added for {year} yet.</li>}
-            </ul>
-            <details className="mb-4 rounded-lg border border-line p-3" open={upcoming.length === 0}>
-              <summary className="cursor-pointer text-sm font-medium">Upload the holiday list</summary>
-              <div className="mt-3"><HolidayUploadForm action={uploadHolidaysAction} today={isoDateInTz(new Date(), ctx.organization.timezone)} /></div>
-            </details>
-            <p className="mb-2 text-xs font-medium text-muted">Or add one holiday</p>
-            <HolidayForm action={addHolidayAction} />
+            <p className="text-sm">The holiday calendar, its Excel / CSV upload and the fixed yearly holidays are on the <Link href="/app/settings?tab=holidays" className="font-medium text-brand-700 underline">Holidays</Link> tab.</p>
           </Card>
           <RulesAcceptance updatedAt={row.updatedAt} />
         </div>
@@ -268,8 +254,9 @@ export default async function SettingsPage({ searchParams }: PageProps<"/app/set
   }
 
   async function RulesAcceptance({ updatedAt }: { updatedAt: Date }) {
+    const quiet = [...(await attendanceOnlyPeople(ctx.organization.id)).employeeIds];
     const staff = await prisma.employee.findMany({
-      where: { organizationId: ctx.organization.id, approvalStatus: "APPROVED", employmentStatus: { not: "EXITED" }, membership: { status: "ACTIVE", role: { notIn: ["OWNER", "CLIENT"] } } },
+      where: { id: { notIn: quiet }, organizationId: ctx.organization.id, approvalStatus: "APPROVED", employmentStatus: { not: "EXITED" }, membership: { status: "ACTIVE", role: { notIn: ["OWNER", "CLIENT"] } } },
       orderBy: { firstName: "asc" },
       select: { id: true, firstName: true, lastName: true, rulesAcknowledgedAt: true },
     });

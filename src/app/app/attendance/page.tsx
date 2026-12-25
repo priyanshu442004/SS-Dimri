@@ -1,5 +1,6 @@
 import { after } from "next/server";
 import { fillMissingAddresses } from "@/lib/services/geocode";
+import { HolidayCalendar } from "../settings/holiday-calendar";
 import { BirthdaysOnLanding } from "../birthdays-this-week";
 import { staffSuggestions } from "@/lib/services/suggest";
 import { SearchBox } from "@/components/suggest-input";
@@ -10,7 +11,7 @@ import { canDeleteFiles } from "@/lib/services/file-removal";
 import { lineIds, seesFirm } from "@/lib/hierarchy";
 import { clientScope } from "@/lib/services/clients";
 import { prisma } from "@/lib/db";
-import { can } from "@/lib/permissions";
+import { can, isAttendanceOnly } from "@/lib/permissions";
 import { requireCapability } from "@/lib/session";
 import { addDays, dateOnly, formatDate, formatDateTime, formatTime, hhmmToMinutes, minutesOfDayInTz, minutesToHhmm, monthRange, toIsoDate, zonedDateTime } from "@/lib/dates";
 import { DownloadButton } from "@/components/ui";
@@ -62,6 +63,7 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
   const sp = await searchParams;
   // Street addresses of recent map points still without one (tracker S.No. 194), after the page is sent.
   after(() => fillMissingAddresses(ctx.organization.id, 15).then(() => undefined, () => undefined));
+  const attendanceOnly = isAttendanceOnly(ctx);
   const viewAll = can(ctx, "attendance.view_all");
   const firmAttendance = seesFirm(ctx, "attendance.view_all");
   // Team Lead = the person others report to (or an administrator, for everyone).
@@ -75,7 +77,7 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
   const seePhotos = viewAll || can(ctx, "attendance.review_photos") || photoChecks > 0;
   const correctRight = canCorrectAttendance(ctx);
   const passCount = correctRight ? await pendingPassCount(ctx) : 0;
-  const allowed: Record<string, boolean> = { correct: correctRight, location: correctRight, team: viewAll, myteam: myTeam.length > 0, leave: true, requests: true, schedules: lead, others: markOthers, photos: seePhotos, visits: viewAll, workers: manageWorkers };
+  const allowed: Record<string, boolean> = { correct: correctRight, location: correctRight, team: viewAll, myteam: myTeam.length > 0, leave: true, holidays: true, requests: true, schedules: lead, others: markOthers, photos: seePhotos, visits: viewAll, workers: manageWorkers };
   // Team Lead portal: "My team" (only those who report to them) and "All attendance" (everyone, with the right).
   // Links to the team list from a lead who cannot see everyone open their own team.
   const requested = sp.tab === "team" && !viewAll && myTeam.length ? "myteam" : sp.tab;
@@ -92,13 +94,14 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
   return (
     <>
       <PageHeader icon={<CalendarDays />} title="Attendance" description="Mark in and out with your location, inform your Team Lead, and see how each day counts under the office rules."
-        actions={<span className="flex flex-wrap gap-4"><Link href="/app/notifications?tab=requests" className="text-sm font-medium text-brand-700 hover:underline">All requests in one place</Link><Link href="/app/rules" className="text-sm font-medium text-brand-700 hover:underline">Office rules</Link></span>} />
+        actions={<span className="flex flex-wrap gap-4">{!attendanceOnly && <Link href="/app/notifications?tab=requests" className="text-sm font-medium text-brand-700 hover:underline">All requests in one place</Link>}<Link href="/app/rules" className="text-sm font-medium text-brand-700 hover:underline">Office rules</Link></span>} />
       <TabNav
         current={tab}
         tabs={[
           { key: "mine", label: "My attendance", href: "/app/attendance" },
           { key: "requests", label: decides ? "Requests & intimations" : "Inform / request", href: "/app/attendance?tab=requests", ...(requestCount ? { count: requestCount } : {}) },
           { key: "leave", label: "Leave", href: "/app/attendance?tab=leave", ...(leaveCount ? { count: leaveCount } : {}) },
+          { key: "holidays", label: "Holidays", href: "/app/attendance?tab=holidays" },
           ...(myTeam.length ? [{ key: "myteam", label: "My team", href: "/app/attendance?tab=myteam" }] : []),
           ...(viewAll ? [{ key: "team", label: firmAttendance ? (myTeam.length ? "All attendance" : "Team attendance") : "My line (all levels)", href: "/app/attendance?tab=team" }] : []),
           ...(lead ? [{ key: "schedules", label: "Team timings", href: "/app/attendance?tab=schedules" }] : []),
@@ -113,7 +116,7 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
       {passCount > 0 && tab !== "location" && (
         <div className="mb-4"><Notice tone="warn">{passCount === 1 ? "1 person asks" : `${passCount} people ask`} to mark attendance away from the set location. <Link href="/app/attendance?tab=location" className="font-medium underline">Decide now</Link></Notice></div>
       )}
-      {tab === "mine" && <BirthdaysOnLanding ctx={ctx} page="/app/attendance" />}
+      {tab === "mine" && !attendanceOnly && <BirthdaysOnLanding ctx={ctx} page="/app/attendance" />}
       {tab === "mine" && <Mine />}
       {tab === "requests" && <Requests />}
       {tab === "others" && <OthersTab ctx={ctx} />}
@@ -123,6 +126,7 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
       {tab === "visits" && <VisitsTab ctx={ctx} sp={sp} today={today} />}
       {tab === "workers" && <WorkersTab ctx={ctx} sp={sp} today={today} />}
       {tab === "leave" && <Leave />}
+      {tab === "holidays" && <HolidayCalendar ctx={ctx} />}
       {tab === "correct" && <Correct />}
       {tab === "location" && <LocationPassesTab ctx={ctx} />}
     </>
@@ -252,7 +256,7 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
 
     return (
       <div className="space-y-6">
-        {needsRules && (
+        {needsRules && !attendanceOnly && (
           <Notice tone="info">
             Please read the <Link href="/app/rules" className="font-medium underline">Leave, Timing and Office Decorum rules</Link> and accept them. They decide how every day below is counted.
           </Notice>
@@ -382,7 +386,7 @@ export default async function AttendancePage({ searchParams }: PageProps<"/app/a
           </Card>
           <div className="space-y-4">
             {/* Client visits sit beside the day card (client, 3 Dec 2026: the space there was empty). */}
-            {(markedInOpen || visits.length > 0 || travels.length > 0) && (
+            {!attendanceOnly && (markedInOpen || visits.length > 0 || travels.length > 0) && (
             <Card title="Client visits & travel today" icon={<MapPin />} actions={travelled > 0 && <Badge tone="info">Travel {minutesToHhmm(travelled)}</Badge>}>
               {(visits.length > 0 || legs.length > 0) && (
                 <ol className="mb-4 space-y-1.5 text-sm">

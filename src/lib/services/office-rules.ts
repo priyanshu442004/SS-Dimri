@@ -1,12 +1,9 @@
 import "server-only";
-import { z } from "zod";
 import { prisma } from "@/lib/db";
-import { readTableFile, TableFileError } from "@/lib/table-file";
-import { parseHolidayRows } from "@/lib/domain/holiday-import";
-import { BusinessRuleError, zIsoDate } from "@/lib/actions";
+import { BusinessRuleError } from "@/lib/actions";
 import { dateOnly, hhmmToMinutes, toIsoDate } from "@/lib/dates";
 import { scheduleFor, type PolicyNumbers, type PolicyTimes, type ScheduleOwner } from "@/lib/domain/attendance-policy";
-import { can, canUseModule, type ModuleKey, type Role } from "@/lib/permissions";
+import { can, canUseModule, isAttendanceOnly, type ModuleKey, type Role } from "@/lib/permissions";
 import type { AppContext } from "@/lib/session";
 import { audit } from "./audit";
 
@@ -68,59 +65,6 @@ export async function holidaySet(organizationId: string, from: Date, to: Date): 
 
 export const isOffDay = (iso: string, holidays: ReadonlySet<string>) => dateOnly(iso).getUTCDay() === 0 || holidays.has(iso);
 
-export const holidaySchema = z.object({ holidayDate: zIsoDate, name: z.string({ error: "Name the holiday" }).trim().min(2, "Name the holiday").max(120) });
-
-export async function addHoliday(ctx: AppContext, v: z.infer<typeof holidaySchema>) {
-  const day = dateOnly(v.holidayDate);
-  if (day.getUTCDay() === 0) throw new BusinessRuleError("Sundays are always off; add only office holidays on other days.");
-  const existing = await prisma.holiday.findUnique({ where: { organizationId_holidayDate: { organizationId: ctx.organization.id, holidayDate: day } } });
-  if (existing) throw new BusinessRuleError(`${v.holidayDate} is already a holiday (${existing.name}).`);
-  await prisma.$transaction(async (tx) => {
-    const h = await tx.holiday.create({ data: { organizationId: ctx.organization.id, holidayDate: day, name: v.name } });
-    await audit(tx, ctx, "holiday.added", "holiday", h.id);
-  });
-}
-
-export async function removeHoliday(ctx: AppContext, id: string) {
-  const h = await prisma.holiday.findFirst({ where: { id, organizationId: ctx.organization.id } });
-  if (!h) throw new BusinessRuleError("Holiday not found.");
-  await prisma.$transaction(async (tx) => {
-    await tx.holiday.delete({ where: { id } });
-    await audit(tx, ctx, "holiday.removed", "holiday", id);
-  });
-  return h.name;
-}
-
-/**
- * Replace the holiday list from an uploaded Excel / CSV (the firm's "List of Holiday" file).
- * Holidays before `effectiveFrom` are left as they were, so past attendance and payroll keep the
- * calendar they were worked out with; from that date on, the uploaded list is the calendar.
- */
-export async function importHolidays(ctx: AppContext, file: File, effectiveFrom: string) {
-  let rows;
-  try {
-    rows = await readTableFile(file, { preferSheet: /erp ?import/i, what: "holiday" });
-  } catch (e) {
-    if (e instanceof TableFileError) throw new BusinessRuleError(e.message);
-    throw e;
-  }
-  const parsed = parseHolidayRows(rows);
-  if (parsed.errors.length) {
-    const shown = parsed.errors.slice(0, 5).map((e) => `Row ${e.row}: ${e.message}`).join(" ");
-    throw new BusinessRuleError(`Nothing was changed. ${shown}${parsed.errors.length > 5 ? ` …and ${parsed.errors.length - 5} more.` : ""}`);
-  }
-  const from = dateOnly(effectiveFrom);
-  const apply = parsed.holidays.filter((h) => h.date >= effectiveFrom);
-  const before = parsed.holidays.length - apply.length;
-  const result = await prisma.$transaction(async (tx) => {
-    const removed = await tx.holiday.deleteMany({ where: { organizationId: ctx.organization.id, holidayDate: { gte: from } } });
-    await tx.holiday.createMany({ data: apply.map((h) => ({ organizationId: ctx.organization.id, holidayDate: dateOnly(h.date), name: h.name })) });
-    await audit(tx, ctx, "holiday.list_uploaded", "organization", ctx.organization.id, { effectiveFrom, added: apply.length, replaced: removed.count, fileName: file.name.slice(0, 120) });
-    return { removed: removed.count };
-  });
-  return { added: apply.length, replaced: result.removed, before, sundays: parsed.sundays.filter((h) => h.date >= effectiveFrom).length };
-}
-
 // ---------------------------------------------------------------- team leads
 
 /**
@@ -171,7 +115,7 @@ export async function leadScopeIds(ctx: AppContext): Promise<string[] | "ALL"> {
 
 // ---------------------------------------------------------------- whom the rules apply to
 
-export type Subject = { employeeId: string; userId: string; role: Role; plans: boolean };
+export type Subject = { employeeId: string; userId: string; role: Role; plans: boolean; /** Marks attendance and nothing else: no alert goes to them or about them. */ attendanceOnly: boolean };
 
 /**
  * Staff the daily rules apply to. The owner is left out (nobody marks the owner absent or fines
@@ -188,6 +132,7 @@ export async function ruleSubjects(organizationId: string): Promise<Map<string, 
     userId: m.userId,
     role: m.role as Role,
     plans: canUseModule({ role: m.role as Role, moduleRestricted: m.moduleRestricted, allowedModules: m.allowedModules }, "timesheet" as ModuleKey),
+    attendanceOnly: isAttendanceOnly({ role: m.role as Role, moduleRestricted: m.moduleRestricted, allowedModules: m.allowedModules }),
   }]));
 }
 

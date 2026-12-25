@@ -302,8 +302,19 @@ export function canUseModule(member: Member, module: ModuleKey): boolean {
   return (member.allowedModules ?? []).includes(module);
 }
 
+/**
+ * Someone who only marks attendance (caretaker, driver): module access of attendance, with or without payroll. The
+ * ERP sends them no notices and raises no alerts about them to others (client, 25 Dec 2026).
+ */
+export function isAttendanceOnly(member: Pick<Member, "role" | "moduleRestricted" | "allowedModules">): boolean {
+  if (!member.moduleRestricted || isUnrestrictable(member.role) || member.role === "CLIENT") return false;
+  const mods = member.allowedModules ?? [];
+  return mods.includes("attendance") && mods.every((m) => (SUPPORT_STAFF_MODULES as readonly string[]).includes(m));
+}
+
 export function can(who: Role | Member, capability: Capability): boolean {
   const member: Member = typeof who === "string" ? { role: who } : who;
+  if (capability.startsWith("careers.") && isAttendanceOnly(member)) return false;
   if (member.viewOnly && VIEW_ONLY_DENIED.includes(capability)) return false;
   if (capability === "assistant.chat") return member.role === "OWNER" || member.role === "ADMIN" || (member.role !== "CLIENT" && AI_REPORTING_EMAILS.includes(member.user?.email?.toLowerCase() ?? ""));
   if (capability === "assistant.use" && !AI_REPORTING_EMAILS.includes(member.user?.email?.toLowerCase() ?? "")) return false;

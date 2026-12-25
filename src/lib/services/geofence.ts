@@ -2,7 +2,7 @@ import "server-only";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { BusinessRuleError, zOptionalText } from "@/lib/actions";
-import { can } from "@/lib/permissions";
+import { can, isAttendanceOnly } from "@/lib/permissions";
 import type { AppContext } from "@/lib/session";
 import { checkFence, distanceText, isGeofenceMode, outsideMessage, parseCoordinates, type GeofenceMode, type Place, type Point } from "@/lib/domain/geofence";
 import { revalidatePath } from "next/cache";
@@ -76,6 +76,7 @@ export async function checkMark(ctx: AppContext, target: Target, at: Point | nul
  */
 async function flagOutOfRange(ctx: AppContext, what: string, r: FenceResult) {
   const me = ctx.employee!;
+  if (isAttendanceOnly(ctx)) return;
   const leads = (await leadsOf([me.id])).get(me.id) ?? [];
   const name = `${me.firstName} ${me.lastName ?? ""}`.trim();
   const note = {

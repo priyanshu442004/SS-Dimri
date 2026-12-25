@@ -10,6 +10,8 @@ export type HolidayParse = {
   holidays: HolidayRow[];
   /** Rows on a Sunday: Sundays are always off, so they are not stored. */
   sundays: HolidayRow[];
+  /** Rows whose type says the office works that day: listed in the calendar, but not given as a holiday. */
+  working: HolidayRow[];
   errors: { row: number; message: string }[];
 };
 
@@ -30,14 +32,14 @@ export function parseHolidayDate(raw: string): string | null {
 
 function findColumns(cells: string[]) {
   const h = cells.map(norm);
-  const date = h.findIndex((x) => x === "date" || x === "day & date" || x === "holiday date" || x === "date of holiday");
-  const name = h.findIndex((x) => x === "holiday name" || x === "holidays" || x === "holiday" || x === "name" || x === "occasion");
+  const date = h.findIndex((x) => x === "date" || x === "day & date" || x === "holiday date" || x === "date of holiday" || x === "leave date");
+  const name = h.findIndex((x) => x === "holiday name" || x === "holidays" || x === "holiday" || x === "name" || x === "occasion" || x === "festival" || x === "leave" || x === "leave name" || x === "particulars" || x === "description");
   const type = h.findIndex((x) => x === "holiday type" || x === "type");
   return date >= 0 && name >= 0 ? { date, name, type } : null;
 }
 
 export function parseHolidayRows(rows: { n: number; cells: string[] }[]): HolidayParse {
-  const out: HolidayParse = { holidays: [], sundays: [], errors: [] };
+  const out: HolidayParse = { holidays: [], sundays: [], working: [], errors: [] };
   const headerAt = rows.findIndex((r) => findColumns(r.cells));
   if (headerAt < 0) {
     out.errors.push({ row: rows[0]?.n ?? 1, message: "No heading row with “Date” and “Holiday Name” was found. Use the “ERP Import” sheet layout: Date | Holiday Name | Day | Year | Holiday Type | Remark." });
@@ -55,6 +57,7 @@ export function parseHolidayRows(rows: { n: number; cells: string[] }[]): Holida
     if (!date) { out.errors.push({ row: r.n, message: `“${rawDate || "(blank)"}” is not a date. Use DD-MM-YYYY.` }); continue; }
     if (!name) { out.errors.push({ row: r.n, message: "The holiday name is blank." }); continue; }
     const type = col.type >= 0 ? norm(r.cells[col.type] ?? "") : "";
+    if (/\bworking\b|\boffice open\b|\bnot (a )?holiday\b/.test(type) && !/\bnon working\b/.test(type)) { out.working.push({ date, name: name.slice(0, 120) }); continue; }
     if (type.includes("half")) { out.errors.push({ row: r.n, message: `${name}: half-day holidays are not supported. Make it a full day, or leave it out.` }); continue; }
     byDate.set(date, [...(byDate.get(date) ?? []), name.slice(0, 120)]);
   }
@@ -63,6 +66,6 @@ export function parseHolidayRows(rows: { n: number; cells: string[] }[]): Holida
     const row = { date, name: [...new Set(names)].join(" / ").slice(0, 120) };
     (new Date(`${date}T00:00:00Z`).getUTCDay() === 0 ? out.sundays : out.holidays).push(row);
   }
-  if (!out.holidays.length && !out.sundays.length && !out.errors.length) out.errors.push({ row: rows[headerAt].n, message: "No holidays were found under the heading row." });
+  if (!out.holidays.length && !out.sundays.length && !out.working.length && !out.errors.length) out.errors.push({ row: rows[headerAt].n, message: "No holidays were found under the heading row." });
   return out;
 }

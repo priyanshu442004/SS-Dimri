@@ -564,11 +564,13 @@ export async function sweepAutoAbsent(organizationId: string, tz: string) {
       if ((err as { code?: string }).code !== "P2002") throw err; // marked in at the same moment
     }
   }
-  if (!marked.length) return { marked: 0 };
+  // Attendance-only people (caretaker, driver) are marked, but nobody is alerted.
+  const tell = marked.filter((e) => !subjects.get(e.id)?.attendanceOnly);
+  if (!tell.length) return { marked: marked.length };
   // Tell each person, and each Team Lead (or the administrators) who in their team is absent.
-  const leads = await immediateSeniors(organizationId, marked.map((e) => e.id));
+  const leads = await immediateSeniors(organizationId, tell.map((e) => e.id));
   await prisma.$transaction(async (tx) => {
-    for (const e of marked) {
+    for (const e of tell) {
       await notifyEmployees(tx, organizationId, [e.id], {
         type: "attendance.auto_absent",
         title: "You were marked Absent today",
@@ -578,7 +580,7 @@ export async function sweepAutoAbsent(organizationId: string, tz: string) {
     }
     const byLead = new Map<string, string[]>();
     const noLead: string[] = [];
-    for (const e of marked) {
+    for (const e of tell) {
       const name = `${e.firstName} ${e.lastName ?? ""}`.trim();
       const l = leads.get(e.id);
       if (l?.length) for (const m of l) byLead.set(m, [...(byLead.get(m) ?? []), name]);

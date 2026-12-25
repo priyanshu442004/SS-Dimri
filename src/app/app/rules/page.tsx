@@ -52,7 +52,7 @@ export default async function RulesPage() {
             </ul>
           </Card>
         ))}
-        <Card title={`Office holidays ${c.year}`} actions={can(ctx, "org.manage") && !ctx.viewOnly && <Link href="/app/settings?tab=policy" className="text-xs font-medium text-brand-700 hover:underline">Update the list</Link>}>
+        <Card title={`Office holidays ${c.year}`} actions={can(ctx, "org.manage") && !ctx.viewOnly && <Link href="/app/settings?tab=holidays" className="text-xs font-medium text-brand-700 hover:underline">Update the list</Link>}>
           {c.holidays.length === 0 ? <p className="text-sm text-muted">No office holidays have been set for {c.year} yet. Sundays are always off.</p> : (
             <ul className="divide-y divide-line text-sm">
               {c.holidays.map((h) => (

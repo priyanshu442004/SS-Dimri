@@ -167,11 +167,11 @@ export function HolidayUploadForm({ action, today }: { action: Act; today: strin
       <div>
         <label htmlFor={id} className="mb-1 block text-sm font-medium">Holiday list (Excel or CSV)</label>
         <input id={id} name="file" type="file" required accept={TABLE_FILE_ACCEPT} className="block w-full text-sm file:mr-3 file:rounded-md file:border file:border-line file:bg-surface file:px-3 file:py-1.5 file:text-sm" />
-        <p className="mt-1 text-xs text-muted">Same layout as the firm&apos;s List of Holiday file, sheet “ERP Import”: Date | Holiday Name | Day | Year | Holiday Type | Remark.</p>
+        <p className="mt-1 text-xs text-muted">Columns: Date | Holiday Name | Day | Year | Holiday Type | Remark (only Date and Holiday Name are needed). Holiday Type “Working” = the office is open on that festival.</p>
       </div>
       <TextField label="New list applies from" name="effectiveFrom" type="date" required defaultValue={today}
-        hint="From this date the uploaded list replaces the holidays here. Earlier dates keep the old list, so past attendance and salary do not change." />
-      <SubmitButton variant="secondary" confirm="Replace the holidays from this date with the uploaded list?">Upload holiday list</SubmitButton>
+        hint="The file replaces the holidays of the years in it, from this date on. Earlier dates and other years stay, so past attendance and salary do not change." />
+      <SubmitButton variant="secondary" confirm="Replace the holidays of the years in this file (from this date on)? Fixed yearly holidays stay.">Upload holiday list</SubmitButton>
     </ActionForm>
   );
 }
@@ -184,6 +184,7 @@ export function HolidayForm({ action }: { action: Act }) {
         <div className="min-w-0 flex-1"><TextField label="Holiday" name="name" required placeholder="e.g. Diwali" /></div>
         <SubmitButton variant="secondary">Add</SubmitButton>
       </div>
+      <label className="flex items-start gap-2 text-sm"><input type="checkbox" name="everyYear" className="mt-0.5 accent-brand-700" /> <span>Every year on this date <span className="text-xs text-muted">(carries forward by itself, e.g. 26 January, 25 December)</span></span></label>
     </ActionForm>
   );
 }
