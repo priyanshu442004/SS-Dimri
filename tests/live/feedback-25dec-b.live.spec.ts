@@ -1,5 +1,5 @@
 import { execSync } from "node:child_process";
-import { mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { Pool } from "@neondatabase/serverless";
 import { loadEnvConfig } from "@next/env";
@@ -25,16 +25,22 @@ const pages: Record<string, Page> = {};
 const problems: string[] = [];
 
 async function signedIn(browser: Browser, who: string, email: string) {
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const state = `test-results/auth/${run}-${who}.json`; // sign-ins are limited to 5 a minute
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, ...(existsSync(state) ? { storageState: state } : {}) });
   const page = await context.newPage();
   page.on("pageerror", (e) => problems.push(`${who} pageerror: ${e.message}`));
   page.on("response", (r) => { if (r.status() >= 500) problems.push(`${who} ${r.status()} ${r.url()}`); });
   page.on("dialog", (d) => void d.accept());
+  if (existsSync(state)) {
+    await page.goto("/app");
+    if (!page.url().includes("/login")) return page;
+  }
   await page.goto("/login");
   await page.getByLabel("Login ID or email").fill(email);
   await page.locator("#password").fill(owner.password);
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.waitForURL((u) => !u.pathname.startsWith("/login"), { timeout: 40_000 });
+  await context.storageState({ path: state });
   return page;
 }
 const sweep = () => execSync(process.env.LIVE_SWEEP!, { timeout: 100_000 });
@@ -117,8 +123,9 @@ test("staff see the calendar but cannot change it", async () => {
 test("the driver sees attendance only", async () => {
   const p = pages.ram;
   await p.goto("/app/attendance");
-  await expect(p.getByText("Mark in", { exact: true }).first()).toBeVisible();
-  const menu = await p.locator("nav a[href^='/app']").evaluateAll((els) => [...new Set(els.map((e) => e.getAttribute("href")))]);
+  await expect(p.getByRole("link", { name: "My attendance" })).toBeVisible();
+  // Without the breadcrumb's Home and the tabs of the page.
+  const menu = await p.locator("nav a[href^='/app']").evaluateAll((els) => [...new Set(els.map((e) => e.getAttribute("href")!))].filter((h) => h !== "/app" && !h.includes("?")));
   expect(menu.sort()).toEqual(["/app/attendance", "/app/payroll", "/app/profile", "/app/rules"]);
   await expect(p.getByRole("link", { name: /^Notifications/ })).toHaveCount(0);
   await expect(p.getByText("Please read the")).toHaveCount(0);
