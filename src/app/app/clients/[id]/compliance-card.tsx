@@ -31,7 +31,7 @@ export async function ClientCompliances({ clientId, organizationId, edit, gstReg
       where: { clientId, complianceItemId: { not: null } },
       orderBy: { dueDate: "desc" },
       take: 400,
-      select: { id: true, complianceItemId: true, periodLabel: true, dueDate: true, internalDueDate: true, actionTaken: true, reminderLeadDays: true, taskId: true, task: { select: { status: true, workflowCode: true, stageNo: true } } },
+      select: { id: true, complianceItemId: true, periodLabel: true, dueDate: true, internalDueDate: true, actionTaken: true, filedOn: true, filingReference: true, reminderLeadDays: true, taskId: true, task: { select: { status: true, workflowCode: true, stageNo: true } } },
     }),
   ]);
   const latest = new Map<string, (typeof entries)[number]>();
@@ -78,7 +78,7 @@ export async function ClientCompliances({ clientId, organizationId, edit, gstReg
                         {e && st && (
                           <span className="flex items-center gap-1.5">
                             <span className="text-muted">{e.periodLabel ?? formatDate(e.dueDate)}:</span>
-                            <Badge tone={st === "COMPLETED" ? "ok" : st === "OVERDUE" ? "danger" : st === "DUE_THIS_WEEK" ? "warn" : "info"}>{COMPLIANCE_STATUS_LABELS[st]}</Badge>
+                            <Badge tone={st === "COMPLETED" ? "ok" : st === "OVERDUE" ? "danger" : st === "DUE_THIS_WEEK" ? "warn" : "info"}>{st === "COMPLETED" && !e.actionTaken ? "Filed, task still open" : COMPLIANCE_STATUS_LABELS[st]}</Badge>
                             {step && st !== "COMPLETED" && <span className="text-muted">{step.stageNo ? `step ${step.stageNo}/${step.total}` : "not started"}</span>}
                             {e.taskId && <Link href={`/app/tasks/${e.taskId}`} className="font-medium text-brand-700 hover:underline">Task</Link>}
                           </span>

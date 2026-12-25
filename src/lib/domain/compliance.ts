@@ -20,20 +20,28 @@ export function daysRemaining(dueDate: Date, today: Date) {
 }
 
 /**
+ * Done for the due date: finished, or filed with its reference (ARN, ack. no. …) and date. The task of a filed return
+ * stays open until the checker approves it, but the return itself is no longer overdue.
+ */
+export const isDone = (e: { actionTaken: boolean; filedOn?: Date | null; filingReference?: string | null }) => e.actionTaken || !!(e.filedOn && e.filingReference);
+/** The same as a database filter: filings still to be done. */
+export const NOT_DONE = { actionTaken: false, NOT: { filedOn: { not: null }, filingReference: { not: null } } };
+
+/**
  * Rows created by the compliance rules carry the firm's internal due date (statutory − 2 days): they are
  * overdue (red) once it has passed, and escalated to the final reviewer once the statutory date has passed.
  * Rows added by hand have only the statutory date.
  */
-export function complianceStatus(e: { dueDate: Date; internalDueDate?: Date | null; actionTaken: boolean; reminderLeadDays: number }, today: Date): ComplianceStatus {
-  if (e.actionTaken) return "COMPLETED";
+export function complianceStatus(e: { dueDate: Date; internalDueDate?: Date | null; actionTaken: boolean; filedOn?: Date | null; filingReference?: string | null; reminderLeadDays: number }, today: Date): ComplianceStatus {
+  if (isDone(e)) return "COMPLETED";
   const d = daysRemaining(e.internalDueDate ?? e.dueDate, today);
   if (d < 0) return "OVERDUE";
   if (d <= ESCALATION_DAYS) return "DUE_THIS_WEEK";
   return d <= e.reminderLeadDays ? "UPCOMING" : "OK";
 }
 
-export function isEscalated(e: { dueDate: Date; internalDueDate?: Date | null; actionTaken: boolean }, today: Date) {
-  if (e.actionTaken) return false;
+export function isEscalated(e: { dueDate: Date; internalDueDate?: Date | null; actionTaken: boolean; filedOn?: Date | null; filingReference?: string | null }, today: Date) {
+  if (isDone(e)) return false;
   return e.internalDueDate ? daysRemaining(e.dueDate, today) < 0 : daysRemaining(e.dueDate, today) <= ESCALATION_DAYS;
 }
 

@@ -6,7 +6,7 @@ import { prisma } from "@/lib/db";
 import { can } from "@/lib/permissions";
 import { requireCapability } from "@/lib/session";
 import { formatDate, todayDateOnly, toIsoDate } from "@/lib/dates";
-import { COMPLIANCE_STATUS_LABELS, complianceStatus, daysRemaining, isEscalated, type ComplianceStatus } from "@/lib/domain/compliance";
+import { COMPLIANCE_STATUS_LABELS, complianceStatus, daysRemaining, isDone, isEscalated, type ComplianceStatus } from "@/lib/domain/compliance";
 import { complianceScope } from "@/lib/services/compliance";
 import { clientScope } from "@/lib/services/clients";
 import { holidaySet, itemsOf, loadRules } from "@/lib/services/compliance-rules";
@@ -201,7 +201,7 @@ export default async function CompliancesPage({ searchParams }: PageProps<"/app/
                   <Td className="text-xs">{e.frequency ?? "—"}</Td>
                   <Td className="text-xs">{e.responsible ? `${e.responsible.firstName} ${e.responsible.lastName ?? ""}`.trim() : "—"}</Td>
                   <Td className="text-xs">{e.reminderLeadDays}</Td>
-                  <Td className={clsx("text-xs", !e.actionTaken && left < 0 && "font-medium text-danger")}>{e.actionTaken ? "—" : left}</Td>
+                  <Td className={clsx("text-xs", !isDone(e) && left < 0 && "font-medium text-danger")}>{isDone(e) ? "—" : left}</Td>
                   <Td><Badge tone={STATUS_TONE[s]}>{COMPLIANCE_STATUS_LABELS[s]}</Badge></Td>
                   <Td className="text-xs"><TaskCell task={e.task} done={e.actionTaken} /></Td>
                   <Td className="text-xs">{e.actionTaken ? "Yes" : "No"}</Td>

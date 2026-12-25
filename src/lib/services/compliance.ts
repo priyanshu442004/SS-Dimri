@@ -5,7 +5,7 @@ import { prisma } from "@/lib/db";
 import { BusinessRuleError, zCheckbox, zIsoDate, zOptionalText } from "@/lib/actions";
 import { addDays, dateOnly, formatDate, todayDateOnly } from "@/lib/dates";
 import { itemsOf } from "./compliance-rules";
-import { COMPLIANCE_FREQUENCIES, complianceStatus, daysRemaining, ESCALATION_DAYS, nextDueDate } from "@/lib/domain/compliance";
+import { COMPLIANCE_FREQUENCIES, complianceStatus, daysRemaining, ESCALATION_DAYS, nextDueDate, NOT_DONE } from "@/lib/domain/compliance";
 import { can } from "@/lib/permissions";
 import type { AppContext } from "@/lib/session";
 import { inLine, seesFirm } from "@/lib/hierarchy";
@@ -216,7 +216,7 @@ export async function deliverComplianceNotices(organizationId: string) {
   const today = todayDateOnly(org.timezone);
   const horizon = addDays(today, 370);
   const open = await prisma.complianceEntry.findMany({
-    where: { organizationId, actionTaken: false, dueDate: { lte: horizon }, OR: [{ reminderSentAt: null }, { escalatedAt: null }], NOT: { task: { status: "CANCELLED" } } },
+    where: { organizationId, AND: [NOT_DONE], dueDate: { lte: horizon }, OR: [{ reminderSentAt: null }, { escalatedAt: null }], NOT: { task: { status: "CANCELLED" } } },
     // Most pressing first, so a long list of later rows never holds back today's reminders.
     orderBy: [{ internalDueDate: { sort: "asc", nulls: "last" } }, { dueDate: "asc" }],
     take: 300,

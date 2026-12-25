@@ -366,6 +366,7 @@ test("reports, settings, rules, GST year on the client page and phones (212, 227
   await expect(p.getByText(/every request goes to one senior/)).toBeVisible();
   await p.goto(`/app/clients/${clientId}`);
   await expect(p.getByText(/GST returns of the year/)).toBeVisible();
+  await expect(p.getByText("Filed, task still open")).toBeVisible();
   await expect(p.getByRole("link", { name: "Filed" }).first()).toBeVisible();
   await shot(p, "client-overview");
   await pages.owner.goto(`/app/clients/${looseId}`);

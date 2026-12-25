@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { todayDateOnly } from "@/lib/dates";
-import { COMPLIANCE_STATUS_LABELS, complianceStatus, daysRemaining, isEscalated } from "@/lib/domain/compliance";
+import { COMPLIANCE_STATUS_LABELS, complianceStatus, daysRemaining, isDone, isEscalated } from "@/lib/domain/compliance";
 import { can } from "@/lib/permissions";
 import { complianceScope } from "@/lib/services/compliance";
 import { getContext } from "@/lib/session";
@@ -41,7 +41,7 @@ export async function GET(request: Request) {
       e.frequency ?? "",
       e.responsible ? `${e.responsible.firstName} ${e.responsible.lastName ?? ""}`.trim() : "",
       e.reminderLeadDays,
-      e.actionTaken ? null : daysRemaining(e.dueDate, today),
+      isDone(e) ? null : daysRemaining(e.dueDate, today),
       COMPLIANCE_STATUS_LABELS[complianceStatus(e, today)],
       e.actionTaken ? "Y" : "N",
       e.actionTakenOn,

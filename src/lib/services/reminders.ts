@@ -5,7 +5,7 @@ import { clientNameWhere } from "./text-search";
 import { prisma } from "@/lib/db";
 import { BusinessRuleError, zCheckbox, zIsoDate, zOptionalText } from "@/lib/actions";
 import { addDays, dateOnly, formatDate, hhmmToMinutes, todayDateOnly, toIsoDate, zonedDateTime } from "@/lib/dates";
-import { daysRemaining } from "@/lib/domain/compliance";
+import { daysRemaining, NOT_DONE } from "@/lib/domain/compliance";
 import { previousWorkingDay } from "@/lib/domain/compliance-schedule";
 import { resolveComplianceTeam } from "@/lib/domain/compliance-team";
 import { can } from "@/lib/permissions";
@@ -57,7 +57,7 @@ export async function dueDateReport(ctx: AppContext, f: ReminderFilters) {
   const until = addDays(today, f.days);
   const [entries, notices] = await Promise.all([
     prisma.complianceEntry.findMany({
-      where: { AND: [complianceScope(ctx), { actionTaken: false, dueDate: { lte: until } }, f.dept ? { department: f.dept } : {}, f.q ? { client: await clientNameWhere(ctx.organization.id, f.q) } : {}] },
+      where: { AND: [complianceScope(ctx), NOT_DONE, { dueDate: { lte: until } }, f.dept ? { department: f.dept } : {}, f.q ? { client: await clientNameWhere(ctx.organization.id, f.q) } : {}] },
       orderBy: { dueDate: "asc" },
       take: 2000,
       select: { id: true, dueDate: true, complianceType: true, department: true, clientId: true, client: { select: { tradeName: true } }, responsible: { select: { firstName: true, lastName: true } } },
@@ -81,7 +81,7 @@ export async function pendingComplianceReport(ctx: AppContext, f: ReminderFilter
   const today = todayDateOnly(ctx.organization.timezone);
   const until = addDays(today, f.days);
   const entries = await prisma.complianceEntry.findMany({
-    where: { AND: [complianceScope(ctx), { actionTaken: false, dueDate: { lte: until } }, f.dept ? { department: f.dept } : {}, f.q ? { client: await clientNameWhere(ctx.organization.id, f.q) } : {}] },
+    where: { AND: [complianceScope(ctx), NOT_DONE, { dueDate: { lte: until } }, f.dept ? { department: f.dept } : {}, f.q ? { client: await clientNameWhere(ctx.organization.id, f.q) } : {}] },
     orderBy: { dueDate: "asc" },
     take: 5000,
     select: { id: true, dueDate: true, complianceType: true, department: true, clientId: true, client: { select: { tradeName: true, clientCode: true } }, responsible: { select: { firstName: true, lastName: true } } },

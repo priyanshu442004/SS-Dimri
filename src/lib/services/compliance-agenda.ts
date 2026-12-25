@@ -7,6 +7,7 @@ import { automaticWithoutDate, planOccurrences } from "@/lib/domain/compliance-s
 import { stageProgress } from "@/lib/domain/compliance-workflows";
 import type { AppContext } from "@/lib/session";
 import { clientScope } from "./clients";
+import { isDone, NOT_DONE } from "@/lib/domain/compliance";
 import { complianceScope, noticeScope } from "./compliance";
 import { extensionMap, holidaySet, loadRules, stateCodeOf } from "./compliance-rules";
 
@@ -66,7 +67,7 @@ async function clientWhere(ctx: AppContext, f: AgendaFilters): Promise<Prisma.Cl
 
 const entrySelect = {
   id: true, clientId: true, complianceItemId: true, complianceType: true, department: true, periodKey: true, periodLabel: true, dueDate: true, internalDueDate: true, taskDate: true,
-  actionTaken: true, taskId: true, unallocated: true, registrationNumber: true,
+  actionTaken: true, filedOn: true, filingReference: true, taskId: true, unallocated: true, registrationNumber: true,
   client: { select: { tradeName: true } }, responsible: { select: { firstName: true, lastName: true } },
   item: { select: { name: true, form: true, isFirmOnly: true } }, task: { select: { workflowCode: true, stageNo: true } },
 } satisfies Prisma.ComplianceEntrySelect;
@@ -80,7 +81,7 @@ type NoticeRow = Prisma.ClientNoticeGetPayload<{ select: typeof noticeSelect }>;
 
 function entryItem(e: EntryRow, today: Date): AgendaItem {
   const internal = e.internalDueDate ?? e.dueDate;
-  const status: AgendaStatus = e.actionTaken ? "done" : internal < today ? "overdue" : "open";
+  const status: AgendaStatus = isDone(e) ? "done" : internal < today ? "overdue" : "open";
   const utility = !e.clientId && (!!e.item?.isFirmOnly || e.department === "Office");
   const step = e.task ? stageProgress(e.task.workflowCode, e.task.stageNo) : null;
   return {
@@ -207,7 +208,7 @@ export async function agendaOverdue(ctx: AppContext, f: AgendaFilters = {}): Pro
     prisma.complianceEntry.findMany({
       where: {
         AND: [
-          complianceScope(ctx), { actionTaken: false },
+          complianceScope(ctx), NOT_DONE,
           { OR: [{ internalDueDate: { lt: today } }, { internalDueDate: null, dueDate: { lt: today } }] },
           f.department ? { department: f.department } : {}, f.itemId ? { complianceItemId: f.itemId } : {},
           f.clientId || f.q ? { client: await clientWhere(ctx, f) } : {},

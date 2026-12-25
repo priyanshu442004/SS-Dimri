@@ -217,5 +217,10 @@ describe("final reviewer (HOD) on a compliance task", () => {
     expect(isEscalated(e, today)).toBe(false);
     expect(isEscalated(e, fromIso("2026-12-21"))).toBe(true);
     expect(complianceStatus({ ...e, actionTaken: true }, today)).toBe("COMPLETED");
+    // Filed with its ARN: not overdue and not escalated, though the task still waits for the checker. An ARN without a date is not enough.
+    const filed = { ...e, filingReference: "AA1", filedOn: today };
+    expect(complianceStatus(filed, today)).toBe("COMPLETED");
+    expect(isEscalated(filed, fromIso("2026-12-21"))).toBe(false);
+    expect(complianceStatus({ ...filed, filedOn: null }, today)).toBe("OVERDUE");
   });
 });
