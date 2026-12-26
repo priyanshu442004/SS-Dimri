@@ -72,10 +72,17 @@ export async function saveClientDetailsAction(clientId: string, _p: ActionState,
   if (!parsed.success) return parsed.state;
   return safeAction(async () => {
     const ctx = await actionContext("clients.edit");
-    const tasks = await saveClientDetails(ctx, clientId, parsed.data, fd);
+    const { created: n, closed, warnings } = await saveClientDetails(ctx, clientId, parsed.data, fd);
     revalidatePath(`/app/clients/${clientId}`);
-    const n = tasks?.created ?? 0;
-    return { ok: true, message: n ? `Saved. ${n} compliance task${n === 1 ? " was" : "s were"} created now (their task date has come).` : "Saved." };
+    return {
+      ok: true,
+      message: [
+        "Saved.",
+        n ? `${n} compliance task${n === 1 ? " was" : "s were"} created now (their task date has come).` : "",
+        closed ? `${closed} open task${closed === 1 ? "" : "s"} of the removed compliances ${closed === 1 ? "was" : "were"} closed as not applicable.` : "",
+        warnings.length ? `Please check: ${warnings.join(" ")}` : "",
+      ].filter(Boolean).join(" "),
+    };
   });
 }
 

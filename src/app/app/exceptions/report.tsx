@@ -1,5 +1,7 @@
 import Link from "next/link";
 import type { AppContext } from "@/lib/session";
+import { ActionButton } from "@/components/action-button";
+import { approvePlanAction } from "../timesheet/plan-actions";
 import { formatDate, formatDateTime, dateOnly } from "@/lib/dates";
 import { isUuid, listParam } from "@/lib/list-params";
 import { MultiSelect } from "@/components/multi-select";
@@ -259,9 +261,10 @@ export async function ExceptionReport({ ctx, scope, sp, embedded = false }: { ct
           <Stat label="Waiting over a day" value={overDay} tone={overDay ? "danger" : "neutral"} />
           <Stat label="Reminded to the approver" value={rows.filter((r) => r.remindedAt).length} hint="Automatic reminder (Settings)" />
         </div>
+        {rows.length > 0 && <p className="text-sm text-muted">A plan can be approved here also after its EOD report is filed; it then leaves this list.</p>}
         {rows.length === 0 ? <EmptyState kind="calendar" title="No morning plan is waiting for approval">Every plan sent in this period has been approved.</EmptyState> : (
           <Table minWidth={980}>
-            <thead><tr><Th>Date</Th><Th>Employee</Th><Th>Team</Th><Th>Approver</Th><Th>Submitted at</Th><Th>Pending for</Th><Th>Tasks</Th><Th>Reminder</Th></tr></thead>
+            <thead><tr><Th>Date</Th><Th>Employee</Th><Th>Team</Th><Th>Approver</Th><Th>Submitted at</Th><Th>Pending for</Th><Th>Tasks</Th><Th>Reminder</Th><Th /></tr></thead>
             <tbody>
               {rows.map((r) => (
                 <tr key={r.planId}>
@@ -273,6 +276,7 @@ export async function ExceptionReport({ ctx, scope, sp, embedded = false }: { ct
                   <Td><Badge tone={r.pendingMinutes >= 1440 ? "danger" : r.pendingMinutes >= 120 ? "warn" : "neutral"}>{pendingFor(r.pendingMinutes)}</Badge></Td>
                   <Td className="tabular-nums">{r.lines}</Td>
                   <Td className="whitespace-nowrap text-xs">{r.remindedAt ? `Sent ${formatDateTime(r.remindedAt, tz)}` : "—"}</Td>
+                  <Td>{r.employeeId !== ctx.employee?.id && <ActionButton action={approvePlanAction.bind(null, r.planId)}>Approve</ActionButton>}</Td>
                 </tr>
               ))}
             </tbody>

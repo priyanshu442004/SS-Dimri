@@ -691,7 +691,7 @@
       "form": "GSTR-4",
       "applicableTo": "Composition dealers",
       "frequency": "Annual",
-      "dueDateRule": "30 April after year-end",
+      "dueDateRule": "30 June after year-end (from FY 2024-25)",
       "penalty": "Late fee",
       "remarks": null
     },

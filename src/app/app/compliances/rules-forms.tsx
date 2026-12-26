@@ -8,24 +8,18 @@ type Act = (p: FormState, fd: FormData) => Promise<FormState>;
 type Option = { value: string; label: string };
 const small = "h-8 rounded-md border border-line bg-surface px-1.5 text-xs";
 
-/** A compliance's yellow cells: task created N days before due, internal due N days before, fallback person, on / off. */
-export function RuleSettingsForm({ action, name, defaults, people, hint }: {
-  action: Act; name: string; people: Option[]; hint: string | null;
-  defaults: { leadDays: number; internalDays: number; fallbackEmployeeId: string; autoTasks: boolean };
+/** A compliance's yellow cells: task created N days before due, internal due N days before, on / off. */
+export function RuleSettingsForm({ action, name, defaults }: {
+  action: Act; name: string;
+  defaults: { leadDays: number; internalDays: number; autoTasks: boolean };
 }) {
   return (
     <ActionForm action={action} className="flex flex-wrap items-end gap-2 space-y-0">
       <label className="text-xs"><span className="mb-0.5 block text-muted">Task (days before due)</span>
         <input name="leadDays" type="number" min={0} max={120} defaultValue={defaults.leadDays} className={`${small} w-20`} aria-label={`Task created days before the due date, ${name}`} />
       </label>
-      <label className="text-xs"><span className="mb-0.5 block text-muted">Internal due (days before)</span>
+      <label className="text-xs"><span className="mb-0.5 block text-muted">Internal due date: days before the statutory date</span>
         <input name="internalDays" type="number" min={0} max={30} defaultValue={defaults.internalDays} className={`${small} w-20`} aria-label={`Internal due days before the due date, ${name}`} />
-      </label>
-      <label className="text-xs"><span className="mb-0.5 block text-muted">If not allocated → goes to{hint ? ` (sheet: ${hint})` : ""}</span>
-        <select name="fallbackEmployeeId" defaultValue={defaults.fallbackEmployeeId} className={`${small} w-44`} aria-label={`If not allocated, ${name} goes to`}>
-          <option value="">{hint ? `${hint} (by name)` : "Nobody (administrators are told)"}</option>
-          {people.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
-        </select>
       </label>
       <label className="inline-flex h-8 items-center gap-1.5 text-xs">
         <input type="checkbox" name="autoTasks" defaultChecked={defaults.autoTasks} className="size-4 accent-brand-700" /> Automatic tasks
@@ -79,7 +73,7 @@ const KINDS = [
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
 /** The firm's own compliance with its due-date rule. */
-export function CustomComplianceForm({ action, departments, workflows, people }: { action: Act; departments: string[]; workflows: Option[]; people: Option[] }) {
+export function CustomComplianceForm({ action, departments, workflows }: { action: Act; departments: string[]; workflows: Option[] }) {
   const [kind, setKind] = useState("monthly");
   return (
     <ActionForm action={action} resetOnSuccess>
@@ -109,7 +103,6 @@ export function CustomComplianceForm({ action, departments, workflows, people }:
         <TextField label="Task created (days before due)" name="leadDays" type="number" min={0} max={120} defaultValue="10" />
         <TextField label="Internal due (days before due)" name="internalDays" type="number" min={0} max={30} defaultValue="2" />
         <SelectField label="Work steps" name="workflowCode" options={workflows} placeholder="None" />
-        <SelectField label="If not allocated → goes to" name="fallbackEmployeeId" options={people} placeholder="Nobody (administrators are told)" />
         <TextField label="Applies to" name="applicableTo" className="lg:col-span-2" placeholder="e.g. Clients with employees in Maharashtra" />
       </div>
       <SubmitButton>Add compliance</SubmitButton>

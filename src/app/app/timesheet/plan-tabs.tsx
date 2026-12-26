@@ -18,6 +18,7 @@ import { BillsToday } from "../utility-bills/bills-today";
 import { PayForm } from "../utility-bills/forms";
 import { payBillAction } from "../utility-bills/actions";
 import { setTaskStageAction } from "../tasks/actions";
+import { filedStage, referenceLabel } from "@/lib/domain/tracker-registers";
 import { PlanStepForm } from "./plan-line-forms";
 import { byRank } from "@/lib/domain/task-order";
 import { REVIEW_LABEL, type ReviewOutcome } from "@/lib/domain/midday-review";
@@ -77,10 +78,10 @@ const toLines = (plan: PlanWithItems | null, eodOf?: string, me?: string, rankOf
     if (!eodOf || i.status || !line.auto) return line;
     if (i.linkedTask && FINISHED_TASK.includes(i.linkedTask.status)) return { ...line, status: "DONE" };
     const due = i.linkedTask?.complianceEntry?.dueDate ?? i.expectedBy;
-    if (due && toIsoDate(due) > eodOf) return { ...line, status: "CARRIED_FORWARD", reason: `Not due yet (due ${formatDate(due)})` };
+    if (due && toIsoDate(due) > eodOf) return { ...line, status: "CARRIED_FORWARD", reason: `Not due yet: due ${formatDate(due)}` };
     // Waiting for the client, or another person's work on a client we share: said for them, and still changeable.
-    if (i.linkedTask?.status === "AWAITING_CLIENT") return { ...line, status: "PENDING", reason: "Waiting for the client", pendingWith: "CLIENT" };
-    if (me && i.linkedTask?.maker && i.linkedTask.makerEmployeeId !== me) return { ...line, status: "PENDING", reason: `With ${i.linkedTask.maker.firstName}`, pendingWith: "TEAM" };
+    if (i.linkedTask?.status === "AWAITING_CLIENT") return { ...line, status: "PENDING", reason: "Data awaited from client", pendingWith: "CLIENT" };
+    if (me && i.linkedTask?.maker && i.linkedTask.makerEmployeeId !== me) return { ...line, status: "PENDING", reason: `With a colleague: ${i.linkedTask.maker.firstName}`, pendingWith: "TEAM" };
     return line;
   });
 
@@ -197,7 +198,7 @@ export async function MyPlanTab({ ctx, sp }: { ctx: AppContext; sp: SP }) {
                   {steps && stepOpen && !isDone(i) && (
                     <details className="mt-1.5">
                       <summary className="cursor-pointer text-xs font-medium text-brand-700">Update status (work step)</summary>
-                      <div className="mt-2 rounded-md border border-line bg-paper p-3"><PlanStepForm action={setTaskStageAction.bind(null, i.taskId!)} stages={steps.workflow.stages} current={steps.stageNo} /></div>
+                      <div className="mt-2 rounded-md border border-line bg-paper p-3"><PlanStepForm action={setTaskStageAction.bind(null, i.taskId!)} stages={steps.workflow.stages} current={steps.stageNo} needs={i.linkedTask?.complianceEntry && !i.linkedTask.complianceEntry.filingReference ? referenceLabel(i.linkedTask.complianceEntry.item?.code) : null} filedAt={filedStage(i.linkedTask?.workflowCode)} /></div>
                     </details>
                   )}
                   {bill && !billPaid && (
@@ -414,7 +415,7 @@ export async function TeamPlansTab({ ctx, sp }: { ctx: AppContext; sp: SP }) {
       {open?.plan && (
         <Card title={`${nameOf(open.employee)} · plan for ${formatDate(dateOnly(iso))}`} actions={<Link href={dayHref(iso)} className="text-xs text-muted hover:text-ink">Close</Link>}>
           {open.plan.eodSubmittedAt ? (
-            <><p className="mb-3 text-sm text-muted">EOD filed {formatDateTime(open.plan.eodSubmittedAt, tz)}.</p><ItemsTable plan={open.plan} withStatus />{open.plan.eodNote && <p className="mt-3 text-sm"><span className="text-muted">Note: </span>{open.plan.eodNote}</p>}</>
+            <><p className="mb-3 text-sm text-muted">EOD filed {formatDateTime(open.plan.eodSubmittedAt, tz)}.</p>{open.plan.planSubmittedAt && !open.plan.approvedAt && <div className="mb-3 flex flex-wrap items-center gap-3 rounded-md border border-line bg-paper px-3 py-2 text-sm"><span>The morning plan of this day was not approved.</span><ActionButton action={approvePlanAction.bind(null, open.plan.id)}>Approve plan</ActionButton></div>}<ItemsTable plan={open.plan} withStatus />{open.plan.eodNote && <p className="mt-3 text-sm"><span className="text-muted">Note: </span>{open.plan.eodNote}</p>}</>
           ) : (
             <>
               <p className="mb-3 text-sm text-muted">Sent {formatDateTime(open.plan.planSubmittedAt, tz)}{open.planLate ? " (late)" : ""}. Change any line and approve, or approve it as it is. The team member is notified.</p>
@@ -443,9 +444,9 @@ export async function TeamPlansTab({ ctx, sp }: { ctx: AppContext; sp: SP }) {
                   <Td className="text-xs">{r.attendance ? r.attendance.replace("_", " ").toLowerCase() : "not marked"}</Td>
                   <Td>{r.plan?.planSubmittedAt ? <><Badge tone={r.planLate ? "warn" : "ok"}>{r.planLate ? "Late" : "On time"} · {formatTime(r.plan.planSubmittedAt, tz)}</Badge><div className="text-xs text-muted">{r.plan.items.length} tasks</div></> : r.worked ? <Badge tone="danger">Missing</Badge> : <span className="text-xs text-muted">—</span>}</Td>
                   <Td>
-                    {r.plan?.approvedAt ? <Badge tone="ok">Approved</Badge> : r.plan?.planSubmittedAt && !r.plan.eodSubmittedAt ? (
+                    {r.plan?.approvedAt ? <Badge tone="ok">Approved</Badge> : r.plan?.planSubmittedAt ? (
                       <ActionButton action={approvePlanAction.bind(null, r.plan.id)}>Approve</ActionButton>
-                    ) : <span className="text-xs text-muted">{r.plan?.planSubmittedAt ? "—" : "No plan sent"}</span>}
+                    ) : <span className="text-xs text-muted">No plan sent</span>}
                   </Td>
                   <Td><CheckBadge s={checks.get(r.employee.id)?.progress ?? "NOT_NEEDED"} at={checks.get(r.employee.id)?.progressAt ? formatTime(checks.get(r.employee.id)!.progressAt, tz) : null} />{checks.get(r.employee.id)?.note && <div className="mt-1 max-w-56 text-xs text-muted">{checks.get(r.employee.id)!.note}</div>}</Td>
                   <Td><EodBadge state={r.state} />{r.state === "DUE" && <div className="text-xs text-muted">{r.openUntil > r.fileBy ? "within 1 h of next mark-in" : `by ${formatDateTime(r.fileBy, tz)}`}</div>}{r.plan?.escalatedAt && <div className="text-xs text-muted">Escalated {formatDateTime(r.plan.escalatedAt, tz)}</div>}</Td>

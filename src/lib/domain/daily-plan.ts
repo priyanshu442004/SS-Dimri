@@ -92,12 +92,52 @@ export const planIsLate = (day: string, submittedAt: Date | null, dueBy: Date) =
 
 export type EodLine = { status: "DONE" | "PENDING" | "CARRIED_FORWARD" | null; reason: string | null; task: string };
 
+/** Why a line is not done, chosen from a list (client, 26 Dec 2026: "Pendingggggg" and "." had been accepted). */
+export const EOD_REASONS: { label: string; with: "CLIENT" | "TEAM" | null }[] = [
+  { label: "Data awaited from client", with: "CLIENT" },
+  { label: "Payment awaited from client", with: "CLIENT" },
+  { label: "Client's confirmation awaited", with: "CLIENT" },
+  { label: "With senior", with: "TEAM" },
+  { label: "With a colleague", with: "TEAM" },
+  { label: "No time today", with: null },
+  { label: "In progress, continues tomorrow", with: null },
+  { label: "Not due yet", with: null },
+  { label: "Portal / technical problem", with: null },
+  { label: "Other", with: null },
+];
+/** Stored as "Label" or "Label: note". A text from before the list is a note without a choice. */
+export function splitReason(reason: string | null | undefined): { choice: string; note: string } {
+  const t = reason ?? "";
+  const hit = EOD_REASONS.find((r) => t === r.label || t.startsWith(`${r.label}: `) || t === `${r.label}:`);
+  return hit ? { choice: hit.label, note: t.slice(hit.label.length).replace(/^: ?/, "") } : { choice: "", note: t };
+}
+export const joinReason = (choice: string, note: string) => (choice ? (note ? `${choice}: ${note}` : choice) : note);
+/** Who the line waits for, by the reason chosen; undefined = no choice in it. */
+export const reasonWith = (reason: string | null | undefined) => EOD_REASONS.find((r) => r.label === splitReason(reason).choice)?.with;
+
+/** An older, typed reason that says the work waits for the client ("docs pending", "data not received from party"). */
+export const saysClient = (reason: string | null | undefined) => {
+  const t = (reason ?? "").toLowerCase();
+  if (/\b(sir|senior|boss|team)\b/.test(t)) return false;
+  const waits = "(pending|await\\w*|wait\\w*|not (yet )?(received|given|provided|shared|sent)|required|needed)";
+  const what = "(data|docs?|documents?|details?|statements?|invoices?|bills?|payment|confirmation|conformation|approval|otp|information|info)";
+  return new RegExp(`\\b(client|party|customer)\\b.*\\b${waits}|\\b${waits}\\b.*\\b(client|party|customer)\\b|\\b(data|docs?|documents?|statements?)\\b.*\\b${waits}|\\b(from|by) (the )?(client|party)\\b.*${what}|${what}.*\\b(from|by) (the )?(client|party)\\b`).test(t);
+};
+
 /** Words that say that a line is not done, not why (client, 23 Dec 2026: a real reason for every pending line). */
 const NO_REASON = new Set(["pending", "not done", "not completed", "not complete", "incomplete", "carried forward", "carry forward", "carried", "not finished", "none", "nothing", "same", "work pending", "task pending", "still pending", "no reason", "reason", "will do", "to do"]);
 /** Is this a reason: at least 4 letters, and not just "pending"? */
 export const givesReason = (reason: string | null | undefined) => {
-  const t = (reason ?? "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-  return t.replace(/[^\p{L}]/gu, "").length >= 4 && !NO_REASON.has(t);
+  // "Pendingggggg" is "pending".
+  const t = (reason ?? "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").replace(/(\p{L})\1{2,}/gu, "$1").trim();
+  return new Set(t.replace(/[^\p{L}]/gu, "")).size >= 3 && t.replace(/[^\p{L}]/gu, "").length >= 4 && !NO_REASON.has(t);
+};
+/** Chosen from the list; "Other" with a real reason written. */
+const reasonProblem = (reason: string): string | null => {
+  const { choice, note } = splitReason(reason);
+  if (!choice) return "choose the reason from the list";
+  if (choice === "Other" && !givesReason(note)) return "write the reason next to “Other”";
+  return null;
 };
 
 /** Problems that stop the EOD from being filed: every line needs a status, and a reason when not done. */
@@ -107,7 +147,7 @@ export function eodProblems(lines: EodLine[]): string[] {
   for (const l of lines) {
     if (!l.status) out.push(`Choose Done, Pending or Carried Forward for "${short(l.task)}".`);
     else if (l.status !== "DONE" && !l.reason?.trim()) out.push(`Give the reason "${short(l.task)}" is not done.`);
-    else if (l.status !== "DONE" && !givesReason(l.reason)) out.push(`Say why "${short(l.task)}" is not done: "${short(l.reason!.trim())}" is not a reason.`);
+    else if (l.status !== "DONE") { const wrong = reasonProblem(l.reason!.trim()); if (wrong) out.push(`"${short(l.task)}" is not done: ${wrong}.`); }
   }
   return out;
 }

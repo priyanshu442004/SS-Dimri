@@ -5,6 +5,8 @@
 //   from the internal due date: daily reminder to the Maker and the Checker, and the bill sits in their
 //   morning plan; from the last (final) date: the Owner too; until the bill is marked Paid.
 
+import { maskBill } from "./card-mask";
+
 export const BILL_FREQUENCIES = {
   MONTHLY: "Monthly",
   MONTH_END: "Month end",
@@ -261,12 +263,12 @@ export function readBillRow(cells: unknown[], map: Record<string, number>, row: 
   if (errors.length) return { errors };
   if (frequency === "ONE_TIME" || frequency === "YEARLY" || frequency === "MONTH_END") { /* no due day needed */ }
   return {
-    bill: {
+    bill: maskBill({
       row, name, provider: clean(at("provider")) || null, accountNumber: clean(at("account")) || null, location: clean(at("location")) || null,
       frequency: frequency!, everyNDays: frequency === "EVERY_N_DAYS" ? everyNDays : null,
       dueDay: frequency === "MONTHLY" || frequency === "QUARTERLY" || frequency === "HALF_YEARLY" || frequency === "YEARLY" ? (dueDay ?? nextDueDate?.getUTCDate() ?? null) : null,
       nextDueDate, leadDays, usualAmount: usualAmount ?? null, maker, checker, owner, remark: clean(at("remark")) || null,
-    },
+    }),
   };
 }
 

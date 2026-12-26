@@ -9,7 +9,7 @@ import { workflowFor } from "@/lib/domain/compliance-workflows";
 import { gstState } from "@/lib/domain/gst-state";
 import { GST_TYPES, isGstType } from "@/lib/domain/gst-type";
 import {
-  advanceTax, cleanValues, currentQuarter, dayOf, daysLeft, dueRange, einvoiceCheck, ENTRY_STATUSES, entryFields, entryStatus, eVerifyAlert, fyOf, GST_RETURNS, has, iecStatus, inr, isEntryStatus, isFiled, ITR_CODES,
+  advanceTax, cleanValues, currentQuarter, dayOf, daysLeft, dueRange, einvoiceCheck, ENTRY_STATUSES, entryFields, entryStatus, eVerifyAlert, fyOf, GST_RETURNS, has, iecStatus, inr, isEntryStatus, isFiled, isFiledAny, ITR_CODES, referenceLabel, referenceProblem,
   itOutstanding, lateDays, monthText, needsReason, num, PERIODICITY, refundAhead, refundAlerts, refundStatus, registerOf, registerOfCode, stageOfStatus, statusOf, TDS_FORM, tdsOutstanding, valuesOf, TRUSTREG_FIELDS, yearText, YEARLY_GST,
   type Alert, type EntryStatus, type RegisterDef, type Tone, type Values,
 } from "@/lib/domain/tracker-registers";
@@ -85,7 +85,7 @@ async function clientFacts(ctx: AppContext, ids: string[], department: string, p
   const people = new Map<string, string>();
   const teamOf = new Map(unique.map((id) => {
     const alloc = teams.get(id) ?? [];
-    const t = alloc.length ? resolveComplianceTeam(alloc, department, {}, null) : null;
+    const t = alloc.length ? resolveComplianceTeam(alloc, department, {}) : null;
     const lead = t?.makerId ? alloc.find((a) => a.employeeId === t.makerId)?.teamLeaderEmployeeId ?? t.reviewerId : null;
     return [id, { maker: t?.makerId ?? null, lead, checker: t?.checkerId ?? null }];
   }));
@@ -118,7 +118,7 @@ const ENTRY_SELECT = {
 } satisfies Prisma.ComplianceEntrySelect;
 type EntryRow = Prisma.ComplianceEntryGetPayload<{ select: typeof ENTRY_SELECT }>;
 
-const statusOfEntry = (e: EntryRow) => entryStatus({ trackStatus: e.trackStatus, workflowCode: e.task?.workflowCode ?? e.item?.workflowCode ?? null, stageNo: e.task?.stageNo ?? 0, taskStatus: e.task?.status ?? (e.actionTaken ? "COMPLETED" : null), filedOn: e.filedOn, reference: e.filingReference });
+const statusOfEntry = (e: EntryRow) => entryStatus({ trackStatus: e.trackStatus, workflowCode: e.task?.workflowCode ?? e.item?.workflowCode ?? null, stageNo: e.task?.stageNo ?? 0, taskStatus: e.task?.status ?? (e.actionTaken ? "COMPLETED" : null), filedOn: e.filedOn, reference: e.filingReference, code: e.item?.code });
 export const entryVisible = (ctx: AppContext): Prisma.ComplianceEntryWhereInput => ({ OR: [{ client: clientScope(ctx) }, { task: taskScope(ctx) }] });
 
 /** Entries of these compliances due in the range, as the person may see them, plus the periods with no task yet. */
@@ -140,14 +140,14 @@ async function entryRows(ctx: AppContext, reg: RegisterDef, codes: string[], ran
     if (!c) continue;
     const status = statusOfEntry(e), v = valuesOf(e.trackerValues), code = e.item?.code ?? null;
     const wf = workflowFor(e.task?.workflowCode ?? e.item?.workflowCode);
-    const filedOn = e.filedOn ?? (isFiled(status) ? e.actionTakenOn : null);
+    const filedOn = e.filedOn ?? (isFiledAny(status) ? e.actionTakenOn : null);
     const n = e.task?.stageNo ?? 0;
     rows.push({
       ...base(reg, c), key: e.id, returnName: e.item?.name ?? "", code, period: e.periodLabel ?? formatDate(e.dueDate), periodicity: code ? PERIODICITY[code] ?? (reg.key === "gst" ? "Monthly" : null) : null,
       internalDue: e.internalDueDate, due: e.dueDate, daysLeft: daysLeft(e.dueDate, today, status), late: lateDays(e.dueDate, filedOn), status, reason: e.holdReason, filedOn, reference: e.filingReference, remark: e.remarks,
       stage: e.task ? (n && wf ? `Step ${n} of ${wf.stages.length}: ${wf.stages[Math.min(n, wf.stages.length) - 1].name}` : e.task.status === "COMPLETED" ? "Closed" : "No step done yet") : null,
       taskId: e.task?.id ?? null, taskOpen: !!e.task && !["COMPLETED", "CANCELLED"].includes(e.task.status), stageNo: n, target: { e: e.id }, values: v, cells: [], nextAction: (v.nextAction as string) || null, nextActionOn: dayOf(v.nextActionOn),
-      alerts: isFiled(status) && !e.filingReference ? [{ text: `${reg.refLabel} missing`, tone: "warn" }] : [],
+      alerts: status === "FILED_PENDING" ? [{ text: `Enter the ${referenceLabel(code) ?? reg.refLabel}`, tone: "warn" }] : [],
     });
   }
   for (const m of missing) {
@@ -274,7 +274,7 @@ export async function registerView(ctx: AppContext, f: RegFilters) {
       const h = await stageHistory(all.flatMap((r) => (r.taskId ? [r.taskId] : [])));
       for (const r of all) r.stages = stagesOf("WF_TAXAUDIT", r.stage === "Closed" ? 8 : r.stageNo, r.taskId ? h.get(r.taskId) : undefined);
     } else for (const r of all) r.cells = stageLabel(reg, r);
-    if (reg.key === "lut") for (const r of all) if (r.values.exportInvoice === "Yes" && !isFiled(r.status)) r.alerts.push({ text: "Export / SEZ invoice raised without a valid LUT", tone: "danger" });
+    if (reg.key === "lut") for (const r of all) if (r.values.exportInvoice === "Yes" && !isFiledAny(r.status)) r.alerts.push({ text: "Export / SEZ invoice raised without a valid LUT", tone: "danger" });
   } else if (reg.source === "records") {
     const recs = await prisma.trackerRecord.findMany({ where: { organizationId, register: reg.key, client: { AND: [clientScope(ctx), clientQ ?? {}] } }, orderBy: { createdAt: "desc" }, take: 2000 });
     const facts = await clientFacts(ctx, recs.map((r) => r.clientId), reg.department, reg.portal);
@@ -288,17 +288,19 @@ export async function registerView(ctx: AppContext, f: RegFilters) {
   }
 
   const closed = (r: RegRow) => (reg.statuses ? !!reg.statuses[r.status]?.closed : isFiled(r.status) || r.status === "NA");
+  // Marked filed, number not entered: its own tile, neither filed nor pending (client, 26 Dec 2026).
+  const noNumber = (r: RegRow) => r.status === "FILED_PENDING";
   const overdue = (r: RegRow) => !closed(r) && r.daysLeft !== null && r.daysLeft < 0;
   const hold = (r: RegRow) => r.status === "HOLD" || r.status === "PENDING_PREV";
-  const summary = (rows: RegRow[]) => ({ total: rows.length, done: rows.filter(closed).length, overdue: rows.filter(overdue).length, hold: rows.filter(hold).length, pending: rows.filter((r) => !closed(r) && !overdue(r) && !hold(r)).length });
+  const summary = (rows: RegRow[]) => ({ total: rows.length, done: rows.filter(closed).length, overdue: rows.filter(overdue).length, hold: rows.filter(hold).length, noNumber: rows.filter(noNumber).length, pending: rows.filter((r) => !closed(r) && !noNumber(r) && !overdue(r) && !hold(r)).length });
   const leads = new Map<string, { id: string; name: string; rows: RegRow[] }>();
   for (const r of all) { const k = r.lead?.id ?? "none"; const x = leads.get(k) ?? { id: k, name: r.lead?.name ?? "Not allocated", rows: [] }; x.rows.push(r); leads.set(k, x); }
   const pick = <T extends { id: string; name: string }>(xs: (T | null)[]) => [...new Map(xs.filter((x): x is T => !!x).map((x) => [x.id, x])).values()].sort((a, b) => a.name.localeCompare(b.name));
   const group = f.status;
   const rows = all.filter((r) =>
-    (!group || (group === "done" ? closed(r) : group === "overdue" ? overdue(r) : group === "hold" ? hold(r) : group === "pending" ? !closed(r) && !overdue(r) && !hold(r) : r.status === group)) &&
+    (!group || (group === "done" ? closed(r) : group === "overdue" ? overdue(r) : group === "hold" ? hold(r) : group === "pending" ? !closed(r) && !noNumber(r) && !overdue(r) && !hold(r) : r.status === group)) &&
     (!f.lead || (r.lead?.id ?? "none") === f.lead) && (!f.coord || (r.coordinator?.id ?? "none") === f.coord) && (!f.state || r.state === f.state) && (!f.overdue || overdue(r)))
-    .sort((a, b) => Number(closed(a)) - Number(closed(b)) || (a.due?.getTime() ?? Infinity) - (b.due?.getTime() ?? Infinity) || a.client.localeCompare(b.client));
+    .sort((a, b) => Number(closed(a)) - Number(closed(b)) || Number(noNumber(a)) - Number(noNumber(b)) || (a.due?.getTime() ?? Infinity) - (b.due?.getTime() ?? Infinity) || a.client.localeCompare(b.client));
   // Ticked, but the rule needs a date (AGM, 3-yearly KYC): those clients cannot show until it is entered.
   const undated = reg.source === "entries" ? (await prisma.clientCompliance.groupBy({ by: ["complianceItemId"], where: { startDate: null, client: { AND: [clientScope(ctx), { status: "ACTIVE" }] }, complianceItemId: { in: items.filter((i) => i.schedule && !automaticWithoutDate(i.schedule, i.isOptional)).map((i) => i.itemId) } }, _count: { _all: true } })).map((g) => ({ itemId: g.complianceItemId, name: rules.get(g.complianceItemId)?.name ?? "", n: g._count._all })) : [];
   return {
@@ -312,7 +314,7 @@ export async function registerView(ctx: AppContext, f: RegFilters) {
 async function flagEinvoice(rows: RegRow[]) {
   const recs = await prisma.trackerRecord.findMany({ where: { register: "einvoice", clientId: { in: rows.map((r) => r.clientId) } }, select: { clientId: true, periodKey: true, values: true } });
   const by = new Map(recs.map((r) => [`${r.clientId}|${monthText(r.periodKey)}`, einvoiceCheck(valuesOf(r.values)).status]));
-  for (const r of rows) if (by.get(`${r.clientId}|${r.period}`) === "DIFFERENCE" && !isFiled(r.status)) r.alerts.push({ text: "E-invoices differ from B2B: correct before filing", tone: "danger" });
+  for (const r of rows) if (by.get(`${r.clientId}|${r.period}`) === "DIFFERENCE" && !isFiledAny(r.status)) r.alerts.push({ text: "E-invoices differ from B2B: correct before filing", tone: "danger" });
 }
 
 /** ITR: one line per assessee. Of the ITR forms ticked for a client, the one being worked on (else the audit / business form) counts. */
@@ -350,7 +352,7 @@ export async function loadRow(ctx: AppContext, t: RowTarget): Promise<{ reg: Reg
     const c = (await clientFacts(ctx, [e.clientId!], reg.department, reg.portal)).get(e.clientId!)!;
     const status = statusOfEntry(e), v = valuesOf(e.trackerValues), wf = e.task?.workflowCode ?? e.item?.workflowCode;
     const h = e.task ? await stageHistory([e.task.id]) : new Map();
-    const filedOn = e.filedOn ?? (isFiled(status) ? e.actionTakenOn : null);
+    const filedOn = e.filedOn ?? (isFiledAny(status) ? e.actionTakenOn : null);
     return { reg, period: e.periodKey ?? "", row: {
       ...base(reg, c), key: e.id, returnName: e.item?.name ?? "", code: e.item?.code ?? null, period: e.periodLabel ?? "", periodicity: PERIODICITY[e.item?.code ?? ""] ?? null, internalDue: e.internalDueDate, due: e.dueDate, daysLeft: daysLeft(e.dueDate, today, status), late: lateDays(e.dueDate, filedOn),
       status, reason: e.holdReason, filedOn, reference: e.filingReference, remark: e.remarks, taskId: e.task?.id ?? null, taskOpen: !!e.task && !["COMPLETED", "CANCELLED"].includes(e.task.status), stageNo: e.task?.stageNo ?? 0, target: { e: e.id }, values: v, cells: [], nextAction: (v.nextAction as string) || null, nextActionOn: dayOf(v.nextActionOn),
@@ -436,19 +438,21 @@ async function saveEntry(ctx: AppContext, id: string, patch: RowPatch, today: Da
   if (!e || !reg) throw new BusinessRuleError("This return was not found, or is not yours to change.");
   const code = e.item!.code!, before = statusOfEntry(e);
   const status = patch.status ?? before;
-  if (!isEntryStatus(status)) throw new BusinessRuleError("Choose a status from the list.");
+  if (!isEntryStatus(status) || patch.status === "FILED_PENDING") throw new BusinessRuleError("Choose a status from the list.");
   const reason = patch.reason !== undefined ? patch.reason?.trim().slice(0, 1000) || null : e.holdReason;
   // Taken back from Filed: the acknowledgement no longer holds (the old one stays in the history).
-  const undone = isFiled(before) && !isFiled(status) && patch.status !== undefined;
+  const undone = isFiledAny(before) && !isFiled(status) && patch.status !== undefined;
   const reference = undone ? null : patch.reference !== undefined ? patch.reference?.trim().slice(0, 100) || null : e.filingReference;
   const filedOn = undone ? null : patch.filedOn !== undefined ? day(patch.filedOn, "Filed on", today) : e.filedOn;
   const changed = status !== before;
   if (needsReason(status) && !reason) throw new BusinessRuleError(`Give the reason for “${ENTRY_STATUSES[status].label}”.`);
   // Mandatory whenever the row is marked Filed here; a return closed earlier without it can still be edited.
-  if (isFiled(status) && (changed || e.filingReference || e.filedOn) && (!reference || !filedOn)) throw new BusinessRuleError(`Enter the ${reg.refLabel} and the filing date: they are mandatory to mark a return Filed.`);
+  const label = referenceLabel(code);
+  if (isFiled(status) && (changed || e.filingReference || e.filedOn) && ((label && !reference) || !filedOn)) throw new BusinessRuleError(label ? `Enter the ${label} and the filing date: they are mandatory to mark a return Filed.` : "Enter the date it was filed.");
+  if (label && patch.reference && !undone) { const wrong = referenceProblem(label, reference); if (wrong) throw new BusinessRuleError(wrong); }
   if (changed && isFiled(status) && (code === "GSTR3B" || code === "GSTR3BQ")) {
     const r1 = await prisma.complianceEntry.findFirst({ where: { clientId: e.clientId, periodKey: e.periodKey, item: { code: code === "GSTR3B" ? "GSTR1" : "GSTR1Q" } }, select: ENTRY_SELECT });
-    if (r1 && !isFiled(statusOfEntry(r1)) && statusOfEntry(r1) !== "NA") throw new BusinessRuleError(`GSTR-1 of ${e.periodLabel} is not marked Filed yet. It is filed before GSTR-3B: mark it first.`);
+    if (r1 && !isFiledAny(statusOfEntry(r1)) && statusOfEntry(r1) !== "NA") throw new BusinessRuleError(`GSTR-1 of ${e.periodLabel} is not marked Filed yet. It is filed before GSTR-3B: mark it first.`);
   }
   const c = patch.values ? cleanValues(entryFields(code), patch.values) : { values: {} };
   if ("error" in c) throw new BusinessRuleError(c.error);
@@ -462,14 +466,14 @@ async function saveEntry(ctx: AppContext, id: string, patch: RowPatch, today: Da
   const stage = changed && open ? stageOfStatus(task!.workflowCode, status, task!.stageNo) : null;
   const wf = workflowFor(task?.workflowCode);
   await prisma.$transaction(async (tx) => {
-    await tx.complianceEntry.update({ where: { id }, data: { ...(changed ? { trackStatus: status } : {}), holdReason: needsReason(status) ? reason : null, filingReference: reference, filedOn, ...(patch.remark !== undefined ? { remarks: patch.remark?.trim().slice(0, 2000) || null } : {}), trackerValues: values as Prisma.InputJsonValue } });
+    await tx.complianceEntry.update({ where: { id }, data: { ...(changed && status !== "FILED_PENDING" ? { trackStatus: status } : {}), holdReason: needsReason(status) ? reason : null, filingReference: reference, filedOn, ...(patch.remark !== undefined ? { remarks: patch.remark?.trim().slice(0, 2000) || null } : {}), trackerValues: values as Prisma.InputJsonValue } });
     if (task && changed) {
       // The task follows the tracker: its step, on hold / waiting for the client, or called off when not applicable.
       const next = status === "NA" && open ? "CANCELLED" : before === "NA" && task.status === "CANCELLED" ? "ASSIGNED" : status === "HOLD" && open ? "ON_HOLD" : status === "DATA_AWAITED" && open ? "AWAITING_CLIENT" : ["ON_HOLD", "AWAITING_CLIENT"].includes(task.status) ? "IN_PROGRESS" : null;
       await tx.task.update({ where: { id: task.id }, data: { ...(stage !== null && stage !== task.stageNo ? { stageNo: stage, stageUpdatedAt: new Date() } : {}), ...(next ? { status: next } : {}) } });
       if (isFiled(status) || status === "NA") await markPlanLines(tx, task.id, today, true);
       const moved = stage !== null && stage !== task.stageNo && wf;
-      await tx.taskActivity.create({ data: { taskId: task.id, actorUserId: ctx.user.id, type: "UPDATED", ...(moved ? { fromValue: String(task.stageNo), toValue: String(stage) } : {}), note: `${moved ? (stage ? `Step ${stage} of ${wf.stages.length}: ${wf.stages[stage - 1].name} — ` : "Steps reset to not started — ") : ""}tracker status: ${ENTRY_STATUSES[status].label}${needsReason(status) ? ` (${reason})` : ""}${isFiled(status) ? ` · ${reg.refLabel} ${reference} · filed on ${formatDate(filedOn)}` : ""}${undone && (e.filingReference || e.filedOn) ? ` · was Filed: ${e.filingReference ?? "no reference"}${e.filedOn ? `, ${formatDate(e.filedOn)}` : ""}` : ""}` } });
+      await tx.taskActivity.create({ data: { taskId: task.id, actorUserId: ctx.user.id, type: "UPDATED", ...(moved ? { fromValue: String(task.stageNo), toValue: String(stage) } : {}), note: `${moved ? (stage ? `Step ${stage} of ${wf.stages.length}: ${wf.stages[stage - 1].name} — ` : "Steps reset to not started — ") : ""}tracker status: ${ENTRY_STATUSES[status].label}${needsReason(status) ? ` (${reason})` : ""}${isFiled(status) ? ` · ${label ? `${label} ${reference} · ` : ""}filed on ${formatDate(filedOn)}` : ""}${undone && (e.filingReference || e.filedOn) ? ` · was Filed: ${e.filingReference ?? "no reference"}${e.filedOn ? `, ${formatDate(e.filedOn)}` : ""}` : ""}` } });
     }
     await audit(tx, ctx, "tracker.saved", "compliance_entry", id, { register: reg.key, status, from: before, fields: Object.keys(c.values), ...(undone ? { undoneReference: e.filingReference } : {}) });
     if (reg.key === "tdsret" && values.processing === "DEFAULT") await openTdsDemand(tx, ctx, e, values);
@@ -516,7 +520,7 @@ export async function addRecord(ctx: AppContext, regKey: string, clientId: strin
   });
   if (reg.key === "refund") {
     const item = [...(await loadRules(ctx.organization.id)).values()].find((x) => x.code === "GSTREF");
-    if (item) await setApplicable(ctx.organization.id, [clientId], item.itemId, true);
+    if (item) await setApplicable(ctx.organization.id, [clientId], item.itemId, true, null, ctx.user.id);
   }
   return rec.id;
 }

@@ -15,7 +15,7 @@ import { employeeOptions, ownWorkClientOptions, visibleClientOptions } from "@/l
 import { taskScope } from "@/lib/services/tasks";
 import { ActionButton } from "@/components/action-button";
 import { BarList, ChartCard } from "@/components/charts";
-import { Badge, Card, DownloadButton, EmptyState, Notice, PageHeader, Stat, StatusBadge, TabNav, Table, Td, Th } from "@/components/ui";
+import { Badge, Card, DownloadButton, EmptyState, Notice, PageHeader, Pagination, Stat, StatusBadge, TabNav, Table, Td, Th } from "@/components/ui";
 import { addTimesheetAction, deleteTimesheetAction, reviewTimesheetAction } from "../worklog-actions";
 import { ReviewForm, TimesheetForm } from "../worklog-forms";
 import { myOpenLines, pendingPointsFor } from "@/lib/services/tracker";
@@ -415,13 +415,15 @@ export default async function TimesheetPage({ searchParams }: PageProps<"/app/ti
   /** Pending: entries waiting for review (with the 24 h / 36 h window) and entries returned for correction. */
   async function Pending() {
     const now = new Date();
-    const [open, workPending] = await Promise.all([
-      prisma.timesheetEntry.findMany({
-        where: { organizationId: ctx.organization.id, ...timesheetWho(ctx), status: { in: ["SUBMITTED", "RETURNED"] }, ...(employeeId ? { employeeId } : {}) },
-        orderBy: { createdAt: "asc" },
-        take: 500,
-        include: { employee: { select: { id: true, firstName: true, lastName: true } } },
-      }),
+    const PER_PAGE = 50;
+    const page = Math.max(1, Number(sp.page) || 1);
+    const mine = { organizationId: ctx.organization.id, ...timesheetWho(ctx), ...(employeeId ? { employeeId } : {}) };
+    const who = { employee: { select: { id: true, firstName: true, lastName: true } } };
+    // Every waiting entry is counted (the same figure as on the dashboard); the list shows one page of them.
+    const [toReview, shown, returned, workPending] = await Promise.all([
+      prisma.timesheetEntry.findMany({ where: { ...mine, status: "SUBMITTED" }, select: { createdAt: true, status: true, ...who } }),
+      prisma.timesheetEntry.findMany({ where: { ...mine, status: "SUBMITTED" }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], skip: (page - 1) * PER_PAGE, take: PER_PAGE, include: who }),
+      prisma.timesheetEntry.findMany({ where: { ...mine, status: "RETURNED" }, orderBy: { createdAt: "asc" }, take: 500, include: who }),
       // Work the team member marked as not finished, over the last 30 days.
       prisma.timesheetEntry.groupBy({
         by: ["employeeId"],
@@ -429,8 +431,6 @@ export default async function TimesheetPage({ searchParams }: PageProps<"/app/ti
         _count: { _all: true },
       }),
     ]);
-    const toReview = open.filter((e) => e.status === "SUBMITTED");
-    const returned = open.filter((e) => e.status === "RETURNED");
 
     const rows = new Map<string, { name: string; awaiting: number; dueSoon: number; overdue: number; returned: number; workPending: number; oldest: Date | null }>();
     const row = (id: string, name: string) => {
@@ -452,7 +452,7 @@ export default async function TimesheetPage({ searchParams }: PageProps<"/app/ti
     }
     const summary = [...rows.values()].sort((a, b) => b.overdue - a.overdue || b.awaiting - a.awaiting || a.name.localeCompare(b.name));
     const overdue = toReview.filter((e) => slaOf({ submittedAt: e.createdAt, status: e.status }, now) === "OVERDUE").length;
-    const reviewers = await timesheetReviewers(ctx.organization.id, toReview);
+    const reviewers = await timesheetReviewers(ctx.organization.id, shown);
     const daysWaiting = (d: Date) => Math.floor((now.getTime() - d.getTime()) / 86_400_000);
 
     return (
@@ -493,7 +493,7 @@ export default async function TimesheetPage({ searchParams }: PageProps<"/app/ti
               <Table minWidth={1180}>
                 <thead><tr>{canReview && <Th><span className="sr-only">Select</span></Th>}<Th>Date</Th><Th>Team member</Th><Th>Client</Th><Th>Nature of work</Th><Th>Hours</Th><Th>Description</Th><Th>Submitted</Th><Th>Reviewer (auto)</Th><Th>Escalate to</Th><Th>SLA</Th></tr></thead>
                 <tbody>
-                  {toReview.map((e) => (
+                  {shown.map((e) => (
                     <tr key={e.id}>
                       {canReview && <Td><input type="checkbox" name="entryIds[]" value={e.id} aria-label="Select entry" className="accent-brand-700" /></Td>}
                       <Td className="whitespace-nowrap"><Link href={`/app/timesheet/${e.id}`} className="font-medium text-brand-700 hover:underline">{formatDate(e.workDate)}</Link></Td>
@@ -512,6 +512,7 @@ export default async function TimesheetPage({ searchParams }: PageProps<"/app/ti
               </Table>
             </ReviewForm>
           )}
+          <Pagination page={page} pageSize={PER_PAGE} total={toReview.length} hrefFor={(p) => `/app/timesheet?tab=reviews${employeeId ? `&employee=${employeeId}` : ""}&page=${p}#waiting`} />
         </section>
 
         {returned.length > 0 && (

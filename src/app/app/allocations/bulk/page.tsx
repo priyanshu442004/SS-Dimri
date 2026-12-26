@@ -27,11 +27,16 @@ export default async function BulkAllocationPage({ searchParams }: { searchParam
   const sp = await searchParams;
   const tab = sp.tab === "transfer" ? "transfer" : sp.tab === "handover" ? "handover" : "allocate";
   const today = isoDateInTz(new Date(), ctx.organization.timezone);
-  await refreshAllocationStatuses(ctx.organization.id, today);
-  const scope = await allocationScope(ctx);
-  const everyone = await employeeOptions(ctx);
+  // Everything the page needs is read at the same time (26 Dec 2026: the page took 4.7 seconds).
+  const [scope, everyone, policy, clients] = await Promise.all([
+    allocationScope(ctx),
+    employeeOptions(ctx),
+    getPolicy(ctx.organization.id),
+    tab === "allocate" ? loadClients() : Promise.resolve([]),
+    refreshAllocationStatuses(ctx.organization.id, today),
+  ]);
   const employees = scope.firm ? everyone : everyone.filter((e) => (scope.line ?? []).includes(e.value));
-  const capacity = capacityFromPolicy((await getPolicy(ctx.organization.id)).row);
+  const capacity = capacityFromPolicy(policy.row);
 
   return (
     <>
@@ -46,9 +51,9 @@ export default async function BulkAllocationPage({ searchParams }: { searchParam
     </>
   );
 
-  async function Allocate() {
-    // Only clients the person may allocate: their line's and the ones nobody has yet (12 Dec 2026).
-    const clients = await prisma.client.findMany({
+  /** Only clients the person may allocate: their line's and the ones nobody has yet (12 Dec 2026). */
+  function loadClients() {
+    return prisma.client.findMany({
       where: allocatableClientWhere(ctx),
       orderBy: { tradeName: "asc" },
       select: {
@@ -56,6 +61,9 @@ export default async function BulkAllocationPage({ searchParams }: { searchParam
         teamAllocations: { where: { status: { in: ["ACTIVE", "PLANNED"] } }, select: { employee: { select: { id: true, firstName: true, lastName: true } } } },
       },
     });
+  }
+
+  function Allocate() {
     const list = clients.map((c) => ({
       id: c.id, name: c.tradeName, code: c.clientCode,
       people: [...new Map(c.teamAllocations.map((a) => [a.employee.id, { id: a.employee.id, name: person(a.employee) }])).values()],

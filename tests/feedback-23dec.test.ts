@@ -113,6 +113,6 @@ describe("a reason for every pending line", () => {
   });
   it("stops the EOD for every line without one", () => {
     expect(eodProblems([{ task: "GST", status: "DONE", reason: null }, { task: "TDS", status: "PENDING", reason: "pending" }, { task: "ROC", status: "CARRIED_FORWARD", reason: null }])).toHaveLength(2);
-    expect(eodProblems([{ task: "TDS", status: "CARRIED_FORWARD", reason: "Challan awaited from client" }])).toEqual([]);
+    expect(eodProblems([{ task: "TDS", status: "CARRIED_FORWARD", reason: "Data awaited from client: challan" }])).toEqual([]);
   });
 });

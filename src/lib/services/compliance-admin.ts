@@ -33,7 +33,6 @@ export async function saveRuleSettings(ctx: AppContext, itemId: string, v: z.inf
   const data = {
     taskLeadDays: v.leadDays === item.taskLeadDays && !item.organizationId ? null : v.leadDays,
     internalDueDays: v.internalDays === item.internalDueDays ? null : v.internalDays,
-    fallbackEmployeeId: v.fallbackEmployeeId ?? null,
     autoTasks: !!v.autoTasks,
   };
   await prisma.$transaction(async (tx) => {

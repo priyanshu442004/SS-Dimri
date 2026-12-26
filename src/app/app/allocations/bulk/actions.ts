@@ -1,10 +1,12 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
 import { parseForm, safeAction, type ActionState } from "@/lib/actions";
 import { actionContext } from "@/lib/session";
 import { bulkAllocate, bulkAllocateSchema, bulkTransfer, bulkTransferSchema } from "@/lib/services/allocation-bulk";
 import { createHandover, endHandover, handoverSchema } from "@/lib/services/handovers";
+import { allocateWaiting } from "@/lib/services/compliance-autotasks";
 import type { BulkState } from "./forms";
 
 const summary = (results: { ok: boolean }[], what: string) => {
@@ -19,6 +21,7 @@ export async function bulkAllocateAction(_p: BulkState, fd: FormData): Promise<B
   const state = await safeAction(async () => {
     const ctx = await actionContext("allocations.manage");
     results = await bulkAllocate(ctx, parsed.data);
+    after(() => allocateWaiting(ctx.organization.id)); // tasks waiting for a team go to it (26 Dec 2026)
     revalidatePath("/app/allocations");
     return { ok: results.some((r) => r.ok), message: summary(results, "Allocation") };
   });
@@ -32,6 +35,7 @@ export async function bulkTransferAction(_p: BulkState, fd: FormData): Promise<B
   const state = await safeAction(async () => {
     const ctx = await actionContext("allocations.manage");
     results = await bulkTransfer(ctx, parsed.data);
+    after(() => allocateWaiting(ctx.organization.id));
     revalidatePath("/app/allocations");
     return { ok: results.some((r) => r.ok), message: summary(results, "Transfer") };
   });

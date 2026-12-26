@@ -17,8 +17,8 @@ export function TrackerLineForm({ action, clients, workTypes, people, d = {}, su
     <ActionForm action={action} resetOnSuccess={!d.refNo}>
       <div className="grid gap-3 sm:grid-cols-3">
         <TextField label="Tracker Ref No." name="refNo" defaultValue={d.refNo} hint="Blank = next free number for the client, e.g. RDK-001" />
-        <SearchSelect label="Client" name="clientId" options={clients} defaultValue={d.clientId} placeholder="Search clients…" emptyLabel="Not in the list" />
-        <TextField label="Client name (if not in list)" name="clientNameText" defaultValue={d.clientNameText} />
+        <SearchSelect label="Client" name="clientId" options={clients} defaultValue={d.clientId} placeholder="Search clients…" emptyLabel="Office / Other (no client)" hint={!d.clientId && d.clientNameText ? `Written earlier as “${d.clientNameText}”: choose the client if it is in the list` : undefined} />
+        {!d.clientId && d.clientNameText && <input type="hidden" name="clientNameText" value={d.clientNameText} />}
         <SelectField label="Branch" name="branch" options={opts(BRANCHES)} defaultValue={d.branch} />
         <SelectField label="Type of work" name="typeOfWork" options={opts(workTypes)} defaultValue={d.typeOfWork} required />
         <TextField label="Bank name" name="bankName" defaultValue={d.bankName} hint="Required for bank and card work" />

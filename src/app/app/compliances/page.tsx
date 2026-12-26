@@ -1,5 +1,9 @@
 import Link from "next/link";
 import { clsx } from "clsx";
+import { OPEN_STATUSES } from "@/lib/domain/task-workflow";
+import { referenceLabel } from "@/lib/domain/tracker-registers";
+import { monthDays, monthName } from "@/lib/domain/trackers";
+import { MarkDone } from "./mark-done";
 import { BookOpen, CalendarClock, Workflow } from "lucide-react";
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
@@ -14,19 +18,20 @@ import { ruleUsage } from "@/lib/services/compliance-admin";
 import { automaticWithoutDate, describeSchedule, iso, periodsBetween, planOccurrences, suggestedStartDate } from "@/lib/domain/compliance-schedule";
 import { stageProgress, workflowFor, WORKFLOWS } from "@/lib/domain/compliance-workflows";
 import { canDelete } from "@/lib/services/deletions";
-import { employeeOptions, lineEmployeeOptions, visibleClientOptions } from "@/lib/services/lookups";
+import { lineEmployeeOptions, visibleClientOptions } from "@/lib/services/lookups";
 import { seesFirm } from "@/lib/hierarchy";
 import { gstinLabel } from "@/lib/domain/gst-state";
 import { ActionButton } from "@/components/action-button";
 import { DeleteButton } from "@/components/delete-dialog";
-import { Badge, buttonClass, Card, DownloadButton, EmptyState, Notice, PageHeader, Stat, TabNav, Table, Td, Th } from "@/components/ui";
+import { Badge, buttonClass, Card, DownloadButton, EmptyState, Notice, PageHeader, Pagination, Stat, TabNav, Table, Td, Th } from "@/components/ui";
 import {
-  addComplianceColumnAction, addCustomComplianceAction, addExtensionAction, bulkStartAction, completeComplianceEntryAction, createComplianceEntryAction, removeComplianceColumnAction,
+  addComplianceColumnAction, addCustomComplianceAction, addExtensionAction, bulkStartAction, createComplianceEntryAction, removeComplianceColumnAction,
   removeCustomComplianceAction, removeExtensionAction, runComplianceTasksAction, saveRuleSettingsAction, setAppliesToFirmAction, setExtendedDateRemarkAction, updateComplianceEntryAction,
 } from "./actions";
 import { BulkStartForm, CustomComplianceForm, ExtensionForm, RuleSettingsForm } from "./rules-forms";
 import { AddColumnForm, AppliesToFirmSelect, ComplianceEntryForm, ExtendedDateForm } from "./forms";
 
+const PAGE_SIZE = 50;
 const STATUS_TONE: Record<ComplianceStatus, "ok" | "warn" | "danger" | "info" | "neutral"> = { COMPLETED: "neutral", OVERDUE: "danger", DUE_THIS_WEEK: "warn", UPCOMING: "info", OK: "ok" };
 const STATUSES = Object.keys(COMPLIANCE_STATUS_LABELS) as ComplianceStatus[];
 
@@ -47,13 +52,16 @@ export default async function CompliancesPage({ searchParams }: PageProps<"/app/
   const rows = items.filter((i) => i.department === dept);
   const selected = typeof sp.item === "string" ? rows.find((r) => r.id === sp.item) : undefined;
   const tab = sp.tab === "calendar" ? "calendar" : sp.tab === "rules" && firmManage ? "rules" : "tracker";
+  const today0 = toIsoDate(todayDateOnly(ctx.organization.timezone));
+  // The tracker opens on the filings due this month; older ones stay a click away (client, 26 Dec 2026).
+  const month = sp.month === "all" ? "all" : typeof sp.month === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(sp.month) ? sp.month : today0.slice(0, 7);
   const status = STATUSES.find((s) => s === sp.status);
   const appliesTo = new Map(settings.map((s) => [s.complianceItemId, s.appliesToFirm]));
   const extended = new Map(settings.filter((s) => s.extendedDateRemark).map((s) => [s.complianceItemId, s.extendedDateRemark!]));
 
   const href = (extra: Record<string, string | undefined>) => {
     const p = new URLSearchParams();
-    const merged = { tab, dept, item: selected?.id, status, ...extra };
+    const merged = { tab, dept, item: selected?.id, status, month: month === today0.slice(0, 7) ? undefined : month, ...extra };
     for (const [k, v] of Object.entries(merged)) if (v) p.set(k, v);
     return `/app/compliances?${p}`;
   };
@@ -67,7 +75,7 @@ export default async function CompliancesPage({ searchParams }: PageProps<"/app/
         actions={
           <span className="flex flex-wrap gap-2">
             <Link href="/app/compliances/due" className={buttonClass("secondary", "sm")}><CalendarClock className="size-4" aria-hidden /> Due dates</Link>
-            {tab === "tracker" && <DownloadButton href={`/app/compliances/export?dept=${encodeURIComponent(dept)}${selected ? `&item=${selected.id}` : ""}`}>Export to Excel</DownloadButton>}
+            {tab === "tracker" && <DownloadButton href={`/app/compliances/export?dept=${encodeURIComponent(dept)}${selected ? `&item=${selected.id}` : ""}&month=${month}`}>Export to Excel</DownloadButton>}
           </span>
         }
       />
@@ -144,13 +152,15 @@ export default async function CompliancesPage({ searchParams }: PageProps<"/app/
     const where: Prisma.ComplianceEntryWhereInput = {
       AND: [complianceScope(ctx), { department: dept }, selected ? { OR: [{ complianceItemId: selected.id }, { complianceType: { contains: selected.name, mode: "insensitive" } }] } : {}],
     };
-    const [entries, columns, clients, gstinRows, employees] = await Promise.all([
+    const range = month === "all" ? null : monthDays(month);
+    const [entries, earlier, columns, clients, gstinRows, employees] = await Promise.all([
       prisma.complianceEntry.findMany({
-        where,
+        where: range ? { AND: [where, { dueDate: range }] } : where,
         orderBy: [{ actionTaken: "asc" }, { dueDate: "asc" }],
-        take: 500,
+        take: 3000,
         include: { client: { select: { id: true, tradeName: true } }, responsible: { select: { firstName: true, lastName: true } }, task: { select: { id: true, status: true, workflowCode: true, stageNo: true } } },
       }),
+      range ? prisma.complianceEntry.count({ where: { AND: [where, { dueDate: { lt: range.gte }, actionTaken: false }, { OR: [{ task: null }, { task: { status: { in: OPEN_STATUSES } } }] }] } }) : 0,
       prisma.complianceColumn.findMany({ where: { organizationId: ctx.organization.id }, orderBy: { sortOrder: "asc" } }),
       // Pickers list only the clients and people related to the person (a Senior: their line).
       manage ? visibleClientOptions(ctx) : Promise.resolve([]),
@@ -162,6 +172,7 @@ export default async function CompliancesPage({ searchParams }: PageProps<"/app/
     const withStatus = entries.map((e) => ({ e, s: complianceStatus(e, today), left: daysRemaining(e.internalDueDate ?? e.dueDate, today), escalated: isEscalated(e, today) }));
     // The Upcoming tile counts everything not yet pressing, so its list does too.
     const shown = status ? withStatus.filter((r) => r.s === status || (status === "UPCOMING" && r.s === "OK")) : withStatus;
+    const pages = Math.max(1, Math.ceil(shown.length / PAGE_SIZE)), page = Math.min(pages, Math.max(1, Number(sp.page) || 1)), first = (page - 1) * PAGE_SIZE;
     const count = (s: ComplianceStatus) => withStatus.filter((r) => r.s === s).length;
     const choices = items.map((i) => ({ id: i.id, department: i.department, name: i.name, form: i.form, frequency: i.frequency }));
     const custom = (v: unknown) => (v ?? {}) as Record<string, string>;
@@ -176,8 +187,17 @@ export default async function CompliancesPage({ searchParams }: PageProps<"/app/
           <Stat label="Completed" value={count("COMPLETED")} href={href({ status: status === "COMPLETED" ? undefined : "COMPLETED" })} active={status === "COMPLETED"} tone="ok" />
         </div>
 
+        <form className="flex flex-wrap items-end gap-2 rounded-md border border-line bg-paper px-3 py-2 text-sm">
+          {Object.entries({ tab: "tracker", dept, item: selected?.id, status }).map(([k, v]) => v && <input key={k} type="hidden" name={k} value={v} />)}
+          <label className="text-xs text-muted">Due in (month)<input key={month} type="month" name="month" defaultValue={month === "all" ? "" : month} className="block h-9 rounded-md border border-line bg-surface px-2 text-sm text-ink" /></label>
+          <button className="h-9 rounded-md border border-line bg-surface px-3 hover:bg-subtle">Apply</button>
+          {month !== today0.slice(0, 7) && <Link href={href({ month: undefined })} className="flex h-9 items-center rounded-md border border-line bg-surface px-3 hover:bg-subtle">This month</Link>}
+          {month !== "all" && <Link href={href({ month: "all" })} className="flex h-9 items-center rounded-md border border-line bg-surface px-3 hover:bg-subtle">All months</Link>}
+          <span className="self-center">Showing: <b>{range ? `due in ${monthName(month)}` : "all months"}</b>{earlier > 0 && <span className="text-warn"> · <b>{earlier}</b> from earlier months still open</span>}</span>
+        </form>
+
         {shown.length === 0 ? (
-          <EmptyState kind="calendar" title={`Nothing tracked for ${selected?.name ?? dept} yet`}>{manage ? "Add a filing below to start tracking it." : "Filings you are responsible for will appear here."}</EmptyState>
+          <EmptyState kind="calendar" title={range ? `Nothing for ${selected?.name ?? dept} due in ${monthName(month)}` : `Nothing tracked for ${selected?.name ?? dept} yet`}>{manage ? "Add a filing below to start tracking it." : "Filings you are responsible for will appear here."}</EmptyState>
         ) : (
           <Table minWidth={1500 + columns.length * 140}>
             <thead>
@@ -188,11 +208,11 @@ export default async function CompliancesPage({ searchParams }: PageProps<"/app/
               </tr>
             </thead>
             <tbody>
-              {shown.map(({ e, s, left, escalated }, i) => (
+              {shown.slice(first, first + PAGE_SIZE).map(({ e, s, left, escalated }, i) => (
                 <tr key={e.id}>
-                  <Td>{i + 1}</Td>
+                  <Td>{first + i + 1}</Td>
                   <Td className="font-medium">{e.client ? <Link href={`/app/clients/${e.client.id}`} className="text-brand-700 hover:underline">{e.client.tradeName}</Link> : ctx.organization.tradeName}</Td>
-                  <Td>{e.complianceType}{e.unallocated && <div className="text-xs text-warn">No team allocated: went to the fallback person</div>}</Td>
+                  <Td>{e.complianceType}{e.unallocated && <div className="text-xs text-warn">{e.responsibleEmployeeId ? "No team allocated" : "Not allocated yet"}</div>}</Td>
                   <Td className="whitespace-nowrap text-xs">{e.periodLabel ?? "—"}</Td>
                   <Td className="text-xs">{e.issuingAuthority ?? "—"}</Td>
                   <Td className="font-mono text-xs">{e.registrationNumber ?? "—"}</Td>
@@ -204,14 +224,14 @@ export default async function CompliancesPage({ searchParams }: PageProps<"/app/
                   <Td className={clsx("text-xs", !isDone(e) && left < 0 && "font-medium text-danger")}>{isDone(e) ? "—" : left}</Td>
                   <Td><Badge tone={STATUS_TONE[s]}>{COMPLIANCE_STATUS_LABELS[s]}</Badge></Td>
                   <Td className="text-xs"><TaskCell task={e.task} done={e.actionTaken} /></Td>
-                  <Td className="text-xs">{e.actionTaken ? "Yes" : "No"}</Td>
+                  <Td className="text-xs">{e.actionTaken ? (!e.filingReference && referenceLabel(items.find((x) => x.id === e.complianceItemId)?.code) ? <Badge tone="warn">Filed – number pending</Badge> : <>Yes{e.filingReference && <div className="font-mono text-[11px] text-muted">{e.filingReference}</div>}</>) : "No"}</Td>
                   <Td className="whitespace-nowrap text-xs">{e.actionTakenOn ? formatDate(e.actionTakenOn) : "—"}</Td>
                   <Td className="text-xs">{escalated ? <Badge tone="danger">Escalated</Badge> : "—"}</Td>
                   {columns.map((c) => <Td key={c.id} className="text-xs">{custom(e.customValues)[c.id] ?? "—"}</Td>)}
                   <Td className="max-w-xs text-xs">{e.remarks ?? "—"}</Td>
                   <Td>
                     <div className="flex flex-wrap items-center gap-1">
-                      {!e.actionTaken && (!e.task || ["COMPLETED", "CANCELLED"].includes(e.task.status)) && <ActionButton action={completeComplianceEntryAction.bind(null, e.id)}>Mark done</ActionButton>}
+                      {!e.actionTaken && (!e.task || ["COMPLETED", "CANCELLED"].includes(e.task.status)) && <MarkDone id={e.id} name={`${e.complianceType}${e.client ? `, ${e.client.tradeName}` : ""}`} needs={e.filingReference ? null : referenceLabel(items.find((x) => x.id === e.complianceItemId)?.code)} />}
                       {manage && (
                         <details className="text-sm">
                           <summary className="cursor-pointer rounded-md px-2 py-1 text-brand-700 hover:bg-subtle">Edit</summary>
@@ -243,6 +263,7 @@ export default async function CompliancesPage({ searchParams }: PageProps<"/app/
             </tbody>
           </Table>
         )}
+        <Pagination page={page} pageSize={PAGE_SIZE} total={shown.length} hrefFor={(p) => href({ page: String(p) })} />
 
         {manage && (
           <>
@@ -284,23 +305,20 @@ export default async function CompliancesPage({ searchParams }: PageProps<"/app/
   async function Rules() {
     const organizationId = ctx.organization.id;
     const today = todayDateOnly(ctx.organization.timezone);
-    const [rules, usage, people, extensions, holidays] = await Promise.all([
-      loadRules(organizationId), ruleUsage(organizationId), employeeOptions(organizationId),
+    const [rules, usage, extensions, holidays] = await Promise.all([
+      loadRules(organizationId), ruleUsage(organizationId),
       prisma.complianceDueExtension.findMany({ where: { organizationId }, orderBy: { dueDate: "asc" } }), holidaySet(organizationId),
     ]);
     const list = [...rules.values()].filter((r) => r.department === dept && (!selected || r.itemId === selected.id));
-    const peopleOpts = people.map((p) => ({ value: p.value, label: p.label }));
     const end = new Date(today.getTime() + 400 * 86_400_000);
-    // A setting holds a chosen person; the sheet's name is used when none is chosen.
-    const chosenFallback = new Map((await prisma.organizationComplianceSetting.findMany({ where: { organizationId }, select: { complianceItemId: true, fallbackEmployeeId: true } })).map((x) => [x.complianceItemId, x.fallbackEmployeeId]));
     return (
       <div className="space-y-6">
         <Card title="How automatic compliance tasks work" icon={<Workflow />} actions={<ActionButton variant="primary" action={runComplianceTasksAction}>Create due tasks now</ActionButton>}>
           <ol className="list-decimal space-y-1 pl-5 text-sm text-ink/85">
             <li>On each client, tick its compliances (Clients → client → Details). Their tasks then come <strong>by themselves</strong>, by the rule below, and go into the team&apos;s to-do list. A <strong>first task date</strong> is needed only to start on another day, and for AGM, event and optional compliances. Switch &ldquo;Automatic tasks&rdquo; off to stop one.</li>
             <li>On the task date (shown as &ldquo;next&rdquo; on each rule) one task per client + compliance + period is created (never twice), and again every period, the same number of days before the due date.</li>
-            <li>It goes to the client&apos;s team: junior = maker, mid-level / TL = checker, senior = final reviewer (HOD). With no team it goes to the person set here, and administrators are told to allocate.</li>
-            <li>Internal due = statutory due − 2 days (the working day before, if that is a Sunday or an office holiday). The maker is reminded 2 days before it; the task is overdue after it; after the statutory due date it is escalated to the final reviewer.</li>
+            <li>It goes to the client&apos;s team: junior = maker, mid-level / TL = checker, senior = final reviewer (HOD). With no team the task stays <strong>Not allocated</strong> (Tasks → Not allocated) and administrators are told; once a team is allocated it goes to it by itself.</li>
+            <li>Internal due = statutory due minus the days set on each rule (2 unless you change it; the working day before, if that is a Sunday or an office holiday). The maker is reminded 2 days before it; the task is overdue after it; after the statutory due date it is escalated to the final reviewer.</li>
             <li>The task carries the department&apos;s work steps; approving it (checker or final reviewer) marks the filing done.</li>
           </ol>
           <p className="mt-3 text-xs text-muted">Tasks are created every 15 minutes and whenever the app is opened; &ldquo;Create due tasks now&rdquo; runs it at once.</p>
@@ -334,11 +352,8 @@ export default async function CompliancesPage({ searchParams }: PageProps<"/app/
               </div>
               {r.schedule ? (
                 <div className="mt-3 space-y-3 border-t border-line pt-3">
-                  <RuleSettingsForm action={saveRuleSettingsAction.bind(null, r.itemId)} name={r.name} people={peopleOpts} hint={r.fallbackHint}
-                    defaults={{ leadDays: r.leadDays, internalDays: r.internalDays, fallbackEmployeeId: chosenFallback.get(r.itemId) ?? "", autoTasks: r.autoTasks }} />
-                  {r.fallbackName
-                    ? <p className="-mt-1 text-xs text-muted">With no team allocated, tasks go to <strong className="text-ink">{r.fallbackName}</strong>.</p>
-                    : <p className="-mt-1 text-xs text-warn">With no team allocated, tasks go to nobody yet: choose a person (administrators are told meanwhile).</p>}
+                  <RuleSettingsForm action={saveRuleSettingsAction.bind(null, r.itemId)} name={r.name} 
+                    defaults={{ leadDays: r.leadDays, internalDays: r.internalDays, autoTasks: r.autoTasks }} />
                   {periodic && u.clients > u.scheduled && suggested && <BulkStartForm action={bulkStartAction.bind(null, r.itemId)} suggested={iso(suggested)} pending={u.clients - u.scheduled} />}
                   {periods.length > 0 && (
                     <details className="text-sm" open={ext.length > 0}>
@@ -362,7 +377,7 @@ export default async function CompliancesPage({ searchParams }: PageProps<"/app/
         })}
         <Card title="Add a compliance of your own">
           <p className="mb-3 text-sm text-muted">Not in the list? Add it with its due-date rule: it can then be chosen for clients, and creates tasks like the others.</p>
-          <CustomComplianceForm action={addCustomComplianceAction} departments={departments} workflows={WORKFLOWS.map((w) => ({ value: w.code, label: `${w.label} (${w.stages.length} steps)` }))} people={peopleOpts} />
+          <CustomComplianceForm action={addCustomComplianceAction} departments={departments} workflows={WORKFLOWS.map((w) => ({ value: w.code, label: `${w.label} (${w.stages.length} steps)` }))} />
         </Card>
         <Card title="Work steps of each department">
           <div className="grid gap-2 md:grid-cols-2">

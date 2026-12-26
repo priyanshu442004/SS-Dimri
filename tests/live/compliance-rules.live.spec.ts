@@ -145,15 +145,15 @@ test("2. client overview lists each compliance with its date, next due and the f
   await shot(page, "02-client-overview");
 });
 
-test("3. no team: the task goes to the sheet's person (Sanjay), administrators are told to allocate", async () => {
+test("3. no team: the task stays not allocated, administrators are told to allocate", async () => {
   const page = pages.owner;
   await page.goto(`/app/clients/${betaId}?tab=details`);
   await page.locator("label", { hasText: /^TDS\d*$/ }).first().click();
   await page.getByLabel("First task date for TDS payment (challan, monthly)").fill(today);
   await page.getByRole("button", { name: "Save details" }).click();
   await toast(page, /1 compliance task was created now/);
-  const [e] = await q<{ maker: string; unallocated: boolean }>(`SELECT t.maker_employee_id maker, e.unallocated FROM compliance_entries e JOIN tasks t ON t.id = e.task_id WHERE e.client_id = $1`, [betaId]);
-  expect(e).toEqual({ maker: ids.sanjay, unallocated: true });
+  const [e] = await q<{ maker: string | null; unallocated: boolean }>(`SELECT t.maker_employee_id maker, e.unallocated FROM compliance_entries e JOIN tasks t ON t.id = e.task_id WHERE e.client_id = $1`, [betaId]);
+  expect(e).toEqual({ maker: null, unallocated: true });
   const [n] = await q<{ n: string }>(`SELECT count(*) n FROM notifications WHERE organization_id = $1 AND type = 'compliance.unallocated'`, [org]);
   expect(Number(n.n)).toBeGreaterThan(0);
 });

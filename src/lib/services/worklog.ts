@@ -1,5 +1,6 @@
 import "server-only";
 import { inLine, seesFirm } from "@/lib/hierarchy";
+import { clientKey, matchClient, notAClient } from "@/lib/domain/client-names";
 import { mayLogWorkFor, OFFICE_OTHER } from "./lookups";
 import { NO_EMPLOYEE } from "@/lib/ids";
 import { z } from "zod";
@@ -76,9 +77,23 @@ async function trackerLineFor(ctx: AppContext, id?: string) {
   return line.id;
 }
 
+/**
+ * Client of an entry: chosen from the list. A typed name that means one of the firm's clients is joined to it;
+ * anything else is Office / Other, or stays as it was on an older entry (client, 26 Dec 2026).
+ */
+async function joinTypedClient(ctx: AppContext, v: TimesheetInput, before?: string | null): Promise<TimesheetInput> {
+  if (v.clientId) return { ...v, clientNameText: undefined };
+  const name = v.clientNameText ?? before;
+  const own = notAClient(name);
+  if (own) return { ...v, clientNameText: own };
+  const hit = matchClient(await prisma.client.findMany({ where: { organizationId: ctx.organization.id }, select: { id: true, tradeName: true } }), name);
+  if (hit) return { ...v, clientId: hit.id, clientNameText: undefined };
+  return { ...v, clientNameText: before && clientKey(before) === clientKey(name) ? before : OFFICE_OTHER };
+}
+
 export async function addTimesheetEntry(ctx: AppContext, v: TimesheetInput) {
   const employeeId = requireEmployee(ctx);
-  if (!v.clientId && !v.clientNameText) v = { ...v, clientNameText: OFFICE_OTHER };
+  v = await joinTypedClient(ctx, v);
   if (v.periodFrom && v.periodTo && v.periodTo < v.periodFrom) throw new BusinessRuleError("Period to is before period from.");
   const client = v.clientId ? await prisma.client.findFirst({ where: { id: v.clientId, organizationId: ctx.organization.id }, select: { id: true, tradeName: true } }) : null;
   if (v.clientId && !client) throw new BusinessRuleError("Client not found.");
@@ -222,9 +237,9 @@ export async function correctTimesheetEntry(ctx: AppContext, entryId: string, v:
   if (!own && !admin) throw new BusinessRuleError("You can only correct your own entries.");
   if (!admin && e.status === "REVIEWED") throw new BusinessRuleError("Reviewed entries can only be corrected by an administrator.");
   if (!own && !v.reason) throw new BusinessRuleError("Give a reason for correcting another person's entry.");
+  v = v.clientId ? { ...v, clientNameText: undefined } : { ...v, clientNameText: e.clientId ? OFFICE_OTHER : e.clientNameText ?? OFFICE_OTHER };
   const client = v.clientId ? await prisma.client.findFirst({ where: { id: v.clientId, organizationId: ctx.organization.id }, select: { id: true, tradeName: true } }) : null;
   if (v.clientId && !client) throw new BusinessRuleError("Client not found.");
-  if (!client && !v.clientNameText) v = { ...v, clientNameText: OFFICE_OTHER };
   if (client && own && client.id !== e.clientId && !(await mayLogWorkFor(ctx, client.id, dateOnly(v.workDate)))) {
     throw new BusinessRuleError(`${client.tradeName} is not allocated to you on this date. Choose one of your clients, or Office / Other.`);
   }

@@ -103,7 +103,7 @@ export function StatutoryDue({ count = 5 }: { count?: number }) {
 
 export function ReviewQueue({ data }: { data: Lead }) {
   return (
-    <Card title={`Awaiting review (${data.reviewQueue.length})`} icon={<ClipboardCheck />} actions={allLink("/app/tasks?scope=review&state=all")}>
+    <Card title={`Awaiting review (${data.reviewCount})`} icon={<ClipboardCheck />} actions={allLink("/app/tasks?scope=review&state=all")}>
       {data.reviewQueue.length === 0 ? <Quiet>Nothing waiting for your review.</Quiet> : (
         <ul className="-mx-1 space-y-0.5 text-sm">
           {data.reviewQueue.map((t) => (
@@ -171,7 +171,7 @@ export function Workload({ data, title }: { data: Lead; title: string }) {
 export function LeadStats({ data }: { data: Lead }) {
   return (
     <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-4">
-      <Stat label="Awaiting my review" value={data.reviewQueue.length} href="/app/tasks?scope=review&state=all" icon={<ClipboardCheck />} tone={data.reviewQueue.length ? "info" : "neutral"} />
+      <Stat label="Awaiting my review" value={data.reviewCount} href="/app/tasks?scope=review&state=all" icon={<ClipboardCheck />} tone={data.reviewCount ? "info" : "neutral"} />
       <Stat label="Timesheet entries to review" value={data.timesheetToReview} href="/app/timesheet?tab=pending" icon={<Clock />} tone={data.timesheetToReview ? "info" : "neutral"} />
       <Stat label="Blocked on client" value={data.pendingClient} href="/app/pending?tab=daily&with=CLIENT" icon={<Flag />} tone={data.pendingClient ? "warn" : "neutral"} />
       <Stat label="Pending with team" value={data.pendingTeam} href="/app/pending?tab=daily&with=TEAM_MEMBER" icon={<Users />} tone={data.pendingTeam ? "warn" : "neutral"} />

@@ -10,6 +10,9 @@ import type { DayCapacity } from "@/lib/domain/allocation";
 import { ALLOCATION_RESOURCE_TYPES, ALLOCATION_ROLES } from "@/lib/domain/allocation-import";
 import { HalfDayHours, VisitPlan } from "../forms";
 
+/** Clients drawn at once in the tick list; the rest come with "Show more" (the whole list made the page slow). */
+const PAGE = 60;
+
 export type BulkState = { ok?: boolean; message?: string; fieldErrors?: Record<string, string[] | undefined>; results?: { client: string; ok: boolean; message: string }[] };
 type Act = (p: BulkState, fd: FormData) => Promise<BulkState>;
 type Option = { value: string; label: string; level?: string | null };
@@ -48,6 +51,7 @@ function ClientChecklist({ clients, selected, setSelected, ofPerson, setOfPerson
   clients: BulkClient[]; selected: Set<string>; setSelected: (s: Set<string>) => void; ofPerson: string; setOfPerson: (v: string) => void; people: Option[];
 }) {
   const [q, setQ] = useState("");
+  const [limit, setLimit] = useState(PAGE);
   const shown = useMemo(() => {
     const ofThem = clients.filter((c) => ofPerson === "" || (ofPerson === "none" ? c.people.length === 0 : c.people.some((p) => p.id === ofPerson)));
     return filterItems(ofThem, q, (c) => `${c.name} ${c.code ?? ""}`);
@@ -58,12 +62,12 @@ function ClientChecklist({ clients, selected, setSelected, ofPerson, setOfPerson
     <fieldset className="rounded-lg border border-line">
       <legend className="ml-3 px-1 text-sm font-medium">Clients <span className="font-normal text-muted">· {selected.size} selected</span></legend>
       <div className="flex flex-wrap gap-2 border-b border-line p-3">
-        <select value={ofPerson} onChange={(e) => setOfPerson(e.target.value)} aria-label="Show the clients of" className={`${inputCls} max-w-[16rem]`}>
+        <select value={ofPerson} onChange={(e) => { setOfPerson(e.target.value); setLimit(PAGE); }} aria-label="Show the clients of" className={`${inputCls} max-w-[16rem]`}>
           <option value="">All active clients</option>
           <option value="none">Clients with no team yet</option>
           {people.map((p) => <option key={p.value} value={p.value}>Clients of {p.label}</option>)}
         </select>
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search client or code" aria-label="Search clients" className={`${inputCls} w-56`} />
+        <input value={q} onChange={(e) => { setQ(e.target.value); setLimit(PAGE); }} placeholder="Search client or code" aria-label="Search clients" className={`${inputCls} w-56`} />
         <button type="button" disabled={allShown} className={buttonClass("secondary", "sm")} onClick={() => { const s = new Set(selected); for (const c of shown) s.add(c.id); setSelected(s); }}>
           Select all{shown.length !== clients.length ? ` ${shown.length} shown` : ""}
         </button>
@@ -73,7 +77,7 @@ function ClientChecklist({ clients, selected, setSelected, ofPerson, setOfPerson
       </div>
       <ul className="max-h-80 divide-y divide-line overflow-y-auto text-sm">
         {shown.length === 0 && <li className="p-3 text-muted">No client matches.</li>}
-        {shown.map((c) => (
+        {shown.slice(0, limit).map((c) => (
           <li key={c.id}>
             <label className="flex cursor-pointer items-start gap-2 px-3 py-2 hover:bg-subtle/60">
               <input type="checkbox" checked={selected.has(c.id)} onChange={(e) => toggle(c.id, e.target.checked)} className="mt-0.5 accent-ink" />
@@ -82,6 +86,12 @@ function ClientChecklist({ clients, selected, setSelected, ofPerson, setOfPerson
             </label>
           </li>
         ))}
+        {shown.length > limit && (
+          <li className="flex items-center justify-between gap-3 p-3 text-xs text-muted">
+            <span>Showing {limit} of {shown.length} clients. Search to find one quickly.</span>
+            <button type="button" className={buttonClass("secondary", "sm")} onClick={() => setLimit(limit + PAGE * 2)}>Show more</button>
+          </li>
+        )}
       </ul>
       {[...selected].map((id) => <input key={id} type="hidden" name="clientIds[]" value={id} />)}
     </fieldset>

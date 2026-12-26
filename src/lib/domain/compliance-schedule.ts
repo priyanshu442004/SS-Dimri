@@ -178,15 +178,21 @@ export type PlanInput = {
  */
 export const automaticWithoutDate = (s: Schedule, isOptional: boolean) => isPeriodic(s) && (!isOptional || (s.kind === "annual" && !!s.auto)) && !(s.kind === "annual" && (s.everyYears ?? 1) > 1);
 
+/** Days given for a return whose statutory date has already passed when its task is made. */
+export const LATE_TARGET_DAYS = 7;
 /**
- * Internal due date of a task created after its rule's task date (the compliance was ticked late): today or a
- * day already gone would make it overdue at once, so it moves to the last working day before the statutory date
- * that is still ahead, else to the statutory date.
+ * Internal due date of a task created after its rule's task date (the compliance was ticked late): a day already
+ * gone would make it overdue at once, so it moves to the last working day before the statutory date (today
+ * included), else to the statutory date itself. When that has passed too (a tax audit of 30 Sep given out on
+ * 19 Dec) the work gets a target a week ahead; the statutory date is shown next to it (client, 26 Dec 2026).
  */
 export function lateInternalDue(o: Pick<Occurrence, "due" | "internalDue">, today: Date, holidays: ReadonlySet<string> = new Set()): Date {
   if (o.internalDue > today) return o.internalDue;
   const eve = previousWorkingDay(plusDays(o.due, -1), holidays);
-  return eve > today ? eve : o.due;
+  if (eve >= today) return eve;
+  if (o.due >= today) return o.due;
+  const target = previousWorkingDay(plusDays(today, LATE_TARGET_DAYS), holidays);
+  return target > today ? target : plusDays(today, LATE_TARGET_DAYS);
 }
 
 const isPeriodic = (s: Schedule) => s.kind !== "agm" && s.kind !== "event";

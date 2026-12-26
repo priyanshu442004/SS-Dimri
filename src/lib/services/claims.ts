@@ -309,6 +309,7 @@ export async function deleteAdvance(ctx: AppContext, id: string) {
 export const advanceRequestSchema = z.object({
   amount: money,
   monthlyDeduction: money,
+  startMonth: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, "Choose the month to start deducting"),
   reason: z.string().trim().min(3, "Give the reason").max(500),
 });
 
@@ -350,19 +351,23 @@ export async function requestAdvance(ctx: AppContext, v: z.infer<typeof advanceR
   if (v.monthlyDeduction > v.amount) throw new BusinessRuleError("The monthly deduction cannot be more than the advance.");
   const waiting = await prisma.advanceRequest.count({ where: { employeeId: ctx.employee.id, status: "PENDING" } });
   if (waiting) throw new BusinessRuleError("You already have an advance request waiting. Withdraw it first to change it.");
+  const today = toIsoDate(todayDateOnly(ctx.organization.timezone));
+  const earliest = earliestDeductionMonth(today, await salaryPayDay(ctx.organization.id));
+  if (v.startMonth < earliest) throw new BusinessRuleError(`Deductions cannot start before ${monthLabel(earliest)}: that salary is already released.`);
+  if (v.startMonth > `${Number(today.slice(0, 4)) + 1}${today.slice(4, 7)}`) throw new BusinessRuleError("The first deduction must be within a year.");
   const st = await advanceStanding(ctx.organization.id, ctx.employee.id, ctx.organization.timezone);
   const problems = advancePolicyProblems(st.policy, { amount: v.amount, monthlyDeduction: v.monthlyDeduction, monthlySalary: st.monthlySalary, serviceMonths: st.serviceMonths, openBalance: st.openBalance });
   if (problems.length) throw new BusinessRuleError(`Not as per the advance policy: ${problems.join(" ")}`);
   const months = Math.ceil(v.amount / v.monthlyDeduction);
   await prisma.$transaction(async (tx) => {
-    const r = await tx.advanceRequest.create({ data: { organizationId: ctx.organization.id, employeeId: ctx.employee!.id, amount: v.amount, monthlyDeduction: v.monthlyDeduction, reason: v.reason } });
+    const r = await tx.advanceRequest.create({ data: { organizationId: ctx.organization.id, employeeId: ctx.employee!.id, amount: v.amount, monthlyDeduction: v.monthlyDeduction, startMonth: v.startMonth, reason: v.reason } });
     await audit(tx, ctx, "payroll.advance_requested", "employee", ctx.employee!.id, { requestId: r.id });
     // Straight to the administrators and whoever holds the right by name; no Team Lead sees it (S.No. 232).
     const deciders = await tx.organizationMembership.findMany({ where: { organizationId: ctx.organization.id, status: "ACTIVE", OR: [{ role: { in: ["OWNER", "ADMIN"] } }, { grantedCapabilities: { has: "advances.approve" } }] }, select: { userId: true } });
     await notifyUsers(tx, ctx.organization.id, deciders.map((d) => d.userId).filter((id) => id !== ctx.user.id), {
       type: "payroll.advance_requested",
       title: `Advance request from ${ctx.employee!.firstName}: ₹${v.amount.toLocaleString("en-IN")}`,
-      body: `₹${v.monthlyDeduction.toLocaleString("en-IN")} a month (${months} month${months === 1 ? "" : "s"}) · ${v.reason}`,
+      body: `₹${v.monthlyDeduction.toLocaleString("en-IN")} a month from ${monthLabel(v.startMonth)} salary (${months} month${months === 1 ? "" : "s"}) · ${v.reason}`,
       link: "/app/notifications?tab=requests",
     });
   });
@@ -397,7 +402,7 @@ export async function decideAdvanceRequest(ctx: AppContext, id: string, v: z.inf
   const emi = v.monthlyDeduction ?? Number(r.monthlyDeduction);
   const [y, m] = today.slice(0, 7).split("-").map(Number);
   const nextMonth = `${m === 12 ? y + 1 : y}-${String(m === 12 ? 1 : m + 1).padStart(2, "0")}`;
-  const startMonth = v.startMonth ?? nextMonth;
+  const startMonth = v.startMonth ?? r.startMonth ?? nextMonth;
   if (approve && emi > amount) throw new BusinessRuleError("The monthly deduction cannot be more than the advance.");
   // Approved figures follow the same advance policy as the request (tracker S.No. 142).
   if (approve) {

@@ -38,7 +38,7 @@ const RULES: Rule[] = [
   { day: 31, title: "ITR — audit cases", form: "ITR-3 / 5 / 6 / 7", department: "Income Tax", months: [10] },
   { day: 30, title: "ITR — transfer pricing cases", form: "ITR + Form 3CEB", department: "Income Tax", months: [11] },
   { day: 31, title: "GST annual return & reconciliation", form: "GSTR-9 / GSTR-9C", department: "GST", months: [12] },
-  { day: 30, title: "Composition annual return", form: "GSTR-4", department: "GST", months: [4] },
+  { day: 30, title: "Composition annual return", form: "GSTR-4", department: "GST", months: [6] },
   { day: 30, title: "LLP annual return", form: "LLP Form 11", department: "ROC", months: [5] },
   { day: 30, title: "Return of deposits", form: "DPT-3", department: "ROC", months: [6] },
   { day: 30, title: "Director KYC", form: "DIR-3 KYC", department: "ROC", months: [9] },

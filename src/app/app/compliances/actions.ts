@@ -58,10 +58,10 @@ export async function updateComplianceEntryAction(id: string, _p: ActionState, f
   });
 }
 
-export async function completeComplianceEntryAction(id: string): Promise<ActionState> {
+export async function completeComplianceEntryAction(id: string, filing?: { reference: string; filedOn: string }): Promise<ActionState> {
   return safeAction(async () => {
     const ctx = await actionContext("compliance.use");
-    const { nextDue } = await completeComplianceEntry(ctx, id);
+    const { nextDue } = await completeComplianceEntry(ctx, id, filing && { reference: String(filing.reference).slice(0, 100), filedOn: String(filing.filedOn).slice(0, 10) });
     refresh();
     return { ok: true, message: nextDue ? `Marked as done. The next one is added, due ${formatDate(nextDue)}.` : "Marked as done." };
   });
@@ -190,6 +190,6 @@ export async function runComplianceTasksAction(): Promise<ActionState> {
     const r = await generateComplianceTasks(ctx.organization.id);
     refreshRules();
     revalidatePath("/app/tasks");
-    return { ok: true, message: r.created ? `${r.created} task${r.created === 1 ? "" : "s"} created${r.unallocated ? ` (${r.unallocated} went to the fallback person: no team)` : ""}.${r.pending ? ` ${r.pending} more follow in the next run.` : ""}` : "Nothing to create: every task whose date has come exists." };
+    return { ok: true, message: r.created ? `${r.created} task${r.created === 1 ? "" : "s"} created${r.unallocated ? ` (${r.unallocated} not allocated yet: no team)` : ""}.${r.pending ? ` ${r.pending} more follow in the next run.` : ""}` : "Nothing to create: every task whose date has come exists." };
   });
 }

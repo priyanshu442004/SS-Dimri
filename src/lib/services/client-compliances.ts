@@ -6,6 +6,8 @@ import { BusinessRuleError } from "@/lib/actions";
 import { addDays, dateOnly, todayDateOnly, toIsoDate } from "@/lib/dates";
 import { GST_TYPE_KEYS, gstItemApplies, type GstType } from "@/lib/domain/gst-type";
 import { parseSchedule, type Schedule } from "@/lib/domain/compliance-schedule";
+import { comboWarnings } from "@/lib/domain/compliance-combos";
+import { closeTasksOfRemoved } from "./compliance-cleanup";
 import { holidaySet, itemsOf, loadRules } from "./compliance-rules";
 
 // The departments a client is with, and the compliances of those departments that apply to it
@@ -86,10 +88,10 @@ export function matchDepartment(text: string, departments: string[]) {
  * are kept, so unticking a department drops its compliances too. With `schedule`, each kept compliance's
  * date and people are saved as given; without it they stay as they were.
  */
-export async function saveClientCompliances(tx: Prisma.TransactionClient, clientId: string, departments: string[], itemIds: string[], gstType?: GstType | "", schedule?: ComplianceScheduleInput) {
+export async function saveClientCompliances(tx: Prisma.TransactionClient, clientId: string, departments: string[], itemIds: string[], gstType?: GstType | "", schedule?: ComplianceScheduleInput, actorUserId: string | null = null) {
   const client = await tx.client.findUniqueOrThrow({ where: { id: clientId }, select: { organizationId: true, gstRegistrationType: true } });
   const organizationId = client.organizationId;
-  const choices = await tx.complianceItem.findMany({ where: { AND: [itemsOf(organizationId), { isFirmOnly: false }] }, select: { id: true, department: true, name: true, form: true, schedule: true } });
+  const choices = await tx.complianceItem.findMany({ where: { AND: [itemsOf(organizationId), { isFirmOnly: false }] }, select: { id: true, code: true, department: true, name: true, form: true, schedule: true } });
   const known = new Set([...choices.map((i) => i.department), ...EXTRA_DEPARTMENTS]);
   const depts = [...new Set(departments)].filter((d) => known.has(d));
   // The GST compliances follow the registration type (a composition dealer has no GSTR-1 / 3B, a
@@ -107,6 +109,8 @@ export async function saveClientCompliances(tx: Prisma.TransactionClient, client
   // A compliance the firm has since removed from its list is not on the form: the client keeps it.
   const dropped = current.filter((c) => !keep.has(c.complianceItemId) && offered.has(c.complianceItemId));
   if (dropped.length) await tx.clientCompliance.deleteMany({ where: { id: { in: dropped.map((d) => d.id) } } });
+  // Their open tasks go with them (client, 26 Dec 2026).
+  const closed = await closeTasksOfRemoved(tx, organizationId, dropped.map((d) => ({ clientId, complianceItemId: d.complianceItemId })), actorUserId);
 
   // Dates are checked against today: a little in the past is allowed (the task for a period still open is
   // then created at once); periods already past their due date on the day it is entered are never created.
@@ -138,25 +142,26 @@ export async function saveClientCompliances(tx: Prisma.TransactionClient, client
     if (has) await tx.clientCompliance.update({ where: { id: has.id }, data });
     else await tx.clientCompliance.create({ data: { clientId, complianceItemId: i.id, ...data, scheduledOn: start ? today : null } });
   }
-  return { departments: depts.length, compliances: items.length, scheduled };
+  return { departments: depts.length, compliances: items.length, scheduled, closed, warnings: comboWarnings(items.map((i) => i.code)).map((w) => w.text) };
 }
 
 /**
  * Trackers → "Applicable to which clients" (client video, 18 Dec 2026): tick a return / compliance Yes or No for
  * many clients at once. Yes adds it to the client's compliances (and its department), with the date for rules
- * that need one (order date of an appeal, AGM date …); No removes it from the client — tasks already created stay.
+ * that need one (order date of an appeal, AGM date …); No removes it from the client and closes its open tasks
+ * (client, 26 Dec 2026), except one whose return is already filed.
  */
 export async function setApplicable(
-  organizationId: string, clientIds: string[], itemId: string, yes: boolean, date?: string | null,
-): Promise<{ changed: number }> {
-  const item = await prisma.complianceItem.findFirst({ where: { AND: [itemsOf(organizationId), { id: itemId, isFirmOnly: false }] }, select: { id: true, department: true, name: true, schedule: true } });
+  organizationId: string, clientIds: string[], itemId: string, yes: boolean, date?: string | null, actorUserId: string | null = null,
+): Promise<{ changed: number; closed: number; warnings: string[] }> {
+  const item = await prisma.complianceItem.findFirst({ where: { AND: [itemsOf(organizationId), { id: itemId, isFirmOnly: false }] }, select: { id: true, code: true, department: true, name: true, schedule: true } });
   if (!item) throw new BusinessRuleError("Compliance not found.");
   const clients = await prisma.client.findMany({ where: { id: { in: clientIds }, organizationId }, select: { id: true, departments: true } });
   const start = date ? dateOnly(date) : null;
   if (start && !parseSchedule(item.schedule)) throw new BusinessRuleError(`${item.name} has no due date rule, so no date is needed.`);
   const today = todayDateOnly();
   if (start && (start < addDays(today, -400) || start > addDays(today, 800))) throw new BusinessRuleError("The date must be within about a year back and two years ahead.");
-  let changed = 0;
+  let changed = 0, closed = 0;
   await prisma.$transaction(async (tx) => {
     const current = await tx.clientCompliance.findMany({ where: { clientId: { in: clients.map((c) => c.id) }, complianceItemId: item.id }, select: { id: true, clientId: true } });
     const has = new Map(current.map((c) => [c.clientId, c.id]));
@@ -171,6 +176,13 @@ export async function setApplicable(
         changed++;
       }
     }
+    if (!yes) closed = await closeTasksOfRemoved(tx, organizationId, clients.filter((c) => has.has(c.id)).map((c) => ({ clientId: c.id, complianceItemId: item.id })), actorUserId);
   }, { timeout: 60_000 });
-  return { changed };
+  // Composition with regular returns, monthly with QRMP, two ITRs: said at once, to be put right.
+  const warnings: string[] = [];
+  if (yes && changed) {
+    const after = await prisma.client.findMany({ where: { id: { in: clients.map((c) => c.id) } }, select: { tradeName: true, compliances: { select: { item: { select: { code: true } } } } } });
+    for (const c of after) for (const w of comboWarnings(c.compliances.map((x) => x.item.code))) if (w.codes.includes(item.code ?? "")) warnings.push(`${c.tradeName}: ${w.text}`);
+  }
+  return { changed, closed, warnings };
 }

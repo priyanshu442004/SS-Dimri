@@ -121,7 +121,7 @@ export default async function ComplianceDuePage({ searchParams }: PageProps<"/ap
                   <Td className="text-xs">{r.department}</Td>
                   <Td><Badge tone={TONE[r.status]}>{AGENDA_STATUS_LABELS[r.status]}</Badge></Td>
                   <Td className="max-w-56 text-xs">{r.step ?? "—"}</Td>
-                  <Td className="text-xs">{r.maker ?? "—"}{r.unallocated && <span className="ml-1 inline-flex items-center gap-0.5 text-warn" title="No team allocated: it went to the fallback person"><AlertTriangle className="size-3" aria-hidden />no team</span>}</Td>
+                  <Td className="text-xs">{r.maker ?? "—"}{r.unallocated && <span className="ml-1 inline-flex items-center gap-0.5 text-warn" title="No team is allocated to this client"><AlertTriangle className="size-3" aria-hidden />no team</span>}</Td>
                   <Td>{r.taskId ? <Link href={`/app/tasks/${r.taskId}`} className="text-sm font-medium text-brand-700 hover:underline">Task</Link> : r.status === "no_date" && r.clientId && manage ? <Link href={`/app/clients/${r.clientId}?tab=details`} className="text-xs text-brand-700 hover:underline">Set date</Link> : null}</Td>
                 </tr>
               ))}

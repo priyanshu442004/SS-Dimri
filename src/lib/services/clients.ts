@@ -149,7 +149,7 @@ export async function quickRegisterClient(ctx: AppContext, v: z.infer<typeof qui
       },
     });
     await hideFromManualRules(tx, ctx.organization.id, { clientId: client.id });
-    await saveClientCompliances(tx, client.id, v["departments[]"], v["complianceItemIds[]"], v.gstRegistrationType ?? "", parseComplianceSchedule(v.complianceSchedule));
+    await saveClientCompliances(tx, client.id, v["departments[]"], v["complianceItemIds[]"], v.gstRegistrationType ?? "", parseComplianceSchedule(v.complianceSchedule), ctx.user.id);
     await audit(tx, ctx, "client.quick_registered", "client", client.id);
     await notifyRoles(tx, ctx.organization.id, ["OWNER", "ADMIN"], {
       type: "client.pending_approval",
@@ -224,6 +224,7 @@ export async function saveClientDetails(ctx: AppContext, clientId: string, v: z.
     const file = fd.get(f);
     if (hasFile(file)) uploads[f] = (await storeUpload(ctx, file, { area: "clients", ownerId: client.id, imagesOnly: f === "profilePicture" })).id;
   }
+  let saved: { closed: number; warnings: string[] } = { closed: 0, warnings: [] };
   await prisma.$transaction(async (tx) => {
     const groupId = v.groupName ? await groupIdFor(tx, ctx.organization.id, v.groupName) : null;
     await tx.client.update({
@@ -277,12 +278,12 @@ export async function saveClientDetails(ctx: AppContext, clientId: string, v: z.
         await tx.clientClassification.deleteMany({ where: { clientId: client.id, basis } });
       }
     }
-    if (v.compliancesShown) await saveClientCompliances(tx, client.id, v["departments[]"], v["complianceItemIds[]"], v.gstRegistrationType ?? "", schedule);
+    if (v.compliancesShown) saved = await saveClientCompliances(tx, client.id, v["departments[]"], v["complianceItemIds[]"], v.gstRegistrationType ?? "", schedule, ctx.user.id);
     await audit(tx, ctx, "client.details_updated", "client", client.id);
   }, { timeout: 30_000 });
   // A compliance whose task date has come gets its task now, not at the next run.
-  if (schedule) return generateComplianceTasks(ctx.organization.id, { clientId: client.id });
-  return null;
+  const created = schedule ? (await generateComplianceTasks(ctx.organization.id, { clientId: client.id })).created : 0;
+  return { created, ...saved };
 }
 
 // ------------------------------------------------------------- status transitions

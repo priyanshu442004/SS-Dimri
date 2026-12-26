@@ -5,7 +5,7 @@ import { can, isAttendanceOnly, ROLE_LABELS } from "@/lib/permissions";
 import { NO_EMPLOYEE } from "@/lib/ids";
 import { OPEN_STATUSES } from "@/lib/domain/task-workflow";
 import { isAwaitingApproval, requireContext } from "@/lib/session";
-import { deliverDueReminders } from "@/lib/services/tasks";
+import { awaitingReviewWhere, deliverDueReminders } from "@/lib/services/tasks";
 import { formatDateTime } from "@/lib/dates";
 import { syncCareersMailbox } from "@/lib/careers/mailbox";
 import { generateIfDue } from "@/lib/services/compliance-autotasks";
@@ -93,7 +93,7 @@ async function navBadges(ctx: Awaited<ReturnType<typeof requireContext>>): Promi
     can(ctx, "employees.approve")
       ? prisma.employee.count({ where: { organizationId: org, approvalStatus: { in: ["PENDING", "UNDER_REVIEW"] }, onboardingSubmittedAt: { not: null } } })
       : 0,
-    can(ctx, "tasks.use") ? prisma.task.count({ where: { organizationId: org, status: "PENDING_REVIEW", checkerEmployeeId: me } }) : 0,
+    can(ctx, "tasks.use") ? prisma.task.count({ where: awaitingReviewWhere(ctx) }) : 0,
     prisma.task.count({ where: { organizationId: org, status: { in: OPEN_STATUSES }, dueAt: { lt: new Date() }, assignments: { some: { employeeId: me, removedAt: null } } } }),
     prisma.pendingItem.count({ where: { organizationId: org, status: { not: "CLOSED" }, pendingWithEmployeeId: me } }),
   ]);

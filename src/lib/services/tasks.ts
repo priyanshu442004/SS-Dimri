@@ -5,11 +5,14 @@ import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { BusinessRuleError, zCheckbox, zOptionalText } from "@/lib/actions";
 import { can } from "@/lib/permissions";
-import { availableActions, canPerform, nextStatus, OPEN_STATUSES, type TaskAction, type TaskStatus } from "@/lib/domain/task-workflow";
+import { availableActions, CANCEL_REASONS, canPerform, nextStatus, OPEN_STATUSES, type CancelReason, type TaskAction, type TaskStatus } from "@/lib/domain/task-workflow";
+import { filedStage, referenceLabel, referenceProblem } from "@/lib/domain/tracker-registers";
+import { firstApprover } from "@/lib/domain/request-routing";
+import { routeGraph } from "./request-routing";
 import type { AppContext } from "@/lib/session";
 import { audit } from "./audit";
 import { hasFile, storeUpload } from "./files";
-import { notifyClientUsers, notifyEmployees, notifyUsers } from "./notifications";
+import { notifyClientUsers, notifyEmployees, notifyRoles, notifyUsers } from "./notifications";
 import { NoticeBatch } from "./notice-batch";
 import { deliverComplianceNotices } from "./compliance";
 import { clientScope } from "./clients";
@@ -59,6 +62,57 @@ export function taskScope(ctx: AppContext): Prisma.TaskWhereInput {
       ...(line ? [{ AND: [{ OR: [{ assignments: { some: { removedAt: null, employee: line } } }, { maker: line }, { checker: line }] }, { OR: [{ clientId: null }, { client: clientScope(ctx) }] }] }] : []),
     ],
   };
+}
+
+/**
+ * "Awaiting my review" — the list, its tab and the dashboard tile all count this (client, 26 Dec 2026: the
+ * dashboard said 10, the list 249). The tasks the person checks; and, for a lead, the ones with no checker in
+ * their view. Never the person's own work: it goes to another reviewer, unless they were named its checker.
+ */
+export function awaitingReviewWhere(ctx: AppContext): Prisma.TaskWhereInput {
+  const me = ctx.employee?.id ?? "00000000-0000-0000-0000-000000000000";
+  const othersWork: Prisma.TaskWhereInput = { OR: [{ makerEmployeeId: null }, { makerEmployeeId: { not: me } }] };
+  return {
+    AND: [taskScope(ctx), {
+      status: "PENDING_REVIEW",
+      OR: [{ checkerEmployeeId: me }, { AND: [{ reviewerEmployeeId: me }, othersWork] }, ...(can(ctx, "tasks.review") ? [{ AND: [{ checkerEmployeeId: null }, othersWork] }] : [])],
+    }],
+  };
+}
+
+/** Open tasks nobody has: the client has no team yet (client, 26 Dec 2026). They wait for an allocation. */
+export function notAllocatedWhere(ctx: AppContext): Prisma.TaskWhereInput {
+  const hide = ctx.hiddenClientIds ?? [];
+  return {
+    organizationId: ctx.organization.id, status: { in: OPEN_STATUSES }, makerEmployeeId: null, assignments: { none: { removedAt: null } }, complianceEntry: { isNot: null },
+    ...(hide.length ? { clientId: { notIn: hide } } : {}),
+  };
+}
+
+/** Gives waiting tasks to one person: an administrator to anyone, a team lead to someone of their own line. */
+export async function giveWaitingTasks(ctx: AppContext, taskIds: string[], employeeId: string): Promise<{ given: number; name: string }> {
+  if (!can(ctx, "tasks.review")) throw new BusinessRuleError("Only a team lead or an administrator gives out these tasks.");
+  const person = await prisma.employee.findFirst({
+    where: { id: employeeId, organizationId: ctx.organization.id, approvalStatus: "APPROVED", employmentStatus: { not: "EXITED" }, ...(seesFirm(ctx, "tasks.view_all") ? {} : { AND: [inLine(ctx)] }) },
+    select: { id: true, firstName: true, lastName: true },
+  });
+  if (!person) throw new BusinessRuleError("Choose someone of your own team.");
+  const name = `${person.firstName} ${person.lastName ?? ""}`.trim();
+  const tasks = await prisma.task.findMany({ where: { AND: [notAllocatedWhere(ctx), { id: { in: taskIds } }] }, select: { id: true, status: true } });
+  if (!tasks.length) throw new BusinessRuleError("Tick the tasks first. Tasks already given to someone are left out.");
+  const checker = ctx.employee && ctx.employee.id !== person.id ? ctx.employee.id : null;
+  const ids = tasks.map((t) => t.id);
+  await prisma.$transaction(async (tx) => {
+    await tx.task.updateMany({ where: { id: { in: ids } }, data: { makerEmployeeId: person.id, status: "ASSIGNED" } });
+    await tx.task.updateMany({ where: { id: { in: ids }, checkerEmployeeId: null }, data: { checkerEmployeeId: checker } });
+    for (const id of ids) {
+      await tx.taskAssignment.upsert({ where: { taskId_employeeId: { taskId: id, employeeId: person.id } }, update: { removedAt: null, assignedAt: new Date(), assignedById: ctx.user.id, sequence: null }, create: { taskId: id, employeeId: person.id, assignedById: ctx.user.id } });
+    }
+    await tx.taskActivity.createMany({ data: ids.map((id) => ({ taskId: id, actorUserId: ctx.user.id, type: "ASSIGNED" as const, toValue: person.id })) });
+    await tx.complianceEntry.updateMany({ where: { taskId: { in: ids } }, data: { responsibleEmployeeId: person.id, unallocated: false } });
+    await notifyEmployees(tx, ctx.organization.id, [person.id], { type: "task.assigned", title: ids.length === 1 ? "New task given to you" : `${ids.length} new tasks given to you`, link: ids.length === 1 ? `/app/tasks/${ids[0]}` : "/app/tasks?scope=mine" });
+  }, { timeout: 60_000 });
+  return { given: ids.length, name };
 }
 
 /** Tasks the person gave to others: created by them, or where they deputed someone (tracker, 17 Nov 2026). */
@@ -239,17 +293,49 @@ export async function nextSerial(tx: Prisma.TransactionClient, employeeId: strin
   return (await tx.timesheetEntry.count({ where: { employeeId, workDate: day } })) + 1;
 }
 
+/** What an action may carry besides the remark: the filing number and day (approve), the reason (cancel). */
+export type ActionExtra = { reference?: string; filedOn?: string; cancelReason?: string };
+
+/** The number a compliance task still needs before it can count as filed: { label } or null. */
+export async function missingReference(taskId: string): Promise<{ label: string } | null> {
+  const e = await prisma.complianceEntry.findFirst({ where: { taskId }, select: { filingReference: true, item: { select: { code: true } } } });
+  const label = e && !e.filingReference ? referenceLabel(e.item?.code) : null;
+  return label ? { label } : null;
+}
+
+/** Checks the number and day typed for a filing. */
+function checkedReference(label: string, x: ActionExtra | undefined, today: Date): { filingReference: string; filedOn: Date } {
+  const wrong = referenceProblem(label, x?.reference);
+  if (wrong) throw new BusinessRuleError(x?.reference?.trim() ? wrong : `Enter the ${label} first: without it the return cannot be marked Filed or approved.`);
+  const day = x?.filedOn ? dateOnly(x.filedOn) : today;
+  if (Number.isNaN(day.getTime())) throw new BusinessRuleError("Enter the date of filing.");
+  if (day > today) throw new BusinessRuleError("The filing date cannot be in the future.");
+  return { filingReference: x!.reference!.trim().slice(0, 100), filedOn: day };
+}
+
 /**
  * Returns the minutes added to the person's timesheet when they send the task for review
  * (time from each "Start / resume work" to the next status change), else 0.
  */
-export async function performTaskAction(ctx: AppContext, taskId: string, action: TaskAction, comment?: string): Promise<number> {
+export async function performTaskAction(ctx: AppContext, taskId: string, action: TaskAction, comment?: string, extra?: ActionExtra): Promise<number> {
   const task = await loadTaskForCtx(ctx, taskId);
   if (!task) throw new BusinessRuleError("Task not found.");
   const to = nextStatus(task.status as TaskStatus, action);
   if (!to) throw new BusinessRuleError("That change is not possible from the task's current status.");
   if (!canPerform(actorFor(ctx, task), task, action)) throw new BusinessRuleError("You are not allowed to do this on this task.");
   if (action === "request_changes" && !comment) throw new BusinessRuleError("Explain what needs to change.");
+  // Nobody's work cannot be reviewed (client, 26 Dec 2026: an Unassigned 3B stood in the review list).
+  if (action === "submit" && !task.makerEmployeeId && !task.assignments.length) throw new BusinessRuleError("This task is not allocated to anyone yet. Give it to someone first, then it can be sent for review.");
+  const reason = action === "cancel" ? extra?.cancelReason : undefined;
+  if (action === "cancel" && !(reason && Object.hasOwn(CANCEL_REASONS, reason) && reason !== "REMOVED")) throw new BusinessRuleError("Choose why the task is cancelled.");
+  if (reason === "OTHER" && !comment) throw new BusinessRuleError("Write the reason in the comment.");
+  const why = reason ? `${CANCEL_REASONS[reason as CancelReason]}${comment ? `: ${comment}` : ""}` : null;
+  // Approving files the return: not without its ARN / Ack. / Token / SRN.
+  const lacks = action === "approve" ? await missingReference(task.id) : null;
+  const filing = lacks ? checkedReference(lacks.label, extra, todayDateOnly(ctx.organization.timezone)) : null;
+  // Sent with no checker: the maker's own senior checks it (never the maker); with none, the administrators.
+  const maker = task.makerEmployeeId ?? task.assignments[0]?.employeeId ?? null;
+  const senior = action === "submit" && maker && !task.checkerEmployeeId && (!task.reviewerEmployeeId || task.reviewerEmployeeId === maker) ? firstApprover(await routeGraph(ctx.organization.id), maker, task.clientId) : null;
 
   const office = action === "submit" && ctx.employee ? (await getPolicy(ctx.organization.id)).row : null;
   return prisma.$transaction(async (tx) => {
@@ -260,13 +346,15 @@ export async function performTaskAction(ctx: AppContext, taskId: string, action:
     if (action === "submit") Object.assign(data, { makerStatus: "SUBMITTED", makerUpdatedAt: now, checkerStatus: "IN_REVIEW", checkerUpdatedAt: now });
     if (action === "approve") Object.assign(data, { checkerStatus: "APPROVED", checkerUpdatedAt: now, completedAt: now });
     if (action === "request_changes") Object.assign(data, { checkerStatus: "CHANGES_REQUESTED", checkerUpdatedAt: now, makerStatus: "IN_PROGRESS" });
-    if (action === "reopen") Object.assign(data, { completedAt: null });
+    if (action === "reopen") Object.assign(data, { completedAt: null, cancelReason: null });
+    if (action === "cancel") Object.assign(data, { cancelReason: reason });
+    if (senior && senior !== maker) Object.assign(data, { checkerEmployeeId: senior });
     const res = await tx.task.updateMany({ where: { id: task.id, status: task.status }, data });
     if (res.count !== 1) throw new BusinessRuleError("The task was updated by someone else. Refresh and try again.");
     if (action === "submit" || action === "approve") await markPlanLines(tx, task.id, todayDateOnly(ctx.organization.timezone), true);
     if (action === "request_changes" || action === "reopen") await markPlanLines(tx, task.id, todayDateOnly(ctx.organization.timezone), false);
     const change = await tx.taskActivity.create({
-      data: { taskId: task.id, actorUserId: ctx.user.id, type: "STATUS_CHANGED", fromValue: task.status, toValue: to, note: comment },
+      data: { taskId: task.id, actorUserId: ctx.user.id, type: "STATUS_CHANGED", fromValue: task.status, toValue: to, note: why ?? ([filing ? `${lacks!.label} ${filing.filingReference} · filed on ${formatDate(filing.filedOn)}` : null, comment].filter(Boolean).join(" · ") || undefined) },
     });
     if ((action === "approve" || action === "request_changes") && ctx.employee) {
       await tx.taskReview.create({
@@ -305,8 +393,10 @@ export async function performTaskAction(ctx: AppContext, taskId: string, action:
       }
     }
     if (action === "submit") {
-      const reviewers = task.checkerEmployeeId ? [task.checkerEmployeeId] : task.reviewerEmployeeId ? [task.reviewerEmployeeId] : [];
-      await notifyEmployees(tx, ctx.organization.id, reviewers, { type: "task.review", title: `Review requested: ${task.title}`, link: `/app/tasks/${task.id}` });
+      const reviewer = task.checkerEmployeeId ?? (senior && senior !== maker ? senior : null) ?? (task.reviewerEmployeeId !== maker ? task.reviewerEmployeeId : null);
+      const note = { type: "task.review", title: `Review requested: ${task.title}`, link: `/app/tasks/${task.id}` };
+      if (reviewer) await notifyEmployees(tx, ctx.organization.id, [reviewer], note);
+      else await notifyRoles(tx, ctx.organization.id, ["OWNER", "ADMIN"], note);
     }
     if (action === "approve" || action === "request_changes") {
       await notifyEmployees(tx, ctx.organization.id, task.assignments.map((a) => a.employeeId), {
@@ -318,13 +408,19 @@ export async function performTaskAction(ctx: AppContext, taskId: string, action:
     }
     // Sent for review, approved or cancelled: a request to be freed of the task needs no decision any more.
     if (action === "submit" || action === "approve" || action === "cancel") await closeEscalations(tx, task.id, action === "cancel" ? "The task was cancelled" : "The work was finished");
-    if (action === "cancel") await audit(tx, ctx, "task.cancelled", "task", task.id, { reason: comment ?? null });
+    if (action === "cancel") {
+      await audit(tx, ctx, "task.cancelled", "task", task.id, { reason: reason ?? null, note: comment ?? null });
+      // The tracker line stays, as "Not applicable" with the reason: that is what keeps the rules from making the
+      // same task again (client, 26 Dec 2026).
+      await tx.complianceEntry.updateMany({ where: { taskId: task.id }, data: { trackStatus: "NA", holdReason: why } });
+    }
+    if (action === "reopen" && task.status === "CANCELLED") await tx.complianceEntry.updateMany({ where: { taskId: task.id, trackStatus: "NA" }, data: { trackStatus: null, holdReason: null } });
     // A compliance task: the checker's approval files the compliance (tracker row done) and completes
     // its work steps; reopening it opens the row again. A notice's task marks the notice replied.
     if (action === "approve" || action === "reopen") {
       const today = todayDateOnly(ctx.organization.timezone);
       const done = action === "approve";
-      await tx.complianceEntry.updateMany({ where: { taskId: task.id }, data: { actionTaken: done, actionTakenOn: done ? today : null } });
+      await tx.complianceEntry.updateMany({ where: { taskId: task.id }, data: { actionTaken: done, actionTakenOn: done ? filing?.filedOn ?? today : null, ...(filing ?? {}), ...(done ? { trackStatus: null } : {}) } });
       if (done && task.workflowCode) {
         const steps = workflowFor(task.workflowCode)?.stages.length ?? 0;
         if (steps) await tx.task.update({ where: { id: task.id }, data: { stageNo: steps, stageUpdatedAt: now } });
@@ -349,7 +445,7 @@ export function mayReview(ctx: AppContext, task: { status: string; makerEmployee
  * Work step reached on a task with department steps (compliance workflow): the maker / assignee, checker,
  * final reviewer or a lead moves it, with the evidence saved in a note. Shown in the trackers.
  */
-export async function setTaskStage(ctx: AppContext, taskId: string, stageNo: number, note?: string) {
+export async function setTaskStage(ctx: AppContext, taskId: string, stageNo: number, note?: string, extra?: ActionExtra) {
   const task = await loadTaskForCtx(ctx, taskId);
   if (!task) throw new BusinessRuleError("Task not found.");
   const wf = workflowFor(task.workflowCode);
@@ -360,6 +456,10 @@ export async function setTaskStage(ctx: AppContext, taskId: string, stageNo: num
   const onTask = !!me && (task.assignments.some((a) => a.employeeId === me) || [task.makerEmployeeId, task.checkerEmployeeId, task.reviewerEmployeeId].includes(me) || task.onClientTeam);
   if (!onTask && !can(ctx, "tasks.review")) throw new BusinessRuleError("Only the people on this task can change its step.");
   if (stageNo === task.stageNo && !note) return;
+  // The filed step carries the ARN / Ack. / Token / SRN (client, 26 Dec 2026).
+  const at = filedStage(task.workflowCode);
+  const lacks = at && stageNo >= at && stageNo > task.stageNo ? await missingReference(task.id) : null;
+  const filing = lacks ? checkedReference(lacks.label, extra, todayDateOnly(ctx.organization.timezone)) : null;
   const stage = stageNo > 0 ? wf.stages[stageNo - 1] : null;
   // The work is finished at this step (the tracker shows it filed / done): its morning-plan line is done too.
   const finished = trackerStatus({ workflowCode: task.workflowCode, stageNo, stageUpdatedAt: new Date(), createdAt: task.createdAt, status: task.status, dueAt: null }, new Date()) === "done";
@@ -368,11 +468,12 @@ export async function setTaskStage(ctx: AppContext, taskId: string, stageNo: num
     if (finished) await markPlanLines(tx, task.id, todayDateOnly(ctx.organization.timezone), true);
     // The step is the later word: a status chosen in the tracker before it no longer holds (S.No. 212).
     await tx.complianceEntry.updateMany({ where: { taskId: task.id, trackStatus: { not: null } }, data: { trackStatus: null } });
+    if (filing) await tx.complianceEntry.updateMany({ where: { taskId: task.id }, data: filing });
     await tx.taskActivity.create({
       data: {
         taskId: task.id, actorUserId: ctx.user.id, type: "UPDATED",
         fromValue: String(task.stageNo), toValue: String(stageNo),
-        note: `${stage ? `Step ${stageNo} of ${wf.stages.length}: ${stage.name}` : "Steps reset to not started"}${note ? ` — ${note}` : ""}`,
+        note: `${stage ? `Step ${stageNo} of ${wf.stages.length}: ${stage.name}` : "Steps reset to not started"}${filing ? ` — ${lacks!.label} ${filing.filingReference} · filed on ${formatDate(filing.filedOn)}` : ""}${note ? ` — ${note}` : ""}`,
       },
     });
     const others = [...task.assignments.map((a) => a.employeeId), task.makerEmployeeId, task.checkerEmployeeId].filter((x): x is string => !!x && x !== me);
@@ -395,6 +496,9 @@ export async function saveFilingReference(ctx: AppContext, taskId: string, refer
   const me = ctx.employee?.id;
   const onTask = !!me && (task.assignments.some((a) => a.employeeId === me) || [task.makerEmployeeId, task.checkerEmployeeId, task.reviewerEmployeeId].includes(me) || task.onClientTeam);
   if (!onTask && !can(ctx, "tasks.review")) throw new BusinessRuleError("Only the people on this task can add its ARN.");
+  const label = referenceLabel((await prisma.complianceEntry.findFirst({ where: { taskId: task.id }, select: { item: { select: { code: true } } } }))?.item?.code) ?? "number";
+  const wrong = reference ? referenceProblem(label, reference) : null;
+  if (wrong) throw new BusinessRuleError(wrong);
   const day = filedOn ? dateOnly(filedOn) : null;
   if (day && day > todayDateOnly(ctx.organization.timezone)) throw new BusinessRuleError("The filing date cannot be in the future.");
   await prisma.$transaction(async (tx) => {
@@ -496,9 +600,11 @@ export async function setAssignees(ctx: AppContext, taskId: string, employeeIds:
       data: {
         makerEmployeeId: makerId ?? null,
         checkerEmployeeId: checkerId ?? null,
-        ...(task.status === "PENDING" && next.size ? { status: "ASSIGNED" } : {}),
+        // Nobody left on it: it is not allocated, and never stands in a review list (client, 26 Dec 2026).
+        ...(task.status === "PENDING" && next.size ? { status: "ASSIGNED" } : !next.size && !makerId && OPEN_STATUSES.includes(task.status as TaskStatus) ? { status: "PENDING" } : {}),
       },
     });
+    await tx.complianceEntry.updateMany({ where: { taskId: task.id }, data: { responsibleEmployeeId: makerId ?? employeeIds[0] ?? null, unallocated: !next.size && !makerId } });
     await notifyEmployees(tx, ctx.organization.id, added, { type: "task.assigned", title: `New task: ${task.title}`, link: `/app/tasks/${task.id}` });
   }, { timeout: 20_000 });
 }

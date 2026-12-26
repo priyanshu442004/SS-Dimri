@@ -63,13 +63,13 @@ export function LoginCell({ clientId, client, portal, label, loginId, hasPasswor
 
 type StatusOption = { value: string; label: string; tone: Tone };
 /** The status drop-down of a row. Filed asks for the reference and date, Hold / Pending / Not applicable for the reason. */
-export function StatusCell({ target, client, status, options, reason, reference, filedOn, refLabel, today, askFiled, askReason }: {
-  target: RowTarget; client: string; status: string; options: StatusOption[]; reason: string | null; reference: string | null; filedOn: string | null; refLabel: string; today: string; askFiled: string[]; askReason: string[];
+export function StatusCell({ target, client, status, options, reason, reference, filedOn, refLabel, today, askFiled, askReason, current }: {
+  target: RowTarget; client: string; status: string; options: StatusOption[]; reason: string | null; reference: string | null; filedOn: string | null; refLabel: string; today: string; askFiled: string[]; askReason: string[]; /** The status it has, when it is not one to choose (Filed – number pending). */ current?: StatusOption;
 }) {
   const viewOnly = useViewOnly();
   const [chosen, setChosen] = useState<string | null>(null);
   const [pending, start] = useTransition();
-  const now = options.find((o) => o.value === status);
+  const now = options.find((o) => o.value === status) ?? current;
   if (viewOnly) return <Badge tone={now?.tone ?? "neutral"}>{now?.label ?? status}</Badge>;
   const save = (next: string, extra: Record<string, string> = {}) => start(async () => {
     const r = await saveRowAction(target, { status: next, ...extra });
@@ -77,12 +77,13 @@ export function StatusCell({ target, client, status, options, reason, reference,
     if (r.ok !== false || !(askFiled.includes(next) || askReason.includes(next))) setChosen(null);
   });
   const field = "h-8 w-full rounded-md border border-line bg-surface px-2 text-xs text-ink";
-  const shown = chosen ?? status, tone = options.find((o) => o.value === shown)?.tone ?? "neutral";
+  const shown = chosen ?? status, tone = (shown === status ? now : options.find((o) => o.value === shown))?.tone ?? "neutral";
   const filed = chosen !== null && askFiled.includes(chosen), why = chosen !== null && askReason.includes(chosen);
   return (
     <div className="w-48">
       <select aria-label={`Status of ${client}`} value={shown} disabled={pending} className={clsx("h-8 w-full rounded-md border px-1.5 text-xs font-medium", TONE[tone], pending && "animate-pulse")}
         onChange={(e) => { const v = e.target.value; if (v === status) { setChosen(null); return; } setChosen(v); if (!askFiled.includes(v) && !askReason.includes(v)) save(v); }}>
+        {current && !options.some((o) => o.value === current.value) && <option value={current.value} className="bg-surface text-ink">{current.label}</option>}
         {options.map((o) => <option key={o.value} value={o.value} className="bg-surface text-ink">{o.label}</option>)}
       </select>
       {(filed || why) && (

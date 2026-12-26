@@ -7,7 +7,7 @@ import { employeeScope } from "@/lib/hierarchy";
 import { workflowFor } from "@/lib/domain/compliance-workflows";
 import { OPEN_STATUSES } from "@/lib/domain/task-workflow";
 import {
-  evidenceOf, monthDays, stepCells, tabOf, trackerStatus, TRACKER_STATUS_ORDER, workflowsOfTab, type CellState, type TrackerStatus,
+  evidenceOf, monthDays, opensOnMonth, stepCells, tabOf, trackerStatus, TRACKER_STATUS_ORDER, workflowsOfTab, type CellState, type TrackerStatus,
 } from "@/lib/domain/trackers";
 import type { AppContext } from "@/lib/session";
 import { taskScope } from "./tasks";
@@ -17,14 +17,14 @@ import { resolveComplianceTeam } from "@/lib/domain/compliance-team";
 import { clientScope } from "./clients";
 import { extensionMap, holidaySet, loadRules, stateCodeOf } from "./compliance-rules";
 import { loginInfo, mayRevealFor, type LoginInfo } from "./portal-logins";
-import type { PortalKey } from "@/lib/domain/tracker-registers";
+import { filedStage, referenceLabel, type PortalKey } from "@/lib/domain/tracker-registers";
 import { teamsOf, type MissingPick } from "./compliance-autotasks";
 
 // Trackers menu (tracker S.No. 133): each tab lists the tasks of its work steps the person may see (the
 // hierarchy rule of taskScope: firm for Owner / Admin, a lead's line, else one's own), with tiles per
 // status and the client × step matrix. The status is read from the task — nobody types it in.
 
-export type TrackerFilters = { tab?: string; view?: string; show?: string; workflow?: string; item?: string; month?: string; owner?: string; q?: string; status?: string; step?: number };
+export type TrackerFilters = { tab?: string; view?: string; show?: string; workflow?: string; item?: string; month?: string; /** "All months" chosen; without a month or this, the current month is shown. */ allMonths?: boolean; owner?: string; q?: string; status?: string; step?: number };
 
 export type TrackerRow = {
   /** Task rows: the task; rows of a period whose task is not created yet (client video, 18 Dec 2026): null. */
@@ -35,6 +35,8 @@ export type TrackerRow = {
   due: Date | null; status: TrackerStatus; stageNo: number; open: boolean; cells: CellState[]; stepLabel: string; maker: string | null; filedOn: Date | null; evidence: string | null;
   /** A return: its ARN and filing date can be typed in the tracker, also when its task is closed. */
   canReference: boolean;
+  /** The number it still lacks ("ARN"), what that number is called, and the step that files it. */
+  needs?: string | null; refLabel?: string | null; filedAt?: number | null;
   /** Login of the portal the work is done on, and the coordinator from the Team allocation (S.No. 214, 227). */
   login?: LoginInfo | null; reveal?: boolean; coordinator?: string | null;
 };
@@ -52,32 +54,42 @@ async function withPeople(ctx: AppContext, rows: (TrackerRow & { code: string })
     if (!r.clientId) continue;
     r.login = logins.get(r.clientId)?.[portalOfWorkflow(r.code)] ?? null;
     r.reveal = reveal.has(r.clientId);
-    const id = resolveComplianceTeam(teams.get(r.clientId) ?? [], departmentOfWorkflow(r.code), {}, null).makerId;
+    const id = resolveComplianceTeam(teams.get(r.clientId) ?? [], departmentOfWorkflow(r.code), {}).makerId;
     if (id) makers.set(r, id);
   }
   const names = new Map((await prisma.employee.findMany({ where: { id: { in: [...new Set(makers.values())] } }, select: { id: true, firstName: true, lastName: true } })).map((e) => [e.id, `${e.firstName} ${e.lastName ?? ""}`.trim()]));
   for (const [r, id] of makers) r.coordinator = names.get(id) ?? null;
 }
 
-export function parseTrackerFilters(sp: Record<string, string | string[] | undefined>): Required<Pick<TrackerFilters, "tab">> & TrackerFilters {
+/**
+ * `thisMonth` ("2026-12"): the page opens on the work due this month (client, 26 Dec 2026: older months were mixed
+ * in). Links to one work step or one status-less return count every month, as does "All months" (month=all).
+ */
+export function parseTrackerFilters(sp: Record<string, string | string[] | undefined>, thisMonth?: string): Required<Pick<TrackerFilters, "tab">> & TrackerFilters {
   const s = (k: string) => (typeof sp[k] === "string" ? (sp[k] as string).trim() : "");
+  const chosen = /^\d{4}-\d{2}$/.test(s("month")) ? s("month") : undefined;
+  const month = chosen ?? (s("month") !== "all" && !s("step") && thisMonth && opensOnMonth(s("tab")) ? thisMonth : undefined);
   return {
-    tab: tabOf(s("tab")).key, view: s("view") === "apply" ? "apply" : undefined, show: ["yes", "no"].includes(s("show")) ? s("show") : undefined, workflow: s("workflow") || undefined, item: /^[0-9a-f-]{36}$/i.test(s("item")) ? s("item") : undefined, month: /^\d{4}-\d{2}$/.test(s("month")) ? s("month") : undefined,
+    tab: tabOf(s("tab")).key, view: s("view") === "apply" ? "apply" : undefined, show: ["yes", "no"].includes(s("show")) ? s("show") : undefined, workflow: s("workflow") || undefined, item: /^[0-9a-f-]{36}$/i.test(s("item")) ? s("item") : undefined, month, allMonths: !month || undefined,
     owner: /^[0-9a-f-]{36}$/i.test(s("owner")) ? s("owner") : undefined, q: s("q").slice(0, 80) || undefined,
     status: (TRACKER_STATUS_ORDER as string[]).includes(s("status")) ? s("status") : undefined,
     step: /^\d{1,2}$/.test(s("step")) && Number(s("step")) > 0 ? Number(s("step")) : undefined,
   };
 }
 
-export async function trackerView(ctx: AppContext, f: TrackerFilters) {
+export async function trackerView(ctx: AppContext, f: TrackerFilters, paging?: { page: number; size: number }) {
   const tab = tabOf(f.tab);
   const workflows = workflowsOfTab(tab.key);
   const organizationId = ctx.organization.id;
   const tz = ctx.organization.timezone;
   // The returns of this tab the firm's clients have (GSTR-1, GSTR-3B, PMT-06 …): the client looks for a return, not a workflow.
-  const rules = await loadRules(organizationId);
+  const [rules, usedRows, nameWhere] = await Promise.all([
+    loadRules(organizationId),
+    prisma.clientCompliance.groupBy({ by: ["complianceItemId"], where: { client: { organizationId, status: "ACTIVE" } }, _count: { _all: true } }),
+    f.q ? clientNameWhere(organizationId, f.q) : null,
+  ]);
   const codes0 = new Set(workflows.map((w) => w.code));
-  const used = new Map((await prisma.clientCompliance.groupBy({ by: ["complianceItemId"], where: { client: { organizationId, status: "ACTIVE" } }, _count: { _all: true } })).map((r) => [r.complianceItemId, r._count._all]));
+  const used = new Map(usedRows.map((r) => [r.complianceItemId, r._count._all]));
   // Every return of the tab, also one no client has yet (GST appeal, refund …): its clients are ticked from here.
   const items = [...rules.values()]
     .filter((r) => r.workflowCode && codes0.has(r.workflowCode) && !r.isFirmOnly)
@@ -93,24 +105,24 @@ export async function trackerView(ctx: AppContext, f: TrackerFilters) {
   const clientQ = f.q ? {
     OR: [
       { tradeName: { contains: f.q, mode: "insensitive" as const } },
-      await clientNameWhere(organizationId, f.q),
+      ...(nameWhere ? [nameWhere] : []),
       { pan: { contains: f.q.toUpperCase() } },
       { gstRegistrations: { some: { gstin: { contains: f.q.toUpperCase() } } } },
     ],
   } satisfies Prisma.ClientWhereInput : null;
-  const where: Prisma.TaskWhereInput = {
+  const inTab: Prisma.TaskWhereInput = {
     AND: [
       taskScope(ctx),
       { workflowCode: { in: codes }, status: { not: "CANCELLED" } },
       // The Compliance category: tasks that belong to a client's compliance (from the rules or a compliance row).
       tab.key === "compliance" ? { complianceEntry: { isNot: null } } : {},
       item ? { complianceEntry: { complianceItemId: item.itemId } } : {},
-      monthRange ? { OR: [{ complianceEntry: { dueDate: monthDays(f.month!) } }, { complianceEntry: null, dueAt: monthRange }] } : {},
       f.owner ? { OR: [{ makerEmployeeId: f.owner }, { assignments: { some: { employeeId: f.owner, removedAt: null } } }] } : {},
       f.q && clientQ ? { OR: [{ title: { contains: f.q, mode: "insensitive" } }, { client: clientQ }] } : {},
     ],
   };
-  const tasks = codes.length ? await prisma.task.findMany({
+  const where: Prisma.TaskWhereInput = monthRange ? { AND: [inTab, { OR: [{ complianceEntry: { dueDate: monthDays(f.month!) } }, { complianceEntry: null, dueAt: monthRange }] }] } : inTab;
+  const [tasks, missingOnes, earlier] = codes.length ? await Promise.all([prisma.task.findMany({
     where,
     take: 3000,
     orderBy: [{ dueAt: { sort: "asc", nulls: "last" } }, { createdAt: "asc" }],
@@ -118,10 +130,14 @@ export async function trackerView(ctx: AppContext, f: TrackerFilters) {
       id: true, title: true, workflowCode: true, stageNo: true, stageUpdatedAt: true, createdAt: true, status: true, dueAt: true, completedAt: true,
       client: { select: { id: true, tradeName: true, gstRegistrations: { orderBy: { createdAt: "asc" }, take: 1, select: { gstin: true } } } },
       maker: { select: { firstName: true, lastName: true } },
-      complianceEntry: { select: { complianceItemId: true, periodKey: true, periodLabel: true, dueDate: true, internalDueDate: true, actionTakenOn: true, filingReference: true, filedOn: true, item: { select: { name: true } } } },
+      complianceEntry: { select: { complianceItemId: true, periodKey: true, periodLabel: true, dueDate: true, internalDueDate: true, actionTakenOn: true, filingReference: true, filedOn: true, item: { select: { name: true, code: true } } } },
       notice: { select: { reference: true } },
     },
-  }) : [];
+  }),
+  missingRows(ctx, { rules: items.filter((i) => used.has(i.itemId) && (!item || i.itemId === item.itemId)), codes, month: f.month, owner: f.owner, clientQ, tasks: [] }),
+  // Still open from the months before the one shown: said in one line, not mixed into the list.
+  monthRange ? prisma.task.count({ where: { AND: [inTab, { status: { in: OPEN_STATUSES } }, { OR: [{ complianceEntry: { dueDate: { lt: monthDays(f.month!).gte } } }, { complianceEntry: null, dueAt: { lt: monthRange.gte } }] }] } }) : 0,
+  ]) : [[], [], 0];
 
   // Filed on / ARN: the step note saved when the work reached a "Filed" step.
   const filedSteps = new Map<string, number>();
@@ -150,20 +166,26 @@ export async function trackerView(ctx: AppContext, f: TrackerFilters) {
       stageNo: n, open: OPEN_STATUSES.includes(t.status),
       stepLabel: t.status === "COMPLETED" ? "Closed" : n ? `Step ${n} of ${w.stages.length}: ${w.stages[n - 1].name}` : "Not started",
       maker: t.maker ? `${t.maker.firstName} ${t.maker.lastName ?? ""}`.trim() : null,
+      needs: t.complianceEntry && !t.complianceEntry.filingReference ? referenceLabel(t.complianceEntry.item?.code) : null, refLabel: referenceLabel(t.complianceEntry?.item?.code), filedAt: filedStage(t.workflowCode),
       canReference: !!t.complianceEntry, filedOn: t.complianceEntry?.filedOn ?? filed.get(t.id)?.at ?? t.complianceEntry?.actionTakenOn ?? (t.status === "COMPLETED" ? t.completedAt : null), evidence: t.complianceEntry?.filingReference ?? filed.get(t.id)?.evidence ?? null,
     };
   });
-  all.push(...(await missingRows(ctx, { rules: items.filter((i) => used.has(i.itemId) && (!item || i.itemId === item.itemId)), codes, month: f.month, owner: f.owner, clientQ, tasks })));
+  all.push(...missingOnes);
   all.sort((a, b) => (a.due?.getTime() ?? Infinity) - (b.due?.getTime() ?? Infinity) || a.client.localeCompare(b.client));
 
   const counts = Object.fromEntries(TRACKER_STATUS_ORDER.map((s) => [s, all.filter((r) => r.status === s).length])) as Record<TrackerStatus, number>;
   // Home screen step buttons: the open tasks waiting at that step (the step before it is done).
   const rows = all.filter((r) => (!f.status || r.status === f.status) && (!f.step || (r.taskId && r.open && r.stageNo === f.step - 1)));
   // The matrix needs one set of steps: the chosen workflow, or each workflow of the tab in turn.
-  const groups = (wf ? [wf] : workflows).map((w) => ({ workflow: w, rows: rows.filter((r) => r.code === w.code) })).filter((g) => g.rows.length || wf);
+  const ordered = (wf ? [wf] : workflows).flatMap((w) => rows.filter((r) => r.code === w.code));
+  // One page at a time: people and logins are looked up for the lines shown only (client, 26 Dec 2026: 7–8 s to open).
+  const pages = paging ? Math.max(1, Math.ceil(ordered.length / paging.size)) : 1, page = paging ? Math.min(paging.page, pages) : 1;
+  const onPage = paging ? ordered.slice((page - 1) * paging.size, page * paging.size) : ordered;
+  const groups = (wf ? [wf] : workflows).map((w) => ({ workflow: w, total: rows.filter((r) => r.code === w.code).length, rows: onPage.filter((r) => r.code === w.code) })).filter((g) => g.rows.length || wf);
   const missing = rows.filter((r) => r.pick).length;
-  await withPeople(ctx, rows);
-  return { tab, workflows, workflow: wf, items: items.map((i) => ({ id: i.itemId, name: i.name, workflowCode: i.workflowCode!, clients: used.get(i.itemId) ?? 0 })), item, counts, total: all.length, groups, rows, missing };
+  const noNumber = all.filter((r) => r.status === "done" && r.needs).length;
+  await withPeople(ctx, onPage);
+  return { tab, workflows, workflow: wf, items: items.map((i) => ({ id: i.itemId, name: i.name, workflowCode: i.workflowCode!, clients: used.get(i.itemId) ?? 0 })), item, counts, total: all.length, groups, rows, missing, earlier, noNumber, page, matching: ordered.length };
 }
 
 /**
@@ -217,7 +239,7 @@ export async function missingRows(
     for (const oc of occ) {
       if (!oc.scheduled || (l.startDate && oc.due < l.startDate)) continue;
       if (have.has(`${l.clientId}|${rule.itemId}|${oc.key}`) || have.has(`${l.clientId}|${rule.itemId}|due:${toIsoDate(oc.due)}`) || have.has(`${l.clientId}|${rule.itemId}|due:${toIsoDate(oc.originalDue)}`)) continue;
-      const team = resolveComplianceTeam(teams.get(l.clientId) ?? [], rule.department, { makerId: l.makerEmployeeId, checkerId: l.checkerEmployeeId, reviewerId: l.reviewerEmployeeId }, rule.fallbackId);
+      const team = resolveComplianceTeam(teams.get(l.clientId) ?? [], rule.department, { makerId: l.makerEmployeeId, checkerId: l.checkerEmployeeId, reviewerId: l.reviewerEmployeeId });
       if (o.owner && team.makerId !== o.owner) continue;
       if (team.makerId) makerIds.add(team.makerId);
       const overdue = oc.due < today;

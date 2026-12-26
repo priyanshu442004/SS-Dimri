@@ -22,6 +22,8 @@ import { escalationsOfTask, mayDecide, mayEscalate } from "@/lib/services/task-e
 import { mayOrder, taskRanks } from "@/lib/services/task-order";
 import { ESCALATION_STATUS, type EscalationStatus } from "@/lib/domain/task-escalation";
 import { EscalationDecision } from "../escalation";
+import { CANCEL_REASONS, type CancelReason } from "@/lib/domain/task-workflow";
+import { filedStage, referenceLabel } from "@/lib/domain/tracker-registers";
 import { EscalateForm } from "../escalation-forms";
 import { PBadge } from "../p-badge";
 import { withdrawEscalationAction } from "../actions";
@@ -43,7 +45,7 @@ export default async function TaskDetailPage({ params, searchParams }: PageProps
       maker: { select: { id: true, firstName: true, lastName: true } },
       checker: { select: { id: true, firstName: true, lastName: true } },
       reviewer: { select: { id: true, firstName: true, lastName: true } },
-      complianceEntry: { select: { id: true, department: true, periodLabel: true, dueDate: true, internalDueDate: true, actionTaken: true, actionTakenOn: true, unallocated: true, item: { select: { code: true, name: true, form: true } } } },
+      complianceEntry: { select: { id: true, department: true, periodLabel: true, dueDate: true, internalDueDate: true, filingReference: true, filedOn: true, actionTaken: true, actionTakenOn: true, unallocated: true, item: { select: { code: true, name: true, form: true } } } },
       notice: { select: { id: true, department: true, section: true, reference: true, replyDueDate: true, status: true } },
       writingFrom: { select: { firstName: true, lastName: true } },
       createdBy: { select: { name: true } },
@@ -68,6 +70,8 @@ export default async function TaskDetailPage({ params, searchParams }: PageProps
   const stages = stageProgress(t.workflowCode, t.stageNo);
   const me = ctx.employee?.id;
   const open = !["COMPLETED", "CANCELLED"].includes(t.status);
+  const numberLabel = t.complianceEntry ? referenceLabel(t.complianceEntry.item?.code) : null;
+  const needs = numberLabel && !t.complianceEntry!.filingReference ? numberLabel : null;
   const canStage = open && (can(ctx, "tasks.review") || (!!me && (t.assignments.some((a) => a.employee.id === me) || [t.makerEmployeeId, t.checkerEmployeeId, t.reviewerEmployeeId].includes(me))));
 
   // Order of work and "I can't do this task" (client, 21 Dec 2026).
@@ -216,11 +220,12 @@ export default async function TaskDetailPage({ params, searchParams }: PageProps
                   ["Compliance", `${t.complianceEntry.item?.name ?? "—"}${t.complianceEntry.item?.code ? ` (${t.complianceEntry.item.code})` : ""}`],
                   ["Period", t.complianceEntry.periodLabel],
                   ["Internal due date", t.complianceEntry.internalDueDate ? formatDate(t.complianceEntry.internalDueDate) : null],
-                  ["Statutory due date", formatDate(t.complianceEntry.dueDate)],
+                  ["Statutory due date", <span key="s">{formatDate(t.complianceEntry.dueDate)}{open && !t.complianceEntry.actionTaken && t.complianceEntry.dueDate < new Date(new Date().toDateString()) && <> <Badge tone="danger">Already passed</Badge></>}</span>],
+                  ...(numberLabel ? [[numberLabel, t.complianceEntry.filingReference ? <span key="n">{t.complianceEntry.filingReference}{t.complianceEntry.filedOn && <span className="text-muted"> · filed on {formatDate(t.complianceEntry.filedOn)}</span>}</span> : <Badge key="n" tone="warn">{t.complianceEntry.actionTaken ? "Filed – number pending" : "Needed before approval"}</Badge>] as [string, React.ReactNode]] : []),
                   ["Filing", t.complianceEntry.actionTaken ? `Done${t.complianceEntry.actionTakenOn ? ` on ${formatDate(t.complianceEntry.actionTakenOn)}` : ""}` : "Not done yet: approving this task marks it done"],
                 ]}
               />
-              {t.complianceEntry.unallocated && <p className="mt-3 rounded-md bg-warn-bg px-2 py-1.5 text-xs text-warn">No team is allocated to this client, so the task came to the person set in the compliance rules. Allocate a team under Team allocation.</p>}
+              {t.complianceEntry.unallocated && !t.assignments.length && !t.makerEmployeeId && <p className="mt-3 rounded-md bg-warn-bg px-2 py-1.5 text-xs text-warn">No team is allocated to this client yet, so nobody has this task. {can(ctx, "allocations.manage") ? <Link href={`/app/allocations?client=${t.clientId ?? ""}`} className="font-medium underline">Allocate a team</Link> : "Ask an administrator to allocate a team"}: the task then goes to it by itself.</p>}
               <p className="mt-3 text-xs"><Link href={`/app/compliances/due?client=${t.clientId ?? ""}`} className="text-brand-700 hover:underline">All due dates of this client →</Link></p>
             </Card>
           )}
@@ -232,15 +237,16 @@ export default async function TaskDetailPage({ params, searchParams }: PageProps
           )}
           {stages && (
             <Card title={`Work steps · ${stages.workflow.label}`} actions={<span className="text-xs text-muted">{stages.stageNo} of {stages.total} · {stages.percent}%</span>}>
-              <StageForm action={setTaskStageAction.bind(null, t.id)} stages={stages.workflow.stages} current={stages.stageNo} canEdit={canStage} />
+              <StageForm action={setTaskStageAction.bind(null, t.id)} stages={stages.workflow.stages} current={stages.stageNo} canEdit={canStage} needs={needs} filedAt={filedStage(t.workflowCode)} />
             </Card>
           )}
           <Card title="Update status">
+            {t.status === "CANCELLED" && t.cancelReason && <p className="mb-3 rounded-md bg-subtle px-3 py-2 text-sm">Cancelled: <strong>{CANCEL_REASONS[t.cancelReason as CancelReason] ?? t.cancelReason}</strong></p>}
             {actions.length === 0 ? (
               <p className="text-sm text-muted">No status changes available to you right now.</p>
             ) : (
               <>
-                <TransitionForm action={taskTransitionAction.bind(null, t.id)} actions={actions.map((a) => ({ action: a, label: TASK_ACTION_LABELS[a] }))} />
+                <TransitionForm action={taskTransitionAction.bind(null, t.id)} actions={actions.map((a) => ({ action: a, label: TASK_ACTION_LABELS[a] }))} needs={needs} />
                 {actions.includes("submit") && ctx.employee && <p className="mt-3 text-xs text-muted">When you submit for review, the time you worked on this task (from “Start / resume work”) is added to your timesheet.</p>}
               </>
             )}

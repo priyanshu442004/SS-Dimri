@@ -1877,6 +1877,8 @@ model Task {
   dueAt           DateTime?    @map("due_at") @db.Timestamptz(3)
   status          TaskStatus   @default(PENDING)
   completedAt     DateTime?    @map("completed_at") @db.Timestamptz(3)
+  /// Why it was cancelled: a key of CANCEL_REASONS (domain/task-workflow.ts).
+  cancelReason    String?      @map("cancel_reason") @db.VarChar(24)
 
   /// "Writing for — client side / remark".
   writingForRemark      String? @map("writing_for_remark") @db.Text
@@ -1935,6 +1937,7 @@ model Task {
   escalations       TaskEscalation[]
 
   @@index([organizationId, status, dueAt])
+  @@index([organizationId, workflowCode])
   @@index([clientId, status])
   @@index([makerEmployeeId])
   @@index([checkerEmployeeId])
@@ -2929,6 +2932,7 @@ model ComplianceEntry {
   @@unique([clientId, complianceItemId, periodKey])
   @@index([organizationId, department, dueDate])
   @@index([organizationId, actionTaken, internalDueDate])
+  @@index([organizationId, dueDate])
   @@index([clientId])
   @@index([responsibleEmployeeId])
   @@map("compliance_entries")
@@ -3779,6 +3783,8 @@ model AdvanceRequest {
   employeeId       String    @map("employee_id") @db.Uuid
   amount           Decimal   @db.Decimal(12, 2)
   monthlyDeduction Decimal   @map("monthly_deduction") @db.Decimal(12, 2)
+  /// "Deduct in salary of": the first month the person asks the deduction to start in (YYYY-MM).
+  startMonth       String?   @map("start_month") @db.VarChar(7)
   reason           String    @db.Text
   /// PENDING, APPROVED, REJECTED or CANCELLED.
   status           String    @default("PENDING") @db.VarChar(12)

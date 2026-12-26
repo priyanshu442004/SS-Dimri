@@ -134,12 +134,15 @@ export function mineToDecide(ctx: AppContext) {
   return { employeeId: { not: me }, OR: [{ approverEmployeeId: me }, ...(can(ctx, "org.manage") ? [{ approverEmployeeId: null }] : [])] };
 }
 
-/** Requests of this member's people that are with another senior now: to follow, not to decide. */
+/**
+ * Requests that are with a senior now: to follow, not to decide. For the administrators only: a senior sees the
+ * requests sent to them and nobody else's (client, 26 Dec 2026, S.No. 231).
+ */
 export async function withOtherSeniors(ctx: AppContext) {
   const scope = await leadScopeIds(ctx);
-  if (scope !== "ALL" && !scope.length) return [];
+  if (scope !== "ALL" || !can(ctx, "org.manage")) return [];
   const me = ctx.employee?.id ?? NO_EMPLOYEE;
-  const where = { organizationId: ctx.organization.id, employeeId: scope === "ALL" ? { not: me } : { in: scope }, approverEmployeeId: { not: null }, NOT: { approverEmployeeId: me } };
+  const where = { organizationId: ctx.organization.id, employeeId: { not: me }, approverEmployeeId: { not: null }, NOT: { approverEmployeeId: me } };
   const select = { id: true, approverSince: true, approverLevel: true, employee: { select: { firstName: true, lastName: true } }, approver: { select: { firstName: true, lastName: true } } };
   const [att, leave] = await Promise.all([
     prisma.attendanceRequest.findMany({ where: { ...where, status: "PENDING" }, orderBy: { approverSince: "asc" }, take: 50, select: { ...select, kind: true, requestDate: true } }),

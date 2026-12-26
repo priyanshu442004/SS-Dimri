@@ -95,6 +95,9 @@ export function stepCells(t: TrackerTaskInput, now: Date): CellState[] {
 
 export const CELL_LABELS: Record<CellState, string> = { done: "Done", working: "Working", overdue: "Overdue", todo: "Not started", na: "N.A." };
 
+/** Tabs whose work falls due month by month: they open on the current month (client, 26 Dec 2026). Notices, appeals, refunds: all open ones. */
+export const opensOnMonth = (tab: string | undefined) => !["notices", "appeals", "refunds", "utility", "iec"].includes(tabOf(tab).key);
+
 export function tabOf(key: string | undefined): (typeof TRACKER_TABS)[number] {
   return TRACKER_TABS.find((t) => t.key === key) ?? TRACKER_TABS[0];
 }

@@ -5,13 +5,14 @@ import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { can } from "@/lib/permissions";
 import { requireCapability } from "@/lib/session";
-import { formatDateTime, isoDateInTz } from "@/lib/dates";
+import { formatDate, formatDateTime, isoDateInTz } from "@/lib/dates";
 import { stageProgress } from "@/lib/domain/compliance-workflows";
 import { isTaskOverdue } from "@/lib/domain/derived";
 import { OPEN_STATUSES } from "@/lib/domain/task-workflow";
-import { taskTransitionAction } from "./actions";
-import { ReviewRow } from "./review-row";
-import { assignedByMe, mayEditTask, mayReview, taskScope } from "@/lib/services/tasks";
+import { referenceLabel } from "@/lib/domain/tracker-registers";
+import { BulkReviewBar, BulkTick, ReviewRow } from "./review-row";
+import { NotAllocatedTab } from "./not-allocated-tab";
+import { assignedByMe, awaitingReviewWhere, mayEditTask, mayReview, notAllocatedWhere, taskScope } from "@/lib/services/tasks";
 import { MonthCalendar } from "@/components/month-calendar";
 import { Badge, EmptyState, LinkButton, PageHeader, Pagination, StatusBadge, TabNav, Table, Td, Th } from "@/components/ui";
 import { ListChecks, Mic } from "lucide-react";
@@ -21,7 +22,7 @@ import { mayOrderSomeone, taskRanks } from "@/lib/services/task-order";
 import { OrderTab } from "./order-tab";
 import { PBadge } from "./p-badge";
 
-const PAGE_SIZE = 15;
+const LIST_SIZE = 15, REVIEW_SIZE = 50;
 
 const BOARD: { title: string; statuses: string[] }[] = [
   { title: "To do", statuses: ["PENDING", "ASSIGNED"] },
@@ -45,9 +46,10 @@ export default async function TasksPage({ searchParams }: PageProps<"/app/tasks"
   const me = ctx.employee?.id ?? NO_EMPLOYEE;
   // Tasks open on "My tasks" for everyone (tracker S.No. 77). The other tabs show only to those who use them:
   // "Assigned by me" to people who have given tasks, "Awaiting my review" to reviewers, "All tasks" to leads.
-  const [givenCount, reviewCount, orders] = await Promise.all([
+  const [givenCount, reviewCount, waitingCount, orders] = await Promise.all([
     prisma.task.count({ where: { AND: [taskScope(ctx), assignedByMe(ctx)] } }),
-    prisma.task.count({ where: { AND: [taskScope(ctx), { status: "PENDING_REVIEW", checkerEmployeeId: me }] } }),
+    prisma.task.count({ where: awaitingReviewWhere(ctx) }),
+    can(ctx, "tasks.review") ? prisma.task.count({ where: notAllocatedWhere(ctx) }) : 0,
     mayOrderSomeone(ctx),
   ]);
   const tabs = {
@@ -55,9 +57,12 @@ export default async function TasksPage({ searchParams }: PageProps<"/app/tasks"
     review: can(ctx, "tasks.review") || reviewCount > 0,
     all: can(ctx, "tasks.view_all"),
     order: orders,
+    unallocated: can(ctx, "tasks.review"),
   };
   const asked = typeof sp.scope === "string" ? sp.scope : "mine";
   const scope = asked === "mine" || (asked in tabs && tabs[asked as keyof typeof tabs]) ? asked : "mine";
+  // The review list is worked through many at a time (approve / send back ticked).
+  const PAGE_SIZE = scope === "review" ? REVIEW_SIZE : LIST_SIZE;
   const state = typeof sp.state === "string" ? sp.state : "open";
   const clientId = typeof sp.client === "string" && /^[0-9a-f-]{36}$/i.test(sp.client) ? sp.client : "";
   const priority = sp.priority === "ASAP" || sp.priority === "HIGH" || sp.priority === "MEDIUM" || sp.priority === "LOW" ? sp.priority : "";
@@ -76,7 +81,7 @@ export default async function TasksPage({ searchParams }: PageProps<"/app/tasks"
       taskScope(ctx),
       scope === "mine" ? { OR: [{ assignments: { some: { employeeId: me, removedAt: null } } }, { makerEmployeeId: me }] } : {},
       scope === "assigned" ? assignedByMe(ctx) : {},
-      scope === "review" ? { status: "PENDING_REVIEW", OR: [{ checkerEmployeeId: me }, { reviewerEmployeeId: me }, ...(can(ctx, "tasks.review") ? [{ checkerEmployeeId: null }] : [])] } : {},
+      scope === "review" ? awaitingReviewWhere(ctx) : {},
       state === "open" ? { status: { in: OPEN_STATUSES } } : state === "overdue" ? { status: { in: OPEN_STATUSES }, dueAt: { lt: new Date() } } : state === "done" ? { status: { in: ["COMPLETED", "CANCELLED"] } } : {},
       clientId ? { clientId } : {},
       priority === "ASAP" ? { isAsap: true } : priority ? { priority } : {},
@@ -101,6 +106,9 @@ export default async function TasksPage({ searchParams }: PageProps<"/app/tasks"
         id: true, title: true, status: true, priority: true, isAsap: true, dueAt: true, makerStatus: true, checkerStatus: true, createdById: true, workflowCode: true, stageNo: true, makerEmployeeId: true, checkerEmployeeId: true, reviewerEmployeeId: true,
         _count: { select: { attachments: { where: { kind: "AUDIO" } } } },
         client: { select: { tradeName: true } },
+        cancelReason: true,
+        maker: { select: { firstName: true } },
+        complianceEntry: { select: { dueDate: true, filingReference: true, unallocated: true, item: { select: { code: true } } } },
         assignments: { where: { removedAt: null }, select: { assignedById: true, employeeId: true, employee: { select: { firstName: true } } } },
       },
     }),
@@ -136,12 +144,13 @@ export default async function TasksPage({ searchParams }: PageProps<"/app/tasks"
         tabs={[
           { key: "mine", label: "My tasks", href: params({ scope: "mine", page: 1 }) },
           ...(tabs.assigned ? [{ key: "assigned", label: "Assigned by me", href: params({ scope: "assigned", state: "all", page: 1 }) }] : []),
-          ...(tabs.review ? [{ key: "review", label: "Awaiting my review", href: params({ scope: "review", state: "all", page: 1 }) }] : []),
+          ...(tabs.review ? [{ key: "review", label: `Awaiting my review${reviewCount ? ` (${reviewCount})` : ""}`, href: params({ scope: "review", state: "all", page: 1 }) }] : []),
           ...(tabs.all ? [{ key: "all", label: seesFirm(ctx, "tasks.view_all") ? "All tasks" : "Team tasks (my line)", href: params({ scope: "all", page: 1 }) }] : []),
+          ...(tabs.unallocated ? [{ key: "unallocated", label: `Not allocated${waitingCount ? ` (${waitingCount})` : ""}`, href: "/app/tasks?scope=unallocated" }] : []),
           ...(tabs.order ? [{ key: "order", label: "Order of work", href: "/app/tasks?scope=order" }] : []),
         ]}
       />
-      {scope === "order" ? <OrderTab ctx={ctx} person={typeof sp.person === "string" && /^[0-9a-f-]{36}$/i.test(sp.person) ? sp.person : ""} /> : <>
+      {scope === "unallocated" ? <NotAllocatedTab ctx={ctx} q={typeof sp.q === "string" ? sp.q.trim().slice(0, 100) : ""} page={page} /> : scope === "order" ? <OrderTab ctx={ctx} person={typeof sp.person === "string" && /^[0-9a-f-]{36}$/i.test(sp.person) ? sp.person : ""} /> : <>
       <form className="mb-4 flex flex-wrap items-center gap-2" aria-label="Filters">
         <input type="hidden" name="scope" value={scope} />
         <input type="hidden" name="view" value={view} />
@@ -223,6 +232,7 @@ export default async function TasksPage({ searchParams }: PageProps<"/app/tasks"
         </EmptyState>
       ) : (
         <>
+          {scope === "review" && <BulkReviewBar mayCancel={can(ctx, "tasks.cancel")} />}
           <Pagination top page={page} pageSize={PAGE_SIZE} total={total} hrefFor={(p) => params({ page: p })} />
           {/* Phones: compact rows instead of a squeezed table */}
           <ul className="divide-y divide-line rounded-lg border border-line bg-surface md:hidden">
@@ -232,34 +242,35 @@ export default async function TasksPage({ searchParams }: PageProps<"/app/tasks"
                   <span className="flex items-start justify-between gap-2"><span className="font-medium text-brand-700"><PBadge n={rank(t)} /> {t.title}</span><StatusBadge status={t.status} /></span>
                   <span className="mt-1 block text-xs text-muted">{t.client?.tradeName ?? "Internal"} · {people(t) || "Unassigned"}</span>
                   <StepLine code={t.workflowCode} n={t.stageNo} />
-                  <span className="mt-1.5 flex flex-wrap items-center gap-1 text-xs text-muted">{t.isAsap && <Badge tone="danger">Urgent</Badge>}<StatusBadge status={t.priority} />{isTaskOverdue(t) && <StatusBadge status="OVERDUE" />}{escalated.has(t.id) && <Badge tone="warn">Escalated</Badge>}{t.dueAt && <span>Due {formatDateTime(t.dueAt)}</span>}</span>
+                  <span className="mt-1.5 flex flex-wrap items-center gap-1 text-xs text-muted">{t.isAsap && <Badge tone="danger">Urgent</Badge>}<StatusBadge status={t.priority} />{isTaskOverdue(t) && <StatusBadge status="OVERDUE" />}{escalated.has(t.id) && <Badge tone="warn">Escalated</Badge>}{t.dueAt && <span>Due {formatDateTime(t.dueAt)}</span>}{t.complianceEntry && <span>· statutory {formatDate(t.complianceEntry.dueDate)}</span>}</span>
                 </Link>
-                {scope === "review" && mayReview(ctx, t) && <div className="px-4 pb-3"><ReviewRow action={taskTransitionAction.bind(null, t.id)} title={t.title} /></div>}
+                {scope === "review" && mayReview(ctx, t) && <div className="flex items-start gap-3 px-4 pb-3"><span className="pt-2"><BulkTick id={t.id} title={t.title} /></span><ReviewRow id={t.id} title={t.title} needs={needs(t)} /></div>}
               </li>
             ))}
           </ul>
           <div className="hidden md:block">
           <Table minWidth={860} paginate={false}>
-            <thead><tr><Th>Task</Th><Th>Client</Th><Th>Assigned to</Th><Th>Priority</Th><Th>Due</Th><Th>Status</Th><Th>Maker / checker</Th>{scope === "review" && <Th>Your review</Th>}</tr></thead>
+            <thead><tr>{scope === "review" && <Th><span className="sr-only">Tick</span></Th>}<Th>Task</Th><Th>Client</Th><Th>Assigned to</Th><Th>Priority</Th><Th>Due</Th><Th>Status</Th><Th>Maker / checker</Th>{scope === "review" && <Th>Your review</Th>}</tr></thead>
             <tbody>
               {tasks.map((t) => (
                 <tr key={t.id} className="hover:bg-subtle/50">
+                  {scope === "review" && <Td>{mayReview(ctx, t) && <BulkTick id={t.id} title={t.title} />}</Td>}
                   <Td>
                     <PBadge n={rank(t)} /> <Link href={`/app/tasks/${t.id}`} className="font-medium text-brand-700 hover:underline">{t.title}</Link>
                     {t._count.attachments > 0 && <Mic className="ml-1.5 inline size-3.5 text-muted" role="img" aria-label="Has a voice note" />}
                     <StepLine code={t.workflowCode} n={t.stageNo} />
                   </Td>
                   <Td>{t.client?.tradeName ?? "—"}</Td>
-                  <Td className="text-xs">{people(t) || <span className="text-muted">Unassigned</span>}</Td>
+                  <Td className="text-xs">{people(t) || (t.maker?.firstName ?? <Badge tone="warn">Not allocated</Badge>)}</Td>
                   <Td><span className="flex gap-1">{t.isAsap && <Badge tone="danger">Urgent</Badge>}<StatusBadge status={t.priority} /></span></Td>
-                  <Td className="text-xs">{formatDateTime(t.dueAt)} {isTaskOverdue(t) && <div><StatusBadge status="OVERDUE" /></div>}</Td>
+                  <Td className="text-xs">{formatDateTime(t.dueAt)}{t.complianceEntry && <div className="text-muted">Statutory {formatDate(t.complianceEntry.dueDate)}</div>} {isTaskOverdue(t) && <div><StatusBadge status="OVERDUE" /></div>}</Td>
                   <Td><StatusBadge status={t.status} />{escalated.has(t.id) && <div className="mt-1"><Badge tone="warn">Escalated</Badge></div>}</Td>
                   <Td className="text-xs text-muted">
                     {t.makerStatus.replaceAll("_", " ").toLowerCase()} / {t.checkerStatus.replaceAll("_", " ").toLowerCase()}
                     {mayEditTask(ctx, t) && <Link href={`/app/tasks/${t.id}?edit=1#edit`} className="ml-2 font-medium text-brand-700 hover:underline">Edit</Link>}
                     {scope === "mine" && !ctx.viewOnly && !escalated.has(t.id) && OPEN_STATUSES.includes(t.status) && t.status !== "PENDING_REVIEW" && <Link href={`/app/tasks/${t.id}?escalate=1#escalate`} className="ml-2 font-medium text-brand-700 hover:underline">Can&apos;t do it?</Link>}
                   </Td>
-                  {scope === "review" && <Td>{mayReview(ctx, t) ? <ReviewRow action={taskTransitionAction.bind(null, t.id)} title={t.title} /> : <span className="text-xs text-muted">Open the task</span>}</Td>}
+                  {scope === "review" && <Td>{mayReview(ctx, t) ? <ReviewRow id={t.id} title={t.title} needs={needs(t)} /> : <span className="text-xs text-muted">Open the task</span>}</Td>}
                 </tr>
               ))}
             </tbody>
@@ -272,6 +283,9 @@ export default async function TasksPage({ searchParams }: PageProps<"/app/tasks"
     </>
   );
 }
+
+/** The number a return still needs before it can be approved ("ARN"), else null. */
+const needs = (t: { complianceEntry: { filingReference: string | null; item: { code: string | null } | null } | null }) => (t.complianceEntry && !t.complianceEntry.filingReference ? referenceLabel(t.complianceEntry.item?.code) : null);
 
 /** "Step 3 of 9 · Compliance summary prepared" under a compliance task's title. */
 function StepLine({ code, n }: { code: string | null; n: number }) {

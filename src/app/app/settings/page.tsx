@@ -5,6 +5,7 @@ import { prisma } from "@/lib/db";
 import { requireCapability } from "@/lib/session";
 import { CAPABILITIES, can, ROLE_LABELS, type Capability, type Role } from "@/lib/permissions";
 import { formatDate, formatDateTime, toIsoDate } from "@/lib/dates";
+import { noPlaceCount } from "@/lib/services/data-checks";
 import { getPolicy } from "@/lib/services/attendance";
 import { Card, DetailList, humanize, Notice, PageHeader, Pagination, TabNav, Table, Td, Th } from "@/components/ui";
 import { ActionButton } from "@/components/action-button";
@@ -193,8 +194,8 @@ export default async function SettingsPage({ searchParams }: PageProps<"/app/set
 
   /** Office location(s) for the attendance geofence (client feedback, 8 Dec 2026). */
   async function LocationsTab() {
-    const [{ row }, places, counts, missing] = await Promise.all([
-      getPolicy(ctx.organization.id), listPlaces(ctx, null), placeCounts(ctx.organization.id),
+    const [{ row }, places, counts, missingCount, missing] = await Promise.all([
+      getPolicy(ctx.organization.id), listPlaces(ctx, null), placeCounts(ctx.organization.id), noPlaceCount(ctx.organization.id),
       prisma.client.findMany({ where: { organizationId: ctx.organization.id, status: "ACTIVE", geoPlaces: { none: {} } }, orderBy: { tradeName: "asc" }, take: 60, select: { id: true, tradeName: true } }),
     ]);
     const mode = row.geofenceMode === "FLAG" ? "allowed but flagged in Exception reports" : row.geofenceMode === "OFF" ? "not checked (switched off)" : "not allowed";
@@ -213,10 +214,10 @@ export default async function SettingsPage({ searchParams }: PageProps<"/app/set
             <li>Someone refused can ask to be allowed once: decide under <Link href="/app/attendance?tab=location" className="font-medium text-brand-700 hover:underline">Attendance → Location permissions</Link>.</li>
           </ul>
         </Card>
-        <Card title={`Active clients without a location (${missing.length}${missing.length === 60 ? "+" : ""})`} className="xl:col-start-1">
+        <Card title={`Active clients without a location (${missingCount})`} className="xl:col-start-1">
           {missing.length === 0 ? <p className="text-sm text-muted">Every active client has a location.</p> : (
             <>
-              <p className="mb-3 text-sm text-muted">Open a client and use <strong className="text-ink">Locations for attendance</strong> to add its site(s).</p>
+              <p className="mb-3 text-sm text-muted">Open a client and use <strong className="text-ink">Locations for attendance</strong> to add its site(s). The full list with an Excel file is under <Link href="/app/data-checks?tab=places" className="font-medium text-brand-700 hover:underline">Set-up checks</Link>.</p>
               <ul className="flex flex-wrap gap-2 text-sm">
                 {missing.map((c) => <li key={c.id}><Link href={`/app/clients/${c.id}#locations`} className="inline-block rounded-md border border-line px-2 py-1 hover:bg-subtle">{c.tradeName}</Link></li>)}
               </ul>

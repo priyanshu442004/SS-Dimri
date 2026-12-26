@@ -1,8 +1,8 @@
 "use client";
 
 import { ChevronDown } from "lucide-react";
-import { inputCls } from "@/components/form";
 import { byRank } from "@/lib/domain/task-order";
+import { ReasonPicker } from "./reason-picker";
 import { PBadge } from "../tasks/p-badge";
 import type { EditorLine, Keyed, PlanStatus } from "./plan-editor";
 
@@ -26,21 +26,7 @@ export function StatusPicker({ name, value, onChange, label }: { name: string; v
   );
 }
 
-/** Who a line not done waits for. "Client" puts it on the Client Pending Report. */
-export function PendingWith({ value, onChange, label }: { value: EditorLine["pendingWith"]; onChange: (v: EditorLine["pendingWith"]) => void; label: string }) {
-  return (
-    <label className="text-xs font-medium">Pending with
-      <select value={value ?? ""} onChange={(e) => onChange((e.target.value || null) as EditorLine["pendingWith"])} aria-label={label} className={`${inputCls} mt-1 block sm:w-40`}>
-        <option value="">Not said</option>
-        <option value="CLIENT">Client</option>
-        <option value="TEAM">Our team</option>
-      </select>
-    </label>
-  );
-}
-
 const day = (iso: string) => iso.split("-").reverse().join("-");
-const REASON_HINT = "e.g. waiting for data from the client";
 
 /**
  * Compliance tasks and bills that joined the plan by themselves. They are not typed in or removed here, so they
@@ -66,7 +52,6 @@ function AutoGroup({ task, rows, eod, update }: { task: string; rows: Keyed<Edit
   const keys = rows.map((r) => r._k);
   const status = rows.every((r) => r.status === rows[0].status) ? rows[0].status : null;
   const reason = rows.every((r) => r.reason === rows[0].reason) ? rows[0].reason ?? "" : "";
-  const pendingWith = rows.every((r) => r.pendingWith === rows[0].pendingWith) ? rows[0].pendingWith ?? null : null;
   const open = rows.filter((r) => !r.status).length;
   const due = [...new Set(rows.map((r) => r.expectedBy).filter(Boolean))].sort()[0];
   const one = rows.length === 1;
@@ -81,8 +66,7 @@ function AutoGroup({ task, rows, eod, update }: { task: string; rows: Keyed<Edit
       </div>
       {eod && status && status !== "DONE" && (
         <div className="mt-2 flex flex-wrap items-end gap-2">
-          <PendingWith value={pendingWith} onChange={(v) => update(keys, { pendingWith: v })} label={`Pending with, ${task}`} />
-          <input value={reason} onChange={(e) => update(keys, { reason: e.target.value })} placeholder={`Reason it is not done, ${REASON_HINT}`} aria-label={`Reason for ${task}`} className={`${inputCls} min-w-48 flex-1`} required />
+          <ReasonPicker value={reason} onChange={(v) => update(keys, { reason: v })} label={`Reason for ${task}`} />
         </div>
       )}
       {!one && (
@@ -92,8 +76,7 @@ function AutoGroup({ task, rows, eod, update }: { task: string; rows: Keyed<Edit
             {rows.map((r) => eod ? (
               <li key={r._k} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs">
                 <PBadge n={r.rank} /><span className="min-w-0 flex-1 truncate">{r.clientName ?? "Office"}</span>
-                {r.status && r.status !== "DONE" && status === null && <PendingWith value={r.pendingWith} onChange={(v) => update([r._k], { pendingWith: v })} label={`Pending with, ${r.clientName ?? task}`} />}
-                {r.status && r.status !== "DONE" && status === null && <input value={r.reason ?? ""} onChange={(e) => update([r._k], { reason: e.target.value })} placeholder="Reason" aria-label={`Reason for ${r.clientName ?? task}`} className="h-8 w-full rounded-md border border-line bg-surface px-2 text-xs sm:w-56" required />}
+                {r.status && r.status !== "DONE" && status === null && <ReasonPicker compact value={r.reason} onChange={(v) => update([r._k], { reason: v })} label={`Reason for ${r.clientName ?? task}`} />}
                 <StatusPicker name={`s-${r._k}`} value={r.status} label={`Status of ${task} for ${r.clientName ?? "the office"}`} onChange={(s) => update([r._k], { status: s })} />
               </li>
             ) : <li key={r._k} className="break-inside-avoid py-0.5">{r.rank && <><PBadge n={r.rank} /> </>}{r.clientName ?? "Office"}</li>)}

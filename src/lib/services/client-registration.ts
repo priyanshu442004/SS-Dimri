@@ -214,7 +214,7 @@ export async function registerClient(ctx: AppContext, v: z.infer<typeof fullRegi
       });
       await hideFromManualRules(tx, organizationId, { clientId: client.id });
       if (v.people.length) await tx.constitutionMember.createMany({ data: representativeRows(organizationId, client.id, v.people) });
-      await saveClientCompliances(tx, client.id, v["departments[]"], v["complianceItemIds[]"], v.gstRegistrationType ?? "", parseComplianceSchedule(v.complianceSchedule));
+      await saveClientCompliances(tx, client.id, v["departments[]"], v["complianceItemIds[]"], v.gstRegistrationType ?? "", parseComplianceSchedule(v.complianceSchedule), ctx.user.id);
       await audit(tx, ctx, "client.registered_full", "client", client.id);
       await notifyRoles(tx, organizationId, ["OWNER", "ADMIN"], {
         type: "client.pending_approval",

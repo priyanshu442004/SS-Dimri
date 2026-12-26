@@ -201,7 +201,9 @@ export default async function PayrollPage({ searchParams }: PageProps<"/app/payr
   /** Own advances with deductions and balance, and the request form (tracker S.No. 126). */
   async function MyAdvances() {
     if (!ctx.employee) return null;
-    const [rows, requests, standing] = await Promise.all([advancesOf(ctx.organization.id, ctx.employee.id, month), myAdvanceRequests(ctx), advanceStanding(ctx.organization.id, ctx.employee.id, ctx.organization.timezone)]);
+    const [rows, requests, standing, payDay] = await Promise.all([advancesOf(ctx.organization.id, ctx.employee.id, month), myAdvanceRequests(ctx), advanceStanding(ctx.organization.id, ctx.employee.id, ctx.organization.timezone), salaryPayDay(ctx.organization.id)]);
+    const [cy, cm] = today.slice(0, 7).split("-").map(Number);
+    const nextMonth = `${cm === 12 ? cy + 1 : cy}-${String(cm === 12 ? 1 : cm + 1).padStart(2, "0")}`;
     const pol = standing.policy;
     const policyLines = [
       pol.minServiceMonths > 0 && `at least ${pol.minServiceMonths} months of service`,
@@ -230,9 +232,9 @@ export default async function PayrollPage({ searchParams }: PageProps<"/app/payr
           <div>
             <h3 className="mb-2 text-sm font-semibold">Request an advance</h3>
             {policyLines.length > 0 && <p className="mb-2 text-xs text-muted">Advance policy: {policyLines.join(" · ")}. The ERP checks this before your request goes to an administrator.</p>}
-            {waiting ? <Notice tone="info">Your request for {inr(Number(waiting.amount))} ({inr(Number(waiting.monthlyDeduction))} a month) is waiting for an administrator.</Notice>
+            {waiting ? <Notice tone="info">Your request for {inr(Number(waiting.amount))} ({inr(Number(waiting.monthlyDeduction))} a month{waiting.startMonth && ` from ${monthName(waiting.startMonth)} salary`}) is waiting for an administrator.</Notice>
               : blockers.length ? <Notice tone="warn">{blockers.join(" ")}</Notice>
-              : <AdvanceRequestForm action={requestAdvanceAction} />}
+              : <AdvanceRequestForm action={requestAdvanceAction} startMonth={nextMonth} minMonth={earliestDeductionMonth(today, payDay)} />}
           </div>
           <div>
             <h3 className="mb-2 text-sm font-semibold">My requests</h3>
@@ -240,7 +242,7 @@ export default async function PayrollPage({ searchParams }: PageProps<"/app/payr
               <ul className="divide-y divide-line text-sm">
                 {requests.map((r) => (
                   <li key={r.id} className="flex flex-wrap items-start justify-between gap-2 py-2">
-                    <span className="min-w-0">{inr(Number(r.amount))} · {inr(Number(r.monthlyDeduction))} a month<span className="block text-xs text-muted">{formatDate(r.createdAt)} · {r.reason}{r.decisionNote ? ` · ${r.decidedBy?.name ?? ""}: ${r.decisionNote}` : ""}</span></span>
+                    <span className="min-w-0">{inr(Number(r.amount))} · {inr(Number(r.monthlyDeduction))} a month{r.startMonth && ` from ${monthName(r.startMonth)} salary`}<span className="block text-xs text-muted">{formatDate(r.createdAt)} · {r.reason}{r.decisionNote ? ` · ${r.decidedBy?.name ?? ""}: ${r.decisionNote}` : ""}</span></span>
                     <span className="flex items-center gap-1"><StatusBadge status={r.status} />{r.status === "PENDING" && <ActionButton variant="ghost" action={withdrawAdvanceRequestAction.bind(null, r.id)} confirm="Withdraw this request?">Withdraw</ActionButton>}</span>
                   </li>
                 ))}
@@ -452,10 +454,10 @@ export default async function PayrollPage({ searchParams }: PageProps<"/app/payr
               <ul className="space-y-4">
                 {requests.map((r) => (
                   <li key={r.id} className="rounded-md border border-line p-3 text-sm">
-                    <p className="font-medium">{r.employee.firstName} {r.employee.lastName ?? ""} · {inr(Number(r.amount))} · {inr(Number(r.monthlyDeduction))} a month</p>
+                    <p className="font-medium">{r.employee.firstName} {r.employee.lastName ?? ""} · {inr(Number(r.amount))} · {inr(Number(r.monthlyDeduction))} a month{r.startMonth && ` · deduct from ${monthName(r.startMonth)} salary`}</p>
                     <p className="text-xs text-muted">{formatDate(r.createdAt)} · {r.reason}</p>
                     {r.policyProblems.length ? <p className="mt-2 rounded-md bg-warn-bg px-2 py-1 text-xs text-warn">Advance policy: {r.policyProblems.join(" ")}</p> : <p className="mt-2 text-xs text-ok">Meets the advance policy.</p>}
-              <div className="mt-2"><AdvanceDecisionForm action={decideAdvanceRequestAction.bind(null, r.id)} amount={Number(r.amount)} emi={Number(r.monthlyDeduction)} startMonth={nextMonth} minMonth={earliestDeductionMonth(today, payDay)} /></div>
+              <div className="mt-2"><AdvanceDecisionForm action={decideAdvanceRequestAction.bind(null, r.id)} amount={Number(r.amount)} emi={Number(r.monthlyDeduction)} startMonth={r.startMonth ?? nextMonth} minMonth={earliestDeductionMonth(today, payDay)} /></div>
                   </li>
                 ))}
               </ul>

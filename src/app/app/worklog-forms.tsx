@@ -4,6 +4,7 @@ import { useState } from "react";
 import { ActionForm, Checkbox, SelectField, SubmitButton, TextArea, TextField, type FormState } from "@/components/form";
 import { SearchSelect } from "@/components/pickers";
 import { minutesBetween } from "@/lib/domain/timesheet";
+import { notAClient } from "@/lib/domain/client-names";
 import { BRANCHES, ISSUE_LEVEL_HINT, ISSUE_LEVELS, ISSUE_STATUSES, PENDING_STATUSES, PLACES_OF_WORK, STATUS_OF_WORK_LABEL, STATUSES_OF_WORK } from "@/lib/domain/tracker";
 
 type Act = (p: FormState, fd: FormData) => Promise<FormState>;
@@ -69,14 +70,14 @@ function LogFields({ clients, workTypes, lines, d, years, tasks }: {
 }) {
   // Under a client, only that client's tasks (tracker S.No. 76); with no client, only internal tasks.
   const [client, setClient] = useState(d.clientId ?? "");
+  const typedName = !d.clientId && !client && !notAClient(d.clientNameText) ? d.clientNameText : null;
   const clientTasks = tasks?.filter((t) => (t.clientId ?? "") === client);
   return (
     <div className="grid gap-3 sm:grid-cols-3">
       <TextField label="Date of visit / work" name="workDate" type="date" required defaultValue={d.workDate} />
       <SelectField label="Tracker Ref No." name="trackerLineId" options={lines} defaultValue={d.trackerLineId} placeholder="New work (no Ref No.)" hint="Work given to you in the tracker; leave as new otherwise" />
       <SelectField label="Branch" name="branch" options={opts(BRANCHES)} defaultValue={d.branch} />
-      <SearchSelect label="Client" name="clientId" options={clients} defaultValue={d.clientId} onChange={setClient} placeholder="Search your clients…" emptyLabel="Office / Other" hint="Your allocated clients for this date" />
-      <TextField label="Office / other — what was it?" name="clientNameText" defaultValue={d.clientNameText} hint="Optional, e.g. office work or a client not allocated to you" />
+      <SearchSelect label="Client" name="clientId" options={clients} defaultValue={d.clientId} onChange={setClient} placeholder="Search your clients…" emptyLabel="Office / Other" hint={typedName ? `Typed earlier: “${typedName}”. Choose the client from the list to put it under its one name.` : "Only from the list, so a client has one name. For office work choose Office / Other and describe it below."} />
       <SelectField label="Place of work" name="placeOfWork" options={opts(PLACES_OF_WORK)} defaultValue={d.placeOfWork} />
       <SelectField label="Type of work" name="workTypeId" options={workTypes} defaultValue={d.workTypeId} required />
       <TextField label="Bank name" name="bankName" defaultValue={d.bankName} hint="Required for bank posting, reconciliation and card work" />

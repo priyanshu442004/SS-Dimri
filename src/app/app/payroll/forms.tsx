@@ -195,7 +195,7 @@ export function AdvanceEditForm({ action, emi, closed }: { action: Act; emi: num
 }
 
 /** A team member asks for an advance (tracker S.No. 126): amount, monthly deduction (or months) and reason. */
-export function AdvanceRequestForm({ action }: { action: Act }) {
+export function AdvanceRequestForm({ action, startMonth, minMonth }: { action: Act; startMonth: string; minMonth: string }) {
   const [amount, setAmount] = useState("");
   const [emi, setEmi] = useState("");
   const a = Number(amount);
@@ -217,6 +217,7 @@ export function AdvanceRequestForm({ action }: { action: Act }) {
           ))}
         </div>
       )}
+      <TextField label="Deduct in salary of (first month)" name="startMonth" type="month" required min={minMonth} defaultValue={startMonth} hint="The salary from which the deduction starts" />
       <TextField label="Reason" name="reason" required placeholder="e.g. Medical expenses, house shifting" />
       <SubmitButton>Request advance</SubmitButton>
     </ActionForm>

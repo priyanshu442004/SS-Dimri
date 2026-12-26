@@ -40,13 +40,18 @@ export const ENTRY_STATUSES = {
   PAID: { label: "Payment confirmed", tone: "info" },
   FILED: { label: "Filed", tone: "ok" },
   FILED_NIL: { label: "Filed – NIL", tone: "ok" },
+  /** Worked out, never chosen: marked done, but the ARN / Ack. / Token / SRN was never entered (26 Dec 2026). */
+  FILED_PENDING: { label: "Filed – number pending", tone: "warn", auto: true },
   HOLD: { label: "Hold", tone: "danger" },
   PENDING_PREV: { label: "Pending – previous return not filed", tone: "danger" },
   NA: { label: "Not applicable", tone: "neutral" },
-} as const satisfies Record<string, { label: string; tone: Tone }>;
+} as const satisfies Record<string, { label: string; tone: Tone; auto?: boolean }>;
 export type EntryStatus = keyof typeof ENTRY_STATUSES;
 export const isEntryStatus = (s: string | null | undefined): s is EntryStatus => !!s && Object.hasOwn(ENTRY_STATUSES, s);
+/** Filed with its number. */
 export const isFiled = (s: string) => s === "FILED" || s === "FILED_NIL";
+/** Filed, with or without its number: nothing is overdue any more. */
+export const isFiledAny = (s: string) => isFiled(s) || s === "FILED_PENDING";
 export const needsReason = (s: string) => s === "HOLD" || s === "PENDING_PREV" || s === "NA";
 
 /** The status a work step stands for. */
@@ -87,7 +92,11 @@ export function stageOfStatus(workflowCode: string | null | undefined, status: E
 }
 
 /** Status shown: what was chosen in the tracker, unless the work has since moved past it. */
-export function entryStatus(e: { trackStatus: string | null; workflowCode: string | null; stageNo: number; taskStatus: string | null; filedOn: Date | null; reference: string | null }): EntryStatus {
+export function entryStatus(e: { trackStatus: string | null; workflowCode: string | null; stageNo: number; taskStatus: string | null; filedOn: Date | null; reference: string | null; /** Compliance code: a return with a number is Filed only once it is entered. */ code?: string | null }): EntryStatus {
+  const s = statusChosen(e);
+  return isFiled(s) && !e.reference && e.code && referenceLabel(e.code) ? "FILED_PENDING" : s;
+}
+function statusChosen(e: Parameters<typeof entryStatus>[0]): EntryStatus {
   const derived = statusOfStage(e.workflowCode, e.stageNo, e.taskStatus);
   if (isEntryStatus(e.trackStatus)) return isFiled(derived) && !isFiled(e.trackStatus) && e.trackStatus !== "NA" ? "FILED" : e.trackStatus;
   if (e.filedOn && e.reference) return "FILED";
@@ -96,7 +105,7 @@ export function entryStatus(e: { trackStatus: string | null; workflowCode: strin
 
 /** Red when overdue, amber two days before. Null once filed / not applicable. */
 export function daysLeft(due: Date | null, today: Date, status: string): number | null {
-  if (!due || isFiled(status) || status === "NA") return null;
+  if (!due || isFiledAny(status) || status === "NA") return null;
   return Math.round((due.getTime() - today.getTime()) / DAY);
 }
 export const daysTone = (n: number | null): Tone => (n === null ? "neutral" : n < 0 ? "danger" : n <= 2 ? "warn" : "neutral");
@@ -270,6 +279,31 @@ export const registerOf = (key: string | null | undefined) => REGISTERS.find((r)
 export const registersOfTab = (tab: string) => REGISTERS.filter((r) => r.tab === tab);
 /** The register a compliance's row belongs to. */
 export const registerOfCode = (code: string | null) => REGISTERS.find((r) => r.source === "entries" && !!code && r.codes.includes(code)) ?? null;
+
+/**
+ * The number a compliance gets when it is filed: ARN, Ack. no., Token no., SRN … Null when it has none (a TDS
+ * payment, advance tax, holding the AGM). Without it a return cannot be marked Filed nor its task approved
+ * (client, 26 Dec 2026: 950 returns stood as Filed with no number).
+ */
+export function referenceLabel(code: string | null | undefined): string | null {
+  if (!code || code === "AGM") return null;
+  if (code === "PMT06") return "Challan no. (CIN)";
+  return registerOfCode(code)?.refLabel || null;
+}
+const JUNK = /^(na|n\.a\.?|nil|none|no|pending|test|done|filed|yes|ok|0+|x+|-+|\.+)$/i;
+/** Why a typed filing number cannot be right, else null. The portals' numbers all carry digits. */
+export function referenceProblem(label: string, v: string | null | undefined): string | null {
+  const s = (v ?? "").trim();
+  if (!s) return `Enter the ${label}.`;
+  if (s.length < 5 || JUNK.test(s) || !/\d/.test(s)) return `“${s.slice(0, 20)}” is not a valid ${label}. Copy it from the portal's acknowledgement.`;
+  return null;
+}
+/** First step that means "filed" (else "completed") of a workflow; 0 = none. */
+export function filedStage(workflowCode: string | null | undefined): number {
+  const st = workflowFor(workflowCode)?.stages ?? [];
+  return st.findIndex((x) => x.status === "FILED") + 1 || st.findIndex((x) => x.status === "COMPLETED") + 1;
+}
+
 export const statusOf = (reg: RegisterDef, s: string): { label: string; tone: Tone } => (reg.statuses ? reg.statuses[s] : ENTRY_STATUSES[s as EntryStatus]) ?? { label: s, tone: "neutral" };
 
 // ------------------------------------------------------------------ values

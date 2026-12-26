@@ -327,7 +327,7 @@ describe("§2 morning plan and EOD report", () => {
     expect(eodProblems([])).toHaveLength(1);
     expect(eodProblems([{ task: "GST return", status: "DONE", reason: null }])).toEqual([]);
     expect(eodProblems([{ task: "GST return", status: "PENDING", reason: " " }])[0]).toMatch(/reason/);
-    expect(eodProblems([{ task: "TDS", status: "CARRIED_FORWARD", reason: "Client data awaited" }])).toEqual([]);
+    expect(eodProblems([{ task: "TDS", status: "CARRIED_FORWARD", reason: "Data awaited from client" }])).toEqual([]);
     expect(eodProblems([{ task: "TDS", status: null, reason: null }])[0]).toMatch(/Done, Pending or Carried Forward/);
   });
   it("zoned times are exact in India", () => {

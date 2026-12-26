@@ -3,6 +3,8 @@ import { prisma } from "@/lib/db";
 import { addDays, dateOnly, isoDateInTz, todayDateOnly } from "@/lib/dates";
 import { inLine } from "@/lib/hierarchy";
 import { NO_EMPLOYEE } from "@/lib/ids";
+import { notAClient } from "@/lib/domain/client-names";
+import { saysClient } from "@/lib/domain/daily-plan";
 import { onClientReport } from "@/lib/domain/tracker";
 import type { AppContext } from "@/lib/session";
 import { taskScope } from "./tasks";
@@ -87,10 +89,12 @@ export async function clientPendingItems(ctx: AppContext): Promise<ClientPending
   const waitingTasks = new Set(tasks.map((t) => t.id));
   const answered = new Set<string>();
   for (const i of eod) {
+    // Without a choice (reports from before the list): a reason that says the client's data is awaited counts too.
+    const client = i.pendingWith === "CLIENT" || (i.pendingWith === null && saysClient(i.reason));
     const key = i.taskId ?? `${norm(i.clientName)}|${norm(i.task)}`;
     if (answered.has(key)) continue;
     answered.add(key);
-    if (i.status === "DONE" || i.pendingWith !== "CLIENT" || (i.taskId && (waitingTasks.has(i.taskId) || ["COMPLETED", "CANCELLED", "PENDING_REVIEW"].includes(i.linkedTask?.status ?? "")))) continue;
+    if (i.status === "DONE" || !client || notAClient(i.clientName) || (i.taskId && (waitingTasks.has(i.taskId) || ["COMPLETED", "CANCELLED", "PENDING_REVIEW"].includes(i.linkedTask?.status ?? "")))) continue;
     out.push({ key: `e${i.id}`, client: i.clientName!, refNo: null, branch: null, periodFrom: null, periodTo: null, item: i.reason ? `${i.task}: ${i.reason}` : i.task, askedOn: i.plan.planDate, dueBy: i.expectedBy, status: "Open", source: "EOD", by: nameOf(i.plan.employee), href: i.taskId ? `/app/tasks/${i.taskId}` : `/app/timesheet?tab=team-plans&date=${i.plan.planDate.toISOString().slice(0, 10)}` });
   }
   // One client under one name: a typed name that differs only in capitals or spaces joins the registered client.

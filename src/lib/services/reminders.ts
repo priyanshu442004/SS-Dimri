@@ -132,8 +132,10 @@ export async function addNotice(ctx: AppContext, v: z.infer<typeof noticeSchema>
   const today = todayDateOnly(ctx.organization.timezone);
   const reply = dateOnly(v.replyDueDate);
   const team = v.createTask
-    ? resolveComplianceTeam((await teamsOf(ctx.organization.id, [client.id], today)).get(client.id) ?? [], v.department, { makerId: v.responsibleEmployeeId }, ctx.employee?.id ?? null)
+    ? resolveComplianceTeam((await teamsOf(ctx.organization.id, [client.id], today)).get(client.id) ?? [], v.department, { makerId: v.responsibleEmployeeId })
     : null;
+  // Nobody handles it and the client has no team: the reply stays with the person recording the notice.
+  if (team && !team.makerId) team.makerId = ctx.employee?.id ?? null;
   const policy = team ? (await getPolicy(ctx.organization.id)).row : null;
   await prisma.$transaction(async (tx) => {
     let taskId: string | null = null;

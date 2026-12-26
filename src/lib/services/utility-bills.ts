@@ -13,6 +13,7 @@ import { can } from "@/lib/permissions";
 import type { AppContext } from "@/lib/session";
 import { readTableFile, TableFileError } from "@/lib/table-file";
 import type { SheetPreview, SheetRowCheck } from "@/components/sheet-import";
+import { maskBill } from "@/lib/domain/card-mask";
 import { audit } from "./audit";
 import { notifyEmployees } from "./notifications";
 
@@ -86,11 +87,11 @@ function billData(v: BillInput) {
   if (v.frequency === "EVERY_N_DAYS" && !v.everyNDays) throw new BusinessRuleError("Enter every how many days the bill comes.");
   if (v.makerId === v.checkerId) throw new BusinessRuleError("The Maker and the Checker must be two different people.");
   const monthly = v.frequency === "MONTHLY" || v.frequency === "QUARTERLY" || v.frequency === "HALF_YEARLY" || v.frequency === "YEARLY";
-  return {
+  return maskBill({
     name: v.name.trim(), provider: v.provider?.trim() || null, accountNumber: v.accountNumber?.trim() || null, location: v.location?.trim() || null,
     frequency: v.frequency, everyNDays: v.frequency === "EVERY_N_DAYS" ? v.everyNDays! : null, dueDay: monthly ? last.getUTCDate() : null,
     nextDueDate: last, leadDays, usualAmount: v.usualAmount ?? null, makerId: v.makerId, checkerId: v.checkerId, ownerId: v.ownerId ?? null, remark: v.remark?.trim() || null,
-  };
+  });
 }
 
 async function sameBill(ctx: AppContext, name: string, account: string | null, exceptId?: string) {

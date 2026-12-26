@@ -51,6 +51,19 @@ export const TASK_ACTION_LABELS: Record<TaskAction, string> = {
   reopen: "Reopen",
 };
 
+/** Why a task is called off (client, 26 Dec 2026: "Not applicable" has to be on record). */
+export const CANCEL_REASONS = {
+  NOT_APPLICABLE: "Not applicable to this client",
+  DUPLICATE: "Duplicate task",
+  BY_MISTAKE: "Created by mistake",
+  CLIENT_LEFT: "Client left / work withdrawn",
+  REMOVED: "Compliance taken off the client's profile",
+  OTHER: "Other reason",
+} as const;
+export type CancelReason = keyof typeof CANCEL_REASONS;
+/** Offered on the form; REMOVED is set by the ERP itself. */
+export const CANCEL_CHOICES = (Object.keys(CANCEL_REASONS) as CancelReason[]).filter((k) => k !== "REMOVED").map((k) => ({ value: k as string, label: CANCEL_REASONS[k] }));
+
 export const OPEN_STATUSES: TaskStatus[] = ["PENDING", "ASSIGNED", "IN_PROGRESS", "ON_HOLD", "PENDING_REVIEW", "CHANGES_REQUESTED", "AWAITING_CLIENT", "AWAITING_TEAM_MEMBER"];
 
 export function nextStatus(current: TaskStatus, action: TaskAction): TaskStatus | null {

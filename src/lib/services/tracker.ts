@@ -4,6 +4,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { BusinessRuleError, zIsoDate, zOptionalText } from "@/lib/actions";
 import { dateOnly } from "@/lib/dates";
+import { matchClient, notAClient } from "@/lib/domain/client-names";
 import { NO_EMPLOYEE } from "@/lib/ids";
 import {
   BRANCHES, CHECKER_STATUSES, ISSUE_LEVELS, ISSUE_STATUSES, PENDING_STATUSES, PRIORITIES, STATUSES_OF_WORK, needsBankName, refPrefix,
@@ -98,10 +99,14 @@ export async function nextRefNo(tx: Tx, organizationId: string, clientName: stri
 
 async function resolveLinks(ctx: AppContext, v: TrackerLineInput) {
   const organizationId = ctx.organization.id;
-  const client = v.clientId ? await prisma.client.findFirst({ where: { id: v.clientId, organizationId }, select: { id: true, tradeName: true } }) : null;
+  // A name typed earlier is joined to the client it means (client, 26 Dec 2026: one client, one name).
+  const client = v.clientId
+    ? await prisma.client.findFirst({ where: { id: v.clientId, organizationId }, select: { id: true, tradeName: true } })
+    : v.clientNameText && !notAClient(v.clientNameText)
+      ? matchClient(await prisma.client.findMany({ where: { organizationId }, select: { id: true, tradeName: true } }), v.clientNameText)
+      : null;
   if (v.clientId && !client) throw new BusinessRuleError("Client not found.");
-  const clientName = client?.tradeName ?? v.clientNameText;
-  if (!clientName) throw new BusinessRuleError("Select a client or type the client name.");
+  const clientName = client?.tradeName ?? notAClient(v.clientNameText) ?? v.clientNameText!;
   for (const id of [v.makerEmployeeId, v.checkerEmployeeId]) {
     if (id && !(await prisma.employee.findFirst({ where: { id, organizationId }, select: { id: true } }))) throw new BusinessRuleError("Select a valid team member.");
   }

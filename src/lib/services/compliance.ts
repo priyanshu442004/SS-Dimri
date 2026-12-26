@@ -6,6 +6,7 @@ import { BusinessRuleError, zCheckbox, zIsoDate, zOptionalText } from "@/lib/act
 import { addDays, dateOnly, formatDate, todayDateOnly } from "@/lib/dates";
 import { itemsOf } from "./compliance-rules";
 import { COMPLIANCE_FREQUENCIES, complianceStatus, daysRemaining, ESCALATION_DAYS, nextDueDate, NOT_DONE } from "@/lib/domain/compliance";
+import { referenceLabel, referenceProblem } from "@/lib/domain/tracker-registers";
 import { can } from "@/lib/permissions";
 import type { AppContext } from "@/lib/session";
 import { inLine, seesFirm } from "@/lib/hierarchy";
@@ -130,17 +131,25 @@ export async function updateComplianceEntry(ctx: AppContext, id: string, v: Entr
  * Mark a filing done (the person responsible, or a lead). A recurring filing gets its
  * next row automatically, so nobody has to remember to add next month's return.
  */
-export async function completeComplianceEntry(ctx: AppContext, id: string) {
-  const e = await prisma.complianceEntry.findFirst({ where: { AND: [complianceScope(ctx), { id }] }, include: { task: { select: { status: true } } } });
+export async function completeComplianceEntry(ctx: AppContext, id: string, filing?: { reference?: string; filedOn?: string }) {
+  const e = await prisma.complianceEntry.findFirst({ where: { AND: [complianceScope(ctx), { id }] }, include: { task: { select: { status: true } }, item: { select: { code: true } } } });
   if (!e) throw new BusinessRuleError("This row was not found.");
   if (e.actionTaken) throw new BusinessRuleError("This is already marked as done.");
   // A filing with a task is done when its task is approved (maker → checker), not from the tracker.
   if (e.task && !["COMPLETED", "CANCELLED"].includes(e.task.status)) throw new BusinessRuleError("This filing has a task: finish it there (the checker's approval marks the filing done).");
   const today = todayDateOnly(ctx.organization.timezone);
+  // A return is not done without its ARN / Ack. / Token / SRN (client, 26 Dec 2026).
+  const label = e.clientId && !e.filingReference ? referenceLabel(e.item?.code) : null;
+  if (label) {
+    const wrong = referenceProblem(label, filing?.reference);
+    if (wrong) throw new BusinessRuleError(wrong);
+  }
+  const filedOn = filing?.filedOn ? dateOnly(filing.filedOn) : today;
+  if (filedOn > today) throw new BusinessRuleError("The filing date cannot be in the future.");
   // Rows of the compliance rules: the next period's row comes from the rules on its own task date.
   const next = e.periodKey ? null : nextDueDate(e.dueDate, e.frequency);
   return prisma.$transaction(async (tx) => {
-    await tx.complianceEntry.update({ where: { id }, data: { actionTaken: true, actionTakenOn: today } });
+    await tx.complianceEntry.update({ where: { id }, data: { actionTaken: true, actionTakenOn: filedOn, ...(label ? { filingReference: filing!.reference!.trim().slice(0, 100), filedOn } : {}) } });
     let nextDue: Date | null = null;
     if (next) {
       // The next period's row, unless someone already added it.

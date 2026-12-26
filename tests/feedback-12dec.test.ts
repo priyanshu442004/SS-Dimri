@@ -41,7 +41,7 @@ describe("compliances reach the to-do list without a first task date", () => {
   it("a task created late is not overdue at once", () => {
     const today = fromIso("2026-12-12");
     expect(iso(lateInternalDue({ due: fromIso("2026-12-15"), internalDue: fromIso("2026-12-12") }, today))).toBe("2026-12-14");
-    expect(iso(lateInternalDue({ due: fromIso("2026-12-13"), internalDue: fromIso("2026-12-11") }, today))).toBe("2026-12-13");
+    expect(iso(lateInternalDue({ due: fromIso("2026-12-13"), internalDue: fromIso("2026-12-11") }, today))).toBe("2026-12-12");
     expect(iso(lateInternalDue({ due: fromIso("2026-12-20"), internalDue: fromIso("2026-12-18") }, today))).toBe("2026-12-18");
   });
 });

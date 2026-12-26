@@ -7,7 +7,9 @@ import { ActionForm, inputCls, SubmitButton, type FormState } from "@/components
 import { SuggestInput } from "@/components/suggest-input";
 import { Badge } from "@/components/ui";
 import { PBadge } from "../tasks/p-badge";
-import { AutoLines, PendingWith } from "./plan-auto-lines";
+import { ALL_CLIENTS_NAME, matchClient, notAClient, OFFICE_NAME } from "@/lib/domain/client-names";
+import { AutoLines } from "./plan-auto-lines";
+import { ReasonPicker } from "./reason-picker";
 
 type Act = (p: FormState, fd: FormData) => Promise<FormState>;
 export type PlanStatus = "DONE" | "PENDING" | "CARRIED_FORWARD";
@@ -79,8 +81,10 @@ export function PlanEditor({ action, mode, lines: initial, clients, today, submi
     setSeen(signature);
     setLines(byRank(initial, (l) => l.rank).map((l) => ({ ...l, _k: key() })));
   }
-  const clientChoices = useMemo(() => [...clients.map((c) => ({ id: c.value, label: c.label })), { id: "office", label: "Office / Other" }], [clients]);
-  const byLabel = new Map(clients.map((c) => [c.label.toLowerCase(), c.value]));
+  const clientChoices = useMemo(() => [...clients.map((c) => ({ id: c.value, label: c.label })), { id: "office", label: OFFICE_NAME }, { id: "all", label: ALL_CLIENTS_NAME }], [clients]);
+  const known = useMemo(() => clients.map((c) => ({ id: c.value, tradeName: c.label })), [clients]);
+  // A name that is not in the list is said at once; a line saved earlier under such a name may stay as it is.
+  const unknownClient = (l: EditorLine) => !!l.clientName?.trim() && !l.clientId && !notAClient(l.clientName) && !matchClient(known, l.clientName);
   const eod = mode === "eod";
   const update = (k: string, patch: Partial<EditorLine>) => setLines((ls) => ls.map((l) => (l._k === k ? { ...l, ...patch } : l)));
   const updateMany = (keys: string[], patch: Partial<EditorLine>) => setLines((ls) => ls.map((l) => (keys.includes(l._k) ? { ...l, ...patch } : l)));
@@ -91,7 +95,7 @@ export function PlanEditor({ action, mode, lines: initial, clients, today, submi
   const sortLines = () => setLines((ls) => ls.map((l, i) => ({ l, i })).sort((a, b) => (RANK[a.l.priority ?? "MEDIUM"] ?? 2) - (RANK[b.l.priority ?? "MEDIUM"] ?? 2) || (a.l.expectedBy || "9999").localeCompare(b.l.expectedBy || "9999") || a.i - b.i).map((x) => x.l));
   const payload = JSON.stringify(
     lines.filter((l) => l.task.trim()).map(({ _k: _key, note: _note, auto: _auto, rank: _r, ...l }) => {
-      const id = byLabel.get((l.clientName ?? "").trim().toLowerCase());
+      const id = notAClient(l.clientName) ? null : matchClient(known, l.clientName)?.id ?? l.clientId;
       return { ...l, clientId: id ?? null, clientName: l.clientName?.trim() || null, expectedBy: l.expectedBy || null, priority: l.priority || null };
     }),
   );
@@ -116,7 +120,8 @@ export function PlanEditor({ action, mode, lines: initial, clients, today, submi
             </div>
             <div className="grid gap-2 sm:grid-cols-[1fr_2fr_10rem_8rem]">
               <label className="text-xs font-medium">Client
-                <SuggestInput ariaLabel="Client" options={clientChoices} openOnFocus value={l.clientName ?? ""} onChange={(v) => update(l._k, { clientName: v })} placeholder="Client or 'Internal'" className="mt-1" />
+                <SuggestInput ariaLabel="Client" options={clientChoices} openOnFocus value={l.clientName ?? ""} onChange={(v) => update(l._k, { clientName: v, clientId: null })} placeholder="Choose from the list" className="mt-1" />
+                {unknownClient(l) && <span className="mt-1 block font-normal text-warn">Not in your client list: choose one from it, or Office / Other.</span>}
               </label>
               <label className="text-xs font-medium">Task
                 <input value={l.task} onChange={(e) => update(l._k, { task: e.target.value })} placeholder="What will be done" className={`${inputCls} mt-1`} required />
@@ -145,10 +150,7 @@ export function PlanEditor({ action, mode, lines: initial, clients, today, submi
                 </fieldset>
                 {l.status && l.status !== "DONE" && (
                   <div className="flex flex-wrap items-end gap-2">
-                  <PendingWith value={l.pendingWith} onChange={(v) => update(l._k, { pendingWith: v })} label={`Pending with, line ${i + 1}`} />
-                  <label className="min-w-48 flex-1 text-xs font-medium">Why it is not done (required)
-                    <input value={l.reason ?? ""} onChange={(e) => update(l._k, { reason: e.target.value })} placeholder="e.g. waiting for bank statement from client" className={`${inputCls} mt-1`} required />
-                  </label>
+                  <ReasonPicker value={l.reason} onChange={(v) => update(l._k, { reason: v })} label={`Reason, line ${i + 1}`} />
                   </div>
                 )}
               </div>

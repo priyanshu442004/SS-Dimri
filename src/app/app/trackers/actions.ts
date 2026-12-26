@@ -35,10 +35,12 @@ export async function createMissingTasksAction(picks: unknown): Promise<ActionSt
 }
 
 /** Tick a work step straight from the tracker matrix (client video, 18 Dec 2026). */
-export async function tickStepAction(taskId: string, stageNo: number): Promise<ActionState> {
+export async function tickStepAction(taskId: string, stageNo: number, filing?: { reference: string; filedOn: string }): Promise<ActionState> {
   return safeAction(async () => {
     const ctx = await actionContext("tasks.use");
-    await setTaskStage(ctx, taskId, stageNo);
+    const f = z.object({ reference: z.string().max(100), filedOn: zIsoDate }).optional().safeParse(filing);
+    if (!f.success) throw new BusinessRuleError("Enter the number and the date of filing.");
+    await setTaskStage(ctx, taskId, stageNo, undefined, f.data);
     revalidatePath("/app/trackers");
     revalidatePath(`/app/tasks/${taskId}`);
     revalidatePath("/app/timesheet");
@@ -72,11 +74,14 @@ export async function setApplicableAction(input: unknown): Promise<ActionState> 
     const v = parsed.data;
     // Only clients the person may see.
     const allowed = await prisma.client.findMany({ where: { AND: [clientScope(ctx), { id: { in: v.clientIds } }] }, select: { id: true } });
-    const r = await setApplicable(ctx.organization.id, allowed.map((c) => c.id), v.itemId, v.yes, v.date ?? null);
+    const r = await setApplicable(ctx.organization.id, allowed.map((c) => c.id), v.itemId, v.yes, v.date ?? null, ctx.user.id);
     if (v.yes && r.changed) after(() => generateComplianceTasks(ctx.organization.id).then(() => undefined, () => undefined));
     revalidatePath("/app/trackers");
     revalidatePath("/app/compliances");
-    return { ok: true, message: r.changed ? `${v.yes ? "Applicable" : "Not applicable"} for ${r.changed} client${r.changed === 1 ? "" : "s"}.${v.yes ? " Tasks whose date has come are being created." : " Tasks already created stay."}` : "Nothing to change." };
+    revalidatePath("/app/tasks");
+    revalidatePath("/app/timesheet");
+    const check = r.warnings.length ? ` Check: ${r.warnings.slice(0, 2).join(" ")}${r.warnings.length > 2 ? ` (and ${r.warnings.length - 2} more, see Set-up checks)` : ""}` : "";
+    return { ok: true, message: r.changed ? `${v.yes ? "Applicable" : "Not applicable"} for ${r.changed} client${r.changed === 1 ? "" : "s"}.${v.yes ? " Tasks whose date has come are being created." : r.closed ? ` ${r.closed} open task${r.closed === 1 ? "" : "s"} closed.` : ""}${check}` : "Nothing to change." };
   });
 }
 

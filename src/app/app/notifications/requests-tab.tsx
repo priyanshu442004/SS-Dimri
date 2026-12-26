@@ -13,6 +13,7 @@ import { ClientHolidayDecision } from "../attendance/client-holiday";
 import { FollowingCard, RouteLine } from "../attendance/request-line";
 import { decideClientHolidayAction, decideLeaveAction, decideLeaveCancelAction, decideMarkRequestAction, decideRequestAction, withdrawLeaveAction } from "../attendance/actions";
 import { AdvanceDecisionForm } from "../payroll/forms";
+import { monthLabel } from "@/lib/services/claims";
 import { earliestDeductionMonth } from "@/lib/domain/advance";
 import { decideAdvanceRequestAction } from "../payroll/actions";
 import { DecideResignationForm } from "../resignation/forms";
@@ -130,10 +131,10 @@ export async function RequestsTab({ ctx }: { ctx: AppContext }) {
         <Section title="Advance requests" count={inbox.advances.length} href="/app/payroll?tab=advances">
           {inbox.advances.map((r) => (
             <Item key={r.id}>
-              <p className="font-medium">{nameOf(r.employee)} · {inr(Number(r.amount))} · {inr(Number(r.monthlyDeduction))} a month</p>
+              <p className="font-medium">{nameOf(r.employee)} · {inr(Number(r.amount))} · {inr(Number(r.monthlyDeduction))} a month{r.startMonth && ` · deduct from ${monthLabel(r.startMonth)} salary`}</p>
               <p className="text-xs text-muted">{formatDate(r.createdAt)} · {r.reason}</p>
               {r.policyProblems.length ? <p className="mt-2 rounded-md bg-warn-bg px-2 py-1 text-xs text-warn">Advance policy: {r.policyProblems.join(" ")}</p> : <p className="mt-2 text-xs text-ok">Meets the advance policy.</p>}
-              <div className="mt-2"><AdvanceDecisionForm action={decideAdvanceRequestAction.bind(null, r.id)} amount={Number(r.amount)} emi={Number(r.monthlyDeduction)} startMonth={nextMonth} minMonth={earliestDeductionMonth(today, payDay)} /></div>
+              <div className="mt-2"><AdvanceDecisionForm action={decideAdvanceRequestAction.bind(null, r.id)} amount={Number(r.amount)} emi={Number(r.monthlyDeduction)} startMonth={r.startMonth ?? nextMonth} minMonth={earliestDeductionMonth(today, payDay)} /></div>
             </Item>
           ))}
         </Section>

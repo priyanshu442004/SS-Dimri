@@ -2,9 +2,9 @@ import clsx from "clsx";
 import Link from "next/link";
 import { AutoSubmitSelect } from "@/components/auto-submit";
 import { SearchBox } from "@/components/suggest-input";
-import { Badge, Card, EmptyState, LinkButton, Notice, Stat, Table, Td, Th } from "@/components/ui";
+import { Badge, Card, EmptyState, LinkButton, Notice, Pagination, Stat, Table, Td, Th } from "@/components/ui";
 import { formatDate, toIsoDate } from "@/lib/dates";
-import { daysText, daysTone, ENTRY_STATUSES, GST_RETURNS, PORTAL_LABELS, registersOfTab, statusOf, type RegisterDef } from "@/lib/domain/tracker-registers";
+import { daysText, daysTone, ENTRY_STATUSES, filedStage, referenceLabel, GST_RETURNS, PORTAL_LABELS, registersOfTab, statusOf, type RegisterDef } from "@/lib/domain/tracker-registers";
 import { hrefOfTarget, registerView, type RegFilters, type RegRow } from "@/lib/services/tracker-registers";
 import type { AppContext } from "@/lib/session";
 import { can } from "@/lib/permissions";
@@ -12,6 +12,7 @@ import { StepCell } from "./cells";
 import { LoginCell, StatusCell } from "./register-cells";
 
 const selectCls = "h-10 rounded-md border border-line bg-surface px-2 text-sm";
+const PAGE_SIZE = 50;
 type SP = Record<string, string | string[] | undefined>;
 
 export function parseRegFilters(reg: string, sp: SP): RegFilters {
@@ -48,6 +49,7 @@ export async function RegisterPanel({ ctx, tab, reg, sp }: { ctx: AppContext; ta
   const periodCol = r.key === "gst" || r.key === "itr" || r.key === "tdsret" || r.key === "lut" || r.key === "roc" || r.key === "trust" || r.key === "audit";
   const dueCol = entries || r.key !== "itdemand" && r.key !== "tdsdemand";
   const refCol = !!r.refLabel;
+  const pages = Math.max(1, Math.ceil(v.rows.length / PAGE_SIZE)), page = Math.min(pages, Math.max(1, Number(sp.page) || 1)), first = (page - 1) * PAGE_SIZE;
   const active = !!(f.lead || f.coord || f.status || f.state || f.overdue || f.q);
   // A register with many columns of its own shows the due date and status first, so they are seen without scrolling.
   const searchHint = r.idLabel === "PAN" ? "Client or PAN" : `Client, ${r.idLabel} or PAN`;
@@ -55,7 +57,7 @@ export async function RegisterPanel({ ctx, tab, reg, sp }: { ctx: AppContext; ta
   const detailHead = <>{extra.map((c) => <Th key={c}>{c}</Th>)}{stages.map((x) => <Th key={x.n} className="px-0.5 text-center"><span title={`${x.n}. ${x.name}`} className="cursor-help">{x.n}</span></Th>)}</>;
   const detailCells = (x: RegRow) => <>
     {extra.map((c, k) => { const cell = x.cells[k]; return <Td key={c} className="max-w-44 text-xs"><span className={clsx(cell?.tone && CELL_TONE[cell.tone])}>{cell?.text ?? "—"}</span>{cell?.sub && <div className="text-muted">{cell.sub}</div>}</Td>; })}
-    {stages.length > 0 && stages.map((_, k) => { const g = x.stages[k]; return <Td key={k} className="px-0.5 text-center"><StepCell taskId={x.taskId} n={k + 1} name={`${g?.name ?? ""}${g?.on ? ` (${g.on}${g.by ? `, ${g.by}` : ""})` : ""}`} state={g?.done ? "done" : "todo"} label={g?.done ? "Done" : "Not done"} cls={g?.done ? "bg-ok/80 text-white" : "bg-subtle text-muted"} mark={g?.done ? "✓" : ""} last={k + 1 === x.stageNo} tickable={x.taskOpen} /></Td>; })}
+    {stages.length > 0 && stages.map((_, k) => { const g = x.stages[k]; return <Td key={k} className="px-0.5 text-center"><StepCell taskId={x.taskId} n={k + 1} name={`${g?.name ?? ""}${g?.on ? ` (${g.on}${g.by ? `, ${g.by}` : ""})` : ""}`} state={g?.done ? "done" : "todo"} label={g?.done ? "Done" : "Not done"} cls={g?.done ? "bg-ok/80 text-white" : "bg-subtle text-muted"} mark={g?.done ? "✓" : ""} last={k + 1 === x.stageNo} tickable={x.taskOpen} needs={x.reference ? null : referenceLabel(x.code)} filedAt={r.key === "audit" ? filedStage("WF_TAXAUDIT") : null} /></Td>; })}
   </>;
   return (
     <div className="space-y-4">
@@ -64,9 +66,10 @@ export async function RegisterPanel({ ctx, tab, reg, sp }: { ctx: AppContext; ta
           {GST_RETURNS.map((g) => <Link key={g.key} href={href({ ret: g.key, period: undefined, st: undefined })} aria-current={v.ret === g.key ? "page" : undefined} className={clsx("rounded-md border px-2.5 py-1 text-xs font-medium whitespace-nowrap", v.ret === g.key ? "border-brand-700 bg-brand-50 text-brand-700" : "border-line bg-surface hover:bg-subtle")}>{g.key}</Link>)}
         </nav>
       )}
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+      <div className={clsx("grid grid-cols-2 gap-3", entries ? "md:grid-cols-3 xl:grid-cols-6" : "md:grid-cols-5")}>
         <Stat label="Total" value={s.total} href={href({ st: undefined, overdue: undefined })} active={!f.status} />
         <Stat label={entries ? "Filed" : r.source === "records" ? "Closed" : r.key === "einvoice" ? "Checked" : r.key === "iec" ? "Active" : "OK"} value={s.done} tone="ok" href={href({ st: f.status === "done" ? undefined : "done" })} active={f.status === "done"} />
+        {entries && <Stat label="Filed – number pending" value={s.noNumber} hint={s.noNumber ? `Enter the ${r.refLabel}` : undefined} tone={s.noNumber ? "warn" : "neutral"} href={href({ st: f.status === "FILED_PENDING" ? undefined : "FILED_PENDING" })} active={f.status === "FILED_PENDING"} />}
         <Stat label="Pending" value={s.pending} tone={s.pending ? "info" : "neutral"} href={href({ st: f.status === "pending" ? undefined : "pending" })} active={f.status === "pending"} />
         <Stat label="Overdue" value={s.overdue} tone={s.overdue ? "danger" : "neutral"} href={href({ st: f.status === "overdue" ? undefined : "overdue" })} active={f.status === "overdue"} />
         <Stat label="On hold" value={s.hold} tone={s.hold ? "warn" : "neutral"} href={href({ st: f.status === "hold" ? undefined : "hold" })} active={f.status === "hold"} />
@@ -94,12 +97,12 @@ export async function RegisterPanel({ ctx, tab, reg, sp }: { ctx: AppContext; ta
           <summary className="cursor-pointer px-3 py-2 text-sm font-medium">Team-lead-wise summary</summary>
           <div className="overflow-x-auto border-t border-line">
             <table className="w-full min-w-[520px] text-sm">
-              <thead className="bg-paper text-left text-xs text-muted"><tr>{["Team lead", "Total", entries ? "Filed" : "Done", "Pending", "Overdue", "On hold"].map((h, i) => <th key={h} className={clsx("px-3 py-1.5 font-medium", i && "text-right")}>{h}</th>)}</tr></thead>
+              <thead className="bg-paper text-left text-xs text-muted"><tr>{["Team lead", "Total", entries ? "Filed" : "Done", ...(entries ? ["Number pending"] : []), "Pending", "Overdue", "On hold"].map((h, i) => <th key={h} className={clsx("px-3 py-1.5 font-medium", i && "text-right")}>{h}</th>)}</tr></thead>
               <tbody className="divide-y divide-line">
                 {v.leads.map((l) => (
                   <tr key={l.id}>
                     <td className="px-3 py-1.5"><Link href={href({ lead: f.lead === l.id ? undefined : l.id })} className={clsx("hover:underline", l.id === "none" ? "font-medium text-danger" : "text-brand-700", f.lead === l.id && "font-semibold")}>{l.name}</Link></td>
-                    {[l.total, l.done, l.pending, l.overdue, l.hold].map((n, i) => <td key={i} className={clsx("px-3 py-1.5 text-right tabular-nums", i === 3 && n > 0 && "font-semibold text-danger")}>{n}</td>)}
+                    {[l.total, l.done, ...(entries ? [l.noNumber] : []), l.pending, l.overdue, l.hold].map((n, i) => <td key={i} className={clsx("px-3 py-1.5 text-right tabular-nums", i === (entries ? 4 : 3) && n > 0 && "font-semibold text-danger")}>{n}</td>)}
                   </tr>
                 ))}
               </tbody>
@@ -127,9 +130,9 @@ export async function RegisterPanel({ ctx, tab, reg, sp }: { ctx: AppContext; ta
               </tr>
             </thead>
             <tbody>
-              {v.rows.slice(0, 1000).map((x, i) => (
+              {v.rows.slice(first, first + PAGE_SIZE).map((x, i) => (
                 <tr key={x.key}>
-                  <Td className="text-xs text-muted tabular-nums">{i + 1}</Td>
+                  <Td className="text-xs text-muted tabular-nums">{first + i + 1}</Td>
                   <Td className="sticky left-0 z-[1] max-w-52 min-w-44 bg-surface">
                     <Link href={hrefOfTarget(x.target)} className="font-medium text-ink hover:underline">{x.client}</Link>
                     <div className="font-mono text-[11px] text-muted">{x.idNo ?? `No ${r.idLabel}`}</div>
@@ -142,7 +145,7 @@ export async function RegisterPanel({ ctx, tab, reg, sp }: { ctx: AppContext; ta
                   {dueCol && <Td className="text-xs whitespace-nowrap">{x.internalDue && <div className="text-muted">{formatDate(x.internalDue)}</div>}{x.due ? formatDate(x.due) : "—"}</Td>}
                   {dueCol && <Td className="text-xs whitespace-nowrap">{x.late > 0 ? <Badge tone="warn">Filed {x.late} day{x.late === 1 ? "" : "s"} late</Badge> : x.daysLeft === null ? "—" : <Badge tone={daysTone(x.daysLeft)}>{daysText(x.daysLeft)}</Badge>}</Td>}
                   <Td className="text-xs">
-                    {options.length ? <StatusCell target={x.target} client={x.client} status={x.status} options={options} reason={x.reason} reference={x.reference} filedOn={x.filedOn ? toIsoDate(x.filedOn) : null} refLabel={r.refLabel} today={today} askFiled={askFiled} askReason={askReason} /> : <Badge tone={statusOf(r, x.status).tone}>{statusOf(r, x.status).label}</Badge>}
+                    {options.length ? <StatusCell target={x.target} client={x.client} status={x.status} options={options} reason={x.reason} reference={x.reference} filedOn={x.filedOn ? toIsoDate(x.filedOn) : null} refLabel={(entries && referenceLabel(x.code)) || r.refLabel} current={{ value: x.status, ...statusOf(r, x.status) }} today={today} askFiled={askFiled} askReason={askReason} /> : <Badge tone={statusOf(r, x.status).tone}>{statusOf(r, x.status).label}</Badge>}
                     {x.stage && <div className="mt-0.5 max-w-48 truncate text-[11px] text-muted" title={x.stage}>{x.stage}</div>}
                   </Td>
                   {entries && <Td className="max-w-44 text-xs">{x.reason ?? "—"}</Td>}
@@ -153,7 +156,7 @@ export async function RegisterPanel({ ctx, tab, reg, sp }: { ctx: AppContext; ta
               ))}
             </tbody>
           </Table>
-          {v.rows.length > 1000 && <p className="px-3 py-2 text-xs text-muted">The first 1,000 lines are shown: search or filter to narrow. The Excel export has all of them.</p>}
+          <div className="px-3 pb-3"><Pagination page={page} pageSize={PAGE_SIZE} total={v.rows.length} hrefFor={(p) => href({ page: String(p) })} /></div>
         </Card>
       )}
       <p className="text-xs text-muted">Click a client to open its line: the other details, documents, fee and next action are there. The coordinator comes from Team allocation; passwords are never in the Excel export.</p>

@@ -2,7 +2,8 @@
 
 import { useMemo, useState } from "react";
 import { clsx } from "clsx";
-import { CalendarClock, Check, ChevronDown, Users, Wand2 } from "lucide-react";
+import { CalendarClock, Check, ChevronDown, TriangleAlert, Users, Wand2 } from "lucide-react";
+import { comboWarnings } from "@/lib/domain/compliance-combos";
 import { GST_TYPE_KEYS, GST_TYPE_NOTE, GST_TYPES, gstItemApplies, isGstType, type GstType } from "@/lib/domain/gst-type";
 import {
   automaticWithoutDate, daysBetween, describeSchedule, FREQUENCY_OF_KIND, formatDay, fromIso, iso, planOccurrences, plusDays, startDateLabel, suggestedStartDate, type Schedule,
@@ -101,6 +102,9 @@ export function CompliancePicker({ items: allItems, departments, defaultDepartme
     });
   }
 
+  // CMP-08 with a monthly 3B, QRMP with monthly, two ITRs: said while ticking (client, 26 Dec 2026).
+  const clashes = comboWarnings(items.filter((i) => ids.has(i.id) && chosen.has(i.department)).map((i) => i.code));
+
   // Only the ticked compliances of chosen departments are posted (the server checks the same).
   const posted = Object.fromEntries(
     items.filter((i) => ids.has(i.id) && chosen.has(i.department) && i.schedule).map((i) => [i.id, sched[i.id] ?? EMPTY]),
@@ -152,6 +156,13 @@ export function CompliancePicker({ items: allItems, departments, defaultDepartme
               <Wand2 className="size-3.5" aria-hidden /> Fill suggested dates
             </button>
           )}
+        </div>
+      )}
+
+      {clashes.length > 0 && (
+        <div role="alert" className="flex items-start gap-2 rounded-lg border border-warn/30 bg-warn-bg px-3 py-2.5 text-sm text-warn">
+          <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+          <div><strong>Please check the compliances ticked:</strong>{clashes.map((w) => <p key={w.key}>{w.text}</p>)}</div>
         </div>
       )}
 
@@ -271,7 +282,7 @@ function ScheduleRow({ item, value, onChange, suggested, people, holidays, today
           {pick("maker", "Compliance maker")}
           {pick("checker", "Compliance checker")}
           {pick("reviewer", "Final reviewer (HOD)")}
-          <p className="text-[11px] text-muted sm:col-span-3">Blank = from the client&apos;s team allocation (junior → maker, mid-level → checker, senior → final reviewer). No team: the task goes to {item.fallbackName ?? "the person set in the compliance rules"}.</p>
+          <p className="text-[11px] text-muted sm:col-span-3">Blank = from the client&apos;s team allocation (junior → maker, mid-level → checker, senior → final reviewer). No team: the task stays “Not allocated” until a team is given.</p>
         </div>
       )}
     </div>

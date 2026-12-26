@@ -5,7 +5,8 @@ import { prisma } from "@/lib/db";
 import { BusinessRuleError, zIsoDate } from "@/lib/actions";
 import { addDays, dateOnly, formatDate, hhmmToMinutes, monthRange, toIsoDate, todayDateOnly, zonedDateTime } from "@/lib/dates";
 import { PLAN_PRIORITY_KEYS, sortByPriority, type PlanPriority } from "@/lib/domain/daily-plan";
-import { carriesOver, nextWorkingDay, eodDeadlines, eodProblems, eodRuleApplies, eodState, leadFined, needsEscalation, personFined, planIsLate, planRuleApplies, type EodState } from "@/lib/domain/daily-plan";
+import { carriesOver, nextWorkingDay, eodDeadlines, eodProblems, eodRuleApplies, eodState, leadFined, needsEscalation, personFined, planIsLate, planRuleApplies, reasonWith, type EodState } from "@/lib/domain/daily-plan";
+import { clientKey, matchClient, notAClient } from "@/lib/domain/client-names";
 import type { AppContext } from "@/lib/session";
 import { NO_EMPLOYEE } from "@/lib/ids";
 import { can } from "@/lib/permissions";
@@ -71,7 +72,7 @@ const include = {
     orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
     // Compliance tasks show their work step, bills their cycle, on the to-do list (client, 8 Dec 2026).
     include: {
-      linkedTask: { select: { workflowCode: true, stageNo: true, status: true, makerEmployeeId: true, checkerEmployeeId: true, maker: { select: { firstName: true } }, complianceEntry: { select: { id: true, dueDate: true } } } },
+      linkedTask: { select: { workflowCode: true, stageNo: true, status: true, makerEmployeeId: true, checkerEmployeeId: true, maker: { select: { firstName: true } }, complianceEntry: { select: { id: true, dueDate: true, filingReference: true, item: { select: { code: true } } } } } },
       utilityBill: { select: { name: true, nextDueDate: true, usualAmount: true } },
       debtor: { select: { clientId: true, nextFollowUpOn: true } },
     },
@@ -155,7 +156,7 @@ async function writeLines(tx: Prisma.TransactionClient, planId: string, lines: P
       expectedBy: l.expectedBy ? dateOnly(l.expectedBy) : null,
       priority: l.priority ?? null,
       sortOrder: i,
-      ...(mode === "eod" ? { status: l.status ?? null, reason: l.status && l.status !== "DONE" ? l.reason?.trim() || null : null, pendingWith: l.status && l.status !== "DONE" ? l.pendingWith ?? null : null } : {}),
+      ...(mode === "eod" ? { status: l.status ?? null, reason: l.status && l.status !== "DONE" ? l.reason?.trim() || null : null, pendingWith: l.status && l.status !== "DONE" ? reasonWith(l.reason) ?? l.pendingWith ?? null : null } : {}),
     };
     const id = idOf(l);
     // Raw SQL goes past the name formatting of lib/db.ts, so it is done here.
@@ -184,7 +185,27 @@ async function writeLines(tx: Prisma.TransactionClient, planId: string, lines: P
   if (added.length) await tx.dailyPlanItem.createMany({ data: added.map((a) => ({ ...a, sequence: (a.carriedFromId && places.get(a.carriedFromId)) || null })) });
 }
 
+/**
+ * The clients of the lines, and their names put right: a client is chosen from the list, so a typed name that means
+ * one is joined to it and an unknown one is refused (client, 26 Dec 2026). A line saved earlier keeps its old name.
+ */
 async function clientNames(organizationId: string, lines: PlanLine[]) {
+  const typed = lines.filter((l) => !l.clientId && l.clientName?.trim());
+  if (typed.length) {
+    const from = typed.flatMap((l) => [l.id, l.carriedFromId]).filter((x): x is string => !!x);
+    const [all, old] = await Promise.all([
+      prisma.client.findMany({ where: { organizationId, status: { not: "INACTIVE" } }, select: { id: true, tradeName: true } }),
+      from.length ? prisma.dailyPlanItem.findMany({ where: { id: { in: from }, plan: { organizationId } }, select: { clientName: true } }) : [],
+    ]);
+    const kept = new Set(old.map((o) => clientKey(o.clientName)));
+    for (const l of typed) {
+      const own = notAClient(l.clientName);
+      const hit = own ? null : matchClient(all, l.clientName);
+      if (own) l.clientName = own;
+      else if (hit) { l.clientId = hit.id; l.clientName = hit.tradeName; }
+      else if (!kept.has(clientKey(l.clientName))) throw new BusinessRuleError(`"${l.clientName!.trim().slice(0, 60)}" is not in the client list. Choose the client from the list, or Office / Other.`);
+    }
+  }
   const ids = [...new Set(lines.map((l) => l.clientId).filter((x): x is string => !!x))];
   if (!ids.length) return new Map<string, string>();
   const rows = await prisma.client.findMany({ where: { organizationId, id: { in: ids } }, select: { id: true, tradeName: true } });

@@ -4,29 +4,52 @@ import { ActionForm, Checkbox, SelectField, SubmitButton, TextArea, TextField, t
 import { PeoplePicker, SearchSelect } from "@/components/pickers";
 import { VoiceRecorder } from "@/components/voice-note";
 import { ReminderRows } from "../reminder-rows";
+import { useState } from "react";
+import { CANCEL_CHOICES } from "@/lib/domain/task-workflow";
+import { FilingFields } from "../filing-fields";
 
 type Act = (p: FormState, fd: FormData) => Promise<FormState>;
 type Option = { value: string; label: string; level?: string | null };
 
-export function TransitionForm({ action, actions }: { action: Act; actions: { action: string; label: string }[] }) {
+/** `needs`: the number (ARN / Ack. / Token / SRN) a return must have before it can be approved. */
+export function TransitionForm({ action, actions, needs }: { action: Act; actions: { action: string; label: string }[]; needs: string | null }) {
+  const may = (a: string) => actions.some((x) => x.action === a);
+  const cancel = may("cancel");
   return (
+    <div className="space-y-4">
     <ActionForm action={action}>
+      {needs && may("approve") && (
+        <div className="space-y-1.5"><FilingFields label={needs} /><p className="text-xs text-muted">Needed to approve: a return counts as filed only with its number.</p></div>
+      )}
       <TextArea label="Comment" name="comment" rows={2} hint="Required when requesting changes" />
       <div className="flex flex-wrap gap-2">
-        {actions.map((a) => (
+        {actions.filter((a) => a.action !== "cancel").map((a) => (
           <SubmitButton
             key={a.action}
             name="action"
             value={a.action}
             size="sm"
-            variant={a.action === "cancel" ? "danger" : a.action === "approve" || a.action === "submit" || a.action === "start" ? "primary" : "secondary"}
-            confirm={a.action === "cancel" ? "Cancel this task? It stays in the history." : undefined}
+            variant={a.action === "approve" || a.action === "submit" || a.action === "start" ? "primary" : "secondary"}
           >
             {a.label}
           </SubmitButton>
         ))}
       </div>
     </ActionForm>
+    {cancel && (
+      <details className="border-t border-line pt-3">
+        <summary className="cursor-pointer text-sm font-medium text-danger">Cancel this task</summary>
+        <div className="mt-3">
+          <ActionForm action={action}>
+            <SelectField label="Why is it cancelled?" name="cancelReason" required placeholder="Choose the reason" options={CANCEL_CHOICES} />
+            <TextArea label="Remark" name="comment" rows={2} hint="Needed for “Other reason”" />
+            <p className="text-xs text-muted">It stays in the history with the reason, and the same task is not created again by itself.</p>
+            <SubmitButton name="action" value="cancel" size="sm" variant="danger">Cancel task</SubmitButton>
+          </ActionForm>
+        </div>
+      </details>
+    )}
+    </div>
   );
 }
 
@@ -102,7 +125,12 @@ export function SharingForm({ action, shared }: { action: Act; shared: boolean }
  * Department work steps of a compliance / notice task: every step in order (done, current, to come) and,
  * for the people on the task, a form to move to the step reached with the evidence noted.
  */
-export function StageForm({ action, stages, current, canEdit }: { action: Act; stages: { name: string; doneBy: string; evidence: string; status: string }[]; current: number; canEdit: boolean }) {
+export function StageForm({ action, stages, current, canEdit, needs, filedAt }: { action: Act; stages: { name: string; doneBy: string; evidence: string; status: string }[]; current: number; canEdit: boolean; needs: string | null; filedAt: number | null }) {
+  const first = String(Math.min(current + 1, stages.length));
+  const [step, setStep] = useState(first);
+  // After a step is saved the next one is offered.
+  const [seen, setSeen] = useState(current);
+  if (seen !== current) { setSeen(current); setStep(first); }
   return (
     <div className="space-y-3">
       <ol className="space-y-1" aria-label="Work steps">
@@ -126,10 +154,12 @@ export function StageForm({ action, stages, current, canEdit }: { action: Act; s
             label="Step reached"
             name="stageNo"
             placeholder={null}
-            defaultValue={String(Math.min(current + 1, stages.length))}
+            value={step}
+            onChange={(e) => setStep(e.target.value)}
             options={[{ value: "0", label: "Not started" }, ...stages.map((s, i) => ({ value: String(i + 1), label: `${i + 1}. ${s.name}` }))]}
           />
-          <TextField label="Evidence / note" name="note" placeholder="e.g. ARN AA0712260012345, challan CPIN …" />
+          {needs && filedAt && Number(step) >= filedAt && <FilingFields label={needs} idPrefix="step" />}
+          <TextField label="Evidence / note" name="note" placeholder="e.g. challan CPIN, working file" />
           <SubmitButton size="sm">Update step</SubmitButton>
         </ActionForm>
       )}

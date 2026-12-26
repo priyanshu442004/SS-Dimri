@@ -53,7 +53,7 @@ export async function activeClientOptions(who: Who) {
 }
 
 /** Label for work that is not for an allocated client (office work, or a client not in the list). */
-export const OFFICE_OTHER = "Office / Other";
+export { OFFICE_NAME as OFFICE_OTHER } from "@/lib/domain/client-names";
 
 /**
  * Clients a person works on, on one day: active allocations that day (as team member, reviewer or

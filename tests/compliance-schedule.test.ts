@@ -178,26 +178,25 @@ describe("who gets an automatic compliance task", () => {
   ];
 
   it("gives the junior the making, the mid-level the checking and the senior the final review", () => {
-    expect(resolveComplianceTeam(team, "GST", {}, "sanjay")).toEqual({ makerId: "junior", checkerId: "mid", reviewerId: "senior", unallocated: false });
+    expect(resolveComplianceTeam(team, "GST", {})).toEqual({ makerId: "junior", checkerId: "mid", reviewerId: "senior", unallocated: false });
   });
 
   it("falls back to the reports-to and team leader of the junior's allocation", () => {
-    expect(resolveComplianceTeam([team[0]], "GST", {}, "sanjay")).toEqual({ makerId: "junior", checkerId: "tl", reviewerId: "hod", unallocated: false });
+    expect(resolveComplianceTeam([team[0]], "GST", {})).toEqual({ makerId: "junior", checkerId: "tl", reviewerId: "hod", unallocated: false });
   });
 
   it("lets the client's compliance name its own maker, checker and reviewer", () => {
-    expect(resolveComplianceTeam(team, "GST", { makerId: "x", checkerId: "y", reviewerId: "z" }, "sanjay")).toEqual({ makerId: "x", checkerId: "y", reviewerId: "z", unallocated: false });
+    expect(resolveComplianceTeam(team, "GST", { makerId: "x", checkerId: "y", reviewerId: "z" })).toEqual({ makerId: "x", checkerId: "y", reviewerId: "z", unallocated: false });
   });
 
-  it("sends the task to the 'if not allocated' person when the client has no team", () => {
-    expect(resolveComplianceTeam([], "GST", {}, "sanjay")).toEqual({ makerId: "sanjay", checkerId: null, reviewerId: null, unallocated: true });
-    expect(resolveComplianceTeam([], "GST", {}, null)).toEqual({ makerId: null, checkerId: null, reviewerId: null, unallocated: true });
+  it("leaves the task with nobody when the client has no team", () => {
+    expect(resolveComplianceTeam([], "GST", {})).toEqual({ makerId: null, checkerId: null, reviewerId: null, unallocated: true });
   });
 
   it("prefers the team of the department's own service", () => {
     const gst = { ...team[0], employeeId: "gst-junior", department: "GST" };
-    expect(resolveComplianceTeam([...team, gst], "GST", {}, null).makerId).toBe("gst-junior");
-    expect(resolveComplianceTeam([...team, gst], "TDS", {}, null).makerId).toBe("junior");
+    expect(resolveComplianceTeam([...team, gst], "GST", {}).makerId).toBe("gst-junior");
+    expect(resolveComplianceTeam([...team, gst], "TDS", {}).makerId).toBe("junior");
   });
 });
 

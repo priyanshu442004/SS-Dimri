@@ -6,20 +6,30 @@ import clsx from "clsx";
 import { toast } from "@/components/toaster";
 import { useViewOnly } from "@/components/view-only";
 import { ActionButton } from "@/components/action-button";
+import { FilingPopover } from "@/components/filing-popover";
 import type { MissingPick } from "@/lib/services/compliance-autotasks";
 import { createMissingTasksAction, saveReferenceAction, setApplicableAction, tickStepAction } from "./actions";
 
 /**
  * One cell of the client × step matrix. On an open task the steps can be ticked right here: a click on a step
- * not yet done marks it (and the ones before it) done; a click on the last step done un-ticks it.
+ * not yet done marks it (and the ones before it) done; a click on the last step done un-ticks it. The filing
+ * step asks for the ARN / Ack. / Token / SRN: without it a return is not filed (client, 26 Dec 2026).
  */
-export function StepCell({ taskId, n, name, state, label, cls, mark, last, tickable }: { taskId: string | null; n: number; name: string; state: string; label: string; cls: string; mark: string; last: boolean; tickable: boolean }) {
+export function StepCell({ taskId, n, name, state, label, cls, mark, last, tickable, needs, filedAt }: { taskId: string | null; n: number; name: string; state: string; label: string; cls: string; mark: string; last: boolean; tickable: boolean; needs?: string | null; filedAt?: number | null }) {
   const [pending, start] = useTransition();
+  const [asking, setAsking] = useState(false);
   const done = state === "done" || state === "na";
   const viewOnly = useViewOnly();
   if (!taskId || !tickable || viewOnly) return <span title={`${n}. ${name}: ${label}`} className={clsx("mx-auto grid size-6 place-items-center rounded text-xs font-semibold", cls)}>{mark}</span>;
   const target = done ? (last ? n - 1 : null) : n;
+  const save = async (to: number, filing?: { reference: string; filedOn: string }) => {
+    const r = await tickStepAction(taskId, to, filing);
+    toast(r.message ?? (r.ok === false ? "That didn't work." : "Step updated."), r.ok === false ? "error" : "success");
+    return r.ok !== false;
+  };
+  const asks = !done && !!needs && !!filedAt && n >= filedAt;
   return (
+    <span className="relative inline-block">
     <button
       type="button"
       disabled={pending || target === null}
@@ -28,21 +38,20 @@ export function StepCell({ taskId, n, name, state, label, cls, mark, last, ticka
       className={clsx("mx-auto grid size-6 place-items-center rounded text-xs font-semibold outline-offset-1", cls, target !== null && "cursor-pointer ring-brand-500 hover:ring-2", pending && "animate-pulse")}
       onClick={() => {
         if (target === null) return;
+        if (asks) { setAsking((x) => !x); return; }
         if (!window.confirm(done ? `Un-tick step ${n} (${name})?` : `Mark step ${n} (${name})${n > 1 ? " and the steps before it" : ""} done?`)) return;
-        start(async () => {
-          const r = await tickStepAction(taskId, target);
-          if (r.ok === false) toast(r.message ?? "That didn't work.", "error");
-          else toast(r.message ?? "Step updated.", "success");
-        });
+        start(async () => { await save(target); });
       }}
     >
       {mark}
     </button>
+    {asking && <span className="absolute right-0 top-7 z-30"><FilingPopover label={needs!} what={`Step ${n}: ${name}`} onSave={(v) => save(n, v)} onClose={() => setAsking(false)} /></span>}
+    </span>
   );
 }
 
 /** Filed on / ARN of a return, typed in the row (Enter saves), also after its task is closed (client video, 24 Dec 2026). */
-export function FiledCell({ taskId, client, filedOn, filedText, evidence, today }: { taskId: string | null; client: string; filedOn: string | null; filedText: string; evidence: string | null; today: string }) {
+export function FiledCell({ taskId, client, filedOn, filedText, evidence, today, refLabel = "ARN" }: { taskId: string | null; client: string; filedOn: string | null; filedText: string; evidence: string | null; today: string; refLabel?: string }) {
   const [open, setOpen] = useState(false);
   const [pending, start] = useTransition();
   const viewOnly = useViewOnly();
@@ -58,7 +67,7 @@ export function FiledCell({ taskId, client, filedOn, filedText, evidence, today 
           if (r.ok !== false) setOpen(false);
         });
       }}>
-        <input name="reference" defaultValue={evidence ?? ""} maxLength={100} autoFocus placeholder="ARN / ack. number" aria-label={`ARN of ${client}`} className={field} />
+        <input name="reference" defaultValue={evidence ?? ""} maxLength={100} autoFocus placeholder={refLabel} aria-label={`${refLabel} of ${client}`} className={field} />
         <input name="filedOn" type="date" defaultValue={filedOn ?? ""} max={today} aria-label={`Filed on, ${client}`} className={field} />
         <span className="flex gap-1">
           <button type="submit" disabled={pending} className={buttonClass("primary", "sm")}>{pending ? "Saving…" : "Save"}</button>
@@ -71,7 +80,7 @@ export function FiledCell({ taskId, client, filedOn, filedText, evidence, today 
     <>
       {filedText}
       {evidence && <div className="max-w-40 truncate text-muted" title={evidence}>{evidence}</div>}
-      {taskId && !viewOnly && <button type="button" onClick={() => setOpen(true)} aria-label={`${evidence ? "Change" : "Add"} ARN of ${client}`} className="block text-brand-700 hover:underline">{evidence ? "Change" : "Add ARN"}</button>}
+      {taskId && !viewOnly && <button type="button" onClick={() => setOpen(true)} aria-label={`${evidence ? "Change" : "Add"} ${refLabel} of ${client}`} className="block text-brand-700 hover:underline">{evidence ? "Change" : `Add ${refLabel}`}</button>}
     </>
   );
 }
@@ -82,7 +91,7 @@ export function CreateMissing({ picks, label, confirm }: { picks: MissingPick[];
 
 /** "Not applicable" on a row with no task yet: the return is taken off that client. */
 export function NotApplicable({ itemId, clientId }: { itemId: string; clientId: string }) {
-  return <ActionButton variant="ghost" action={() => setApplicableAction({ itemId, clientIds: [clientId], yes: false })} confirm="Not applicable to this client? It is taken off the client's compliances (tasks already created stay).">Not applicable</ActionButton>;
+  return <ActionButton variant="ghost" action={() => setApplicableAction({ itemId, clientIds: [clientId], yes: false })} confirm="Not applicable to this client? It is taken off the client's compliances (its open tasks are closed, with the reason).">Not applicable</ActionButton>;
 }
 
 type ApplyRow = { id: string; name: string; pan: string | null; gstin: string | null; inDept: boolean; yes: boolean; date: string | null };
@@ -98,7 +107,7 @@ export function ApplicabilityList({ itemId, rows, needsDate, dateLabel, canEdit:
   const [pending, start] = useTransition();
   const run = (ids: string[], yes: boolean) => {
     if (!ids.length) { toast("Tick the clients first.", "error"); return; }
-    if (!window.confirm(`${yes ? "Applicable" : "Not applicable"} for ${ids.length} client${ids.length === 1 ? "" : "s"}?`)) return;
+    if (!window.confirm(`${yes ? "Applicable" : "Not applicable"} for ${ids.length} client${ids.length === 1 ? "" : "s"}?${yes ? "" : " Their open tasks of it are closed."}`)) return;
     start(async () => {
       const r = await setApplicableAction({ itemId, clientIds: ids, yes, date: yes && date ? date : null });
       toast(r.message ?? (r.ok === false ? "That didn't work." : "Saved."), r.ok === false ? "error" : "success");

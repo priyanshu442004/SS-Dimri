@@ -34,7 +34,7 @@ export async function sweepTrackerAlerts(organizationId: string, tz: string, now
   for (const f of fresh) {
     if (!(await claim(organizationId, f.clientId, f.key, f.line))) continue;
     const alloc = teams.get(f.clientId) ?? [];
-    const t = resolveComplianceTeam(alloc, f.department, {}, null);
+    const t = resolveComplianceTeam(alloc, f.department, {});
     const to = [t.makerId, t.checkerId].filter((x): x is string => !!x);
     const note = { type: "tracker.alert", title: f.title, body: f.body, link: f.link };
     await prisma.$transaction((tx) => (to.length ? notifyEmployees(tx, organizationId, to, note) : notifyRoles(tx, organizationId, ["OWNER", "ADMIN"], { ...note, body: `${f.body} Nobody is allocated to this client.` })));
@@ -116,7 +116,7 @@ async function advanceTaxReminders(organizationId: string, today: Date) {
     // Nothing more to pay by this date.
     if (x.estimate && !amount) continue;
     if (!(await claim(organizationId, l.clientId, key, ""))) continue;
-    const who = resolveComplianceTeam(teams.get(l.clientId) ?? [], "Income Tax", {}, null).makerId ?? "";
+    const who = resolveComplianceTeam(teams.get(l.clientId) ?? [], "Income Tax", {}).makerId ?? "";
     by.set(who, [...(by.get(who) ?? []), `${l.client.tradeName}${x.estimate ? ` (${inr(amount)})` : " (estimate not entered)"}`]);
     const title = `Advance tax for FY ${yearText(fy)} is due on ${formatDate(next.due)}`;
     const body = x.estimate ? `Amount to pay by this date: ${inr(amount)}. Please share the challan once it is paid.` : "Please speak to us about the amount to pay.";

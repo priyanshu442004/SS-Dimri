@@ -1,6 +1,8 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
+import { allocateWaiting } from "@/lib/services/compliance-autotasks";
 import { safeAction } from "@/lib/actions";
 import { previewAllocationImport, runAllocationImport, type AllocationImportPreview } from "@/lib/services/allocation-import";
 import { hasFile } from "@/lib/services/files";
@@ -38,6 +40,7 @@ export async function runAllocationImportAction(fd: FormData): Promise<Allocatio
     if (!hasFile(file)) return { ok: false, message: "Choose an Excel or CSV file first." };
     const out = await runAllocationImport(ctx, file, mappingOf(fd), fd.get("includeClashes") === "on");
     failures = out.failures;
+    after(() => allocateWaiting(ctx.organization.id));
     revalidatePath("/app/allocations");
     revalidatePath("/app/clients");
     const parts = [

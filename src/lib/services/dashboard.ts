@@ -11,6 +11,8 @@ import { addDays, dateOnly, isoDateInTz } from "@/lib/dates";
 import { OPEN_STATUSES } from "@/lib/domain/task-workflow";
 import { describeSchedule, isPlannedOn } from "@/lib/domain/allocation-schedule";
 import type { AppContext } from "@/lib/session";
+import { awaitingReviewWhere } from "./tasks";
+import { timesheetWho } from "./worklog";
 
 export async function orgOverview(ctx: AppContext) {
   const org = ctx.organization.id;
@@ -66,10 +68,12 @@ export async function leadOverview(ctx: AppContext, scope: "org" | "team") {
   // The team = everyone in the lead's line, at all levels (tracker S.No. 96, 97).
   const teamIds = scope === "team" ? (await lineIds(ctx)).filter((id) => id !== me) : [];
   const teamFilter = scope === "team" ? { id: { in: teamIds } } : {};
-  const [reviewQueue, workload, deadlines, dayReports, timesheetToReview, pendingByWith] = await Promise.all([
+  // The review tiles count exactly what the lists behind them show (client, 26 Dec 2026: 10 here, 249 there).
+  const toReview = awaitingReviewWhere(ctx);
+  const [reviewCount, reviewQueue, workload, deadlines, dayReports, timesheetToReview, pendingByWith] = await Promise.all([
+    prisma.task.count({ where: toReview }),
     prisma.task.findMany({
-      // Named checker (even when also the maker), or no checker and someone else's work.
-      where: { organizationId: org, status: "PENDING_REVIEW", OR: [{ checkerEmployeeId: me }, { checkerEmployeeId: null, makerEmployeeId: scope === "team" ? { in: teamIds } : { not: me } }] },
+      where: toReview,
       orderBy: { dueAt: "asc" },
       take: 10,
       select: { id: true, title: true, dueAt: true, client: { select: { tradeName: true } }, maker: { select: { firstName: true } } },
@@ -99,7 +103,7 @@ export async function leadOverview(ctx: AppContext, scope: "org" | "team") {
       take: 8,
       select: { id: true, reportDate: true, reportingEmployee: { select: { firstName: true } } },
     }),
-    prisma.timesheetEntry.count({ where: { organizationId: org, status: "SUBMITTED", ...(scope === "team" ? { employeeId: { in: teamIds } } : {}) } }),
+    prisma.timesheetEntry.count({ where: { organizationId: org, status: "SUBMITTED", ...timesheetWho(ctx) } }),
     prisma.pendingItem.groupBy({
       by: ["pendingWith"],
       where: { organizationId: org, status: { not: "CLOSED" }, ...(scope === "team" ? { OR: [{ pendingWithEmployeeId: { in: [...teamIds, me] } }, { raisedByEmployeeId: { in: [...teamIds, me] } }] } : {}) },
@@ -108,6 +112,7 @@ export async function leadOverview(ctx: AppContext, scope: "org" | "team") {
   ]);
   return {
     teamSize: scope === "team" ? teamIds.length : workload.length,
+    reviewCount,
     reviewQueue,
     workload,
     deadlines,

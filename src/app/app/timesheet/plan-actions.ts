@@ -66,6 +66,8 @@ export async function approvePlanAction(planId: string): Promise<ActionState> {
     const ctx = await actionContext("timesheet.fill_own"); // Team Lead = whom they report to; checked in the service
     const name = await leadReviewPlan(ctx, planId, null, true);
     revalidatePath("/app/timesheet");
+    revalidatePath("/app/exceptions");
+    revalidatePath("/app/notifications");
     return { ok: true, message: `${name}'s plan approved.` };
   });
 }

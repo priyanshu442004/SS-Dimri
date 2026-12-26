@@ -51,6 +51,7 @@ export default async function ClientDetailPage({ params, searchParams }: PagePro
   const edit = can(ctx, "clients.edit");
   const viewAll = can(ctx, "clients.view_all");
   const base = `/app/clients/${c.id}`;
+  const hasPlace = (await prisma.geoPlace.count({ where: { clientId: c.id } })) > 0;
   // Filings tracked per GSTIN (registration number in the compliance tracker), for state-wise compliances.
   const gstinFilings = new Map((await prisma.complianceEntry.groupBy({ by: ["registrationNumber"], where: { clientId: c.id, registrationNumber: { in: c.gstRegistrations.map((g) => g.gstin) } }, _count: { _all: true } })).map((g) => [g.registrationNumber!, g._count._all]));
   // Other clients of the same group (tracker S.No. 107), as far as this person may see them.
@@ -71,6 +72,9 @@ export default async function ClientDetailPage({ params, searchParams }: PagePro
         }
       />
       {sp.registered && <div className="mb-4"><Notice tone="ok">Client registered and sent for approval. You can complete the remaining details now or later.</Notice></div>}
+      {edit && c.status === "ACTIVE" && !hasPlace && (
+        <div className="mb-4"><Notice tone="warn">No location is set for this client, so attendance and check-ins here cannot be checked. <Link href={tab === "overview" ? "#locations" : `${base}#locations`} className="font-medium underline">Add the location</Link></Notice></div>
+      )}
       <TabNav
         current={tab}
         tabs={[
