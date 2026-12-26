@@ -213,6 +213,10 @@ function ServiceChecklist({ services, active, canAddNew }: { services: Option[];
   return (
     <fieldset className="sm:col-span-3">
       <legend className="mb-1.5 text-sm font-medium">Nature of services <span className="font-normal text-muted">· tick one or more ({picked.size} ticked)</span></legend>
+      <div className="mb-3 rounded-md border border-dashed border-line bg-subtle p-3">
+        <TextField label={canAddNew ? "Additional nature of service (not in the list below)" : "Additional nature of service (must be in the firm's list)"} name="newServiceNames"
+          placeholder="e.g. Project report, Trademark registration" hint={canAddNew ? "Type one or more, separated by commas: each is added to the services list and to this client." : "Ask an administrator to add a new service under Services & departments."} />
+      </div>
       <div className="mb-2 flex flex-wrap items-center gap-2">
         {services.length > 8 && <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search services" aria-label="Search services" className="h-9 w-full max-w-xs rounded-md border border-line bg-surface px-3 text-sm" />}
         <button type="button" onClick={() => setPicked(new Set(shown.filter((s) => !active.includes(s.value)).map((s) => s.value)))} className="h-9 rounded-md border border-line px-3 text-xs font-medium hover:bg-subtle">Tick all shown</button>
@@ -231,10 +235,6 @@ function ServiceChecklist({ services, active, canAddNew }: { services: Option[];
       </div>
       {shown.length === 0 && <p className="text-sm text-muted">No service matches “{q}”.</p>}
       <FormError name="serviceIds[]" />
-      <div className="mt-3">
-        <TextField label={canAddNew ? "Another nature of service, not in the list" : "Another nature of service (must be in the firm's list)"} name="newServiceNames"
-          placeholder="e.g. Project report, Trademark registration" hint={canAddNew ? "Type one or more, separated by commas: each is added to the services list and to this client." : "Ask an administrator to add a new service under Services & departments."} />
-      </div>
     </fieldset>
   );
 }

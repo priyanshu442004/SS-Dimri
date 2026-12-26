@@ -107,7 +107,7 @@ test("S.No. 99: add more services, including one not in the list", async () => {
   await page.getByRole("link", { name: "+ Add more services" }).click();
   await page.getByLabel("GST Return Filing").check();
   await page.getByLabel("Income Tax Return Filing").check();
-  await page.getByLabel("Another nature of service, not in the list").fill("Project Report");
+  await page.getByLabel("Additional nature of service (not in the list below)").fill("Project Report");
   await page.getByRole("button", { name: "Add services" }).click();
   await toastOk(page, /3 services added/);
   await page.reload();

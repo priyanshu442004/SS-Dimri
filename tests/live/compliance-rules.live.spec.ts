@@ -21,8 +21,9 @@ const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 
 let org = "";
 let ids: Record<string, string> = {};
-const alpha = `Alpha Exports ${run}`;
-const beta = `Beta Traders ${run}`;
+const saved = run[0].toUpperCase() + run.slice(1); // names are saved in Title Case
+const alpha = `Alpha Exports ${saved}`;
+const beta = `Beta Traders ${saved}`;
 let alphaId = "";
 let betaId = "";
 const pages: Record<string, Page> = {};
