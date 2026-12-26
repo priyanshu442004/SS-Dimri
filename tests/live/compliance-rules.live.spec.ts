@@ -229,7 +229,7 @@ test("6. overdue after the internal due date: dashboard tab and due-dates page, 
   expect(xlsx.status()).toBe(200);
   expect(xlsx.headers()["content-type"]).toContain("spreadsheetml");
   await page.goto("/app/compliances/due?view=upcoming&days=60");
-  await expect(page.getByText("Waits for a date").first()).toBeVisible();
+  await expect(page.getByText("Waits for a date").filter({ visible: true }).first()).toBeVisible();
   await shot(page, "06-due-page");
 });
 
@@ -275,7 +275,7 @@ test("8. a notice creates its reply task; an office bill shows on the calendar a
   const reply = iso(plusDays(T, 5));
   await page.goto("/app/reminders?tab=notices");
   // The form's client picker (the filter bar above also has a "Client" box).
-  await page.getByRole("combobox", { name: "Client" }).click();
+  await page.locator("form", { has: page.getByRole("button", { name: "Record notice" }) }).getByRole("combobox", { name: "Client" }).click();
   await page.keyboard.type(alpha.slice(0, 12));
   await page.getByRole("option", { name: new RegExp(alpha) }).first().click();
   const form = page.locator("form", { has: page.getByRole("button", { name: "Record notice" }) });

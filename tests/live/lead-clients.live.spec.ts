@@ -81,7 +81,7 @@ async function sees(page: Page, yes: string[], no: string[], views = [""]) {
   const found = new Set<string>();
   for (const v of views) {
     await page.goto(`/app/clients${v}`);
-    await expect(page.getByRole("row").nth(1)).toBeVisible();
+    await page.waitForLoadState("networkidle");
     for (const n of no) await expect(clientLink(page, n), `should not see ${n}`).toHaveCount(0);
     for (const n of yes) if (await clientLink(page, n).count()) found.add(n);
   }

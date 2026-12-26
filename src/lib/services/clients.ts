@@ -84,7 +84,9 @@ export function ownClientsWhere(ctx: AppContext): Prisma.ClientWhereInput {
   const grant = ctx.grantedClientIds ?? [];
   return {
     OR: [
-      { createdById: ctx.user.id },
+      // "Not null" said as well: "My team's clients" is the opposite of this, and a client without a recorded
+      // creator would be on neither list (NOT of an unknown is unknown in SQL).
+      { AND: [{ createdById: { not: null } }, { createdById: ctx.user.id }] },
       ...(grant.length ? [{ id: { in: grant } }] : []),
       { teamAllocations: { some: { status: { in: ["ACTIVE", "PLANNED"] }, OR: [{ employeeId: me }, { reportsToEmployeeId: me }, { teamLeaderEmployeeId: me }] } } },
       { tasks: { some: { OR: [{ assignments: { some: { employeeId: me, removedAt: null } } }, { makerEmployeeId: me }, { checkerEmployeeId: me }, { reviewerEmployeeId: me }] } } },
