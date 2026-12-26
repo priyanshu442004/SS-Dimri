@@ -223,13 +223,13 @@ test("6. overdue after the internal due date: dashboard tab and due-dates page, 
   await expect(cal.locator("[role=tabpanel]").getByText(/TDS payment/)).toBeVisible();
   await shot(page, "06-admin-dashboard-overdue");
   await page.goto("/app/compliances/due?view=overdue");
-  await expect(page.getByRole("cell", { name: alpha })).toBeVisible();
+  await expect(page.getByRole("cell", { name: alpha }).first()).toBeVisible();
   await expect(page.getByText("Overdue").first()).toBeVisible();
   const xlsx = await page.request.get("/app/compliances/due/export?view=overdue");
   expect(xlsx.status()).toBe(200);
   expect(xlsx.headers()["content-type"]).toContain("spreadsheetml");
   await page.goto("/app/compliances/due?view=upcoming&days=60");
-  await expect(page.getByText("No date set (no task)")).toBeVisible();
+  await expect(page.getByText("Waits for a date").first()).toBeVisible();
   await shot(page, "06-due-page");
 });
 

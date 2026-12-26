@@ -76,10 +76,16 @@ async function seedTask(clientId: string, title: string, maker: string | null, c
   }
   return id;
 }
-async function sees(page: Page, yes: string[], no: string[]) {
-  await page.goto("/app/clients");
-  for (const n of yes) await expect(clientLink(page, n), `should see ${n}`).toBeVisible();
-  for (const n of no) await expect(clientLink(page, n), `should not see ${n}`).toHaveCount(0);
+async function sees(page: Page, yes: string[], no: string[], views = [""]) {
+  // A Senior has "My clients" and "My team's clients" (15 Dec 2026): each client is on one of them.
+  const found = new Set<string>();
+  for (const v of views) {
+    await page.goto(`/app/clients${v}`);
+    await expect(page.getByRole("row").nth(1)).toBeVisible();
+    for (const n of no) await expect(clientLink(page, n), `should not see ${n}`).toHaveCount(0);
+    for (const n of yes) if (await clientLink(page, n).count()) found.add(n);
+  }
+  expect([...found].sort()).toEqual([...yes].sort());
 }
 
 test.afterAll(async () => {
@@ -153,7 +159,7 @@ test("setup: owner, a Senior with one staff member, someone outside their line, 
 });
 
 test("1 · Clients: the Senior sees the line's allotted client and the one they check — not a line member's unallotted task client", async () => {
-  await sees(pages.lead, [C.alpha, C.gamma], [C.beta, C.delta, C.epsilon]);
+  await sees(pages.lead, [C.alpha, C.gamma], [C.beta, C.delta, C.epsilon], ["", "?view=team"]);
   await shot(pages.lead, "1-senior-clients");
   await pages.lead.goto(`/app/clients/${client.beta}`);
   await notFound(pages.lead);
@@ -187,9 +193,9 @@ test("4 · Tasks, task page, Trackers and Search: the Senior does not see the li
 });
 
 test("5 · compliance tracker: the owner sees the Beta row, the Senior does not; Sita still has her own task", async () => {
-  await pages.owner.goto("/app/compliances?dept=GST");
+  await pages.owner.goto("/app/compliances?dept=GST&month=all");
   await expect(text(pages.owner, C.beta).first()).toBeVisible();
-  await pages.lead.goto("/app/compliances?dept=GST");
+  await pages.lead.goto("/app/compliances?dept=GST&month=all");
   await expect(text(pages.lead, C.beta)).toHaveCount(0);
   await shot(pages.lead, "5-senior-compliance");
   await pages.sita.goto("/app/tasks");

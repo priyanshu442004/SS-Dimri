@@ -71,7 +71,7 @@ export default async function DataChecksPage({ searchParams }: { searchParams: P
                   <Td className="font-medium"><Link href={`/app/clients/${c.id}`} className="text-brand-700 hover:underline">{c.name}</Link>{c.code && <span className="ml-1 font-mono text-xs text-muted">{c.code}</span>}</Td>
                   <Td className="max-w-sm text-xs">{c.city ?? <span className="text-muted">No address</span>}</Td>
                   <Td className="text-xs">{c.team.length ? c.team.join(", ") : <span className="text-muted">No team yet</span>}</Td>
-                  <Td><LinkButton size="sm" variant="secondary" href={`/app/clients/${c.id}#locations`}><MapPin className="size-3.5" aria-hidden /> Add location</LinkButton></Td>
+                  <Td>{!ctx.viewOnly && <LinkButton size="sm" variant="secondary" href={`/app/clients/${c.id}#locations`}><MapPin className="size-3.5" aria-hidden /> Add location</LinkButton>}</Td>
                 </tr>
               ))}</tbody>
             </Table>
