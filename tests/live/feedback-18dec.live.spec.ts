@@ -141,7 +141,7 @@ async function pick(page: Page, label: string, text: string) {
 const stage = async (client: string) => (await pool.query(`SELECT max(stage_no)::int n FROM tasks WHERE client_id = $1 AND title LIKE '%GSTR-1%'`, [client])).rows[0].n as number;
 
 test("video · Trackers: choose a return, mark it Yes for a client, create its task, tick a step, mark No", async () => {
-  const page = await admin("/app/trackers?tab=gst");
+  const page = await admin("/app/trackers?tab=gst&reg=steps"); // the registers open first since 25 Dec 2026
   const item = page.getByRole("combobox", { name: "Return / compliance" });
   await expect(item).toBeVisible();
   const gstr1 = await item.locator("option", { hasText: /^GSTR-1\b/ }).first().getAttribute("value");
@@ -342,8 +342,8 @@ test("197 · EOD 'Pending with: Client' and a task waiting for the client fill t
   if (!filed) {
     const li = s.locator("li").filter({ has: s.locator(`input[value="${item}"]`) }).last();
     await li.getByText("Pending", { exact: true }).first().click();
-    await li.getByLabel(/^Pending with/).selectOption({ label: "Client" });
-    await li.getByPlaceholder(/waiting for bank statement/).fill("Client to send November statement");
+    await li.getByRole("combobox", { name: /^Reason/ }).selectOption("Data awaited from client"); // from the list since 26 Dec 2026
+    await li.getByLabel(/^Note, /).fill("November statement");
     const others = s.locator("li").filter({ has: s.locator("fieldset") });
     for (let i = 0; i < await others.count(); i++) {
       const o = others.nth(i);

@@ -27,7 +27,7 @@ const iconFor = (n: NavItem) => ICONS[n.icon as keyof typeof ICONS] ?? Home;
 const SEGMENT_LABELS: Record<string, string> = {
   app: "Home", admin: "Dashboard", manager: "Dashboard", senior: "Dashboard", workspace: "Dashboard",
   clients: "Clients", approvals: "Approvals", new: "New", employees: "Employees", allocations: "Team allocation", tasks: "Tasks",
-  attendance: "Attendance", timesheet: "Timesheet", "day-reports": "Earlier day reports", penalties: "Penalties", resignation: "Resignation", exceptions: "Exception reports", trackers: "Trackers", "utility-bills": "Utility bills", rules: "Office rules", pending: "Pending tracker", reports: "Reports",
+  attendance: "Attendance", timesheet: "Timesheet", "day-reports": "Earlier day reports", penalties: "Penalties", resignation: "Resignation", exceptions: "Exception reports", "data-checks": "Set-up checks", trackers: "Trackers", "utility-bills": "Utility bills", rules: "Office rules", pending: "Pending tracker", reports: "Reports",
   services: "Services & departments", compliances: "Compliance", payroll: "Payroll", import: "Import from Excel", settings: "Settings", notifications: "Notifications",
   onboarding: "My employee record", profile: "My profile", observations: "Client observations", dues: "Debtors & fees", search: "Search", "no-access": "No access", assistant: "AI assistant", reporting: "AI reporting",
   "ai-products": "Workflow automation", report: "Allocation reports", reminders: "Reminders", assets: "Assets", careers: "Careers", access: "Client & team access", bulk: "Bulk allocate / transfer", groups: "Client groups",

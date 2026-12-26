@@ -327,23 +327,24 @@ test("209 – the EOD needs a real reason for each pending line; the Exception r
   const c = card(s, "EOD report (your timesheet)");
   // P1 comes first, as in the to-do list.
   expect((await c.getByRole("region", { name: "Added automatically" }).innerText()).match(/\bP\d+/g)).toEqual(["P1", "P2", "P3"]);
-  const fill = async (reason: string) => {
+  const fill = async (choice: string, note: string) => {
     for (const n of [1, 2, 3]) await c.getByRole("radiogroup", { name: `Status of ${T(n)}` }).getByText(n === 2 ? "Pending" : "Done", { exact: true }).click();
-    await c.getByLabel(`Reason for ${T(2)}`).fill(reason);
+    await c.getByLabel(`Reason for ${T(2)}`, { exact: true }).selectOption(choice);
+    await c.getByLabel(`Note, Reason for ${T(2)}`).fill(note);
   };
-  await fill("pending");
+  await fill("Other", "pending");
   await c.getByRole("button", { name: "File EOD report" }).click();
-  await toast(s, /is not a reason/);
+  await toast(s, /write the reason next to/);
   await shot(s, "209-refused");
   await s.reload();
-  await fill("Bank statement awaited from the client");
+  await fill("Data awaited from client", "bank statement");
   await c.getByRole("button", { name: "File EOD report" }).click();
   await expect.poll(async () => (await q(`SELECT 1 FROM daily_plans WHERE employee_id = $1 AND eod_submitted_at IS NOT NULL`, [ids.sita])).length, { timeout: 30_000 }).toBe(1);
   await s.reload();
-  await expect(s.getByText("Bank statement awaited from the client").first()).toBeVisible();
+  await expect(s.getByText(/Data awaited from client: bank statement/).first()).toBeVisible();
   await shot(s, "209-filed");
   await p.goto("/app/exceptions?tab=reasons");
-  await expect(p.getByRole("row", { name: /Bank statement awaited from the client/ })).toContainText(T(2));
+  await expect(p.getByRole("row", { name: /Data awaited from client: bank statement/ })).toContainText(T(2));
   await shot(p, "209-exceptions");
   for (const t of ["reasons", "checks", "all", "eod"]) await xlsx(p, `/app/exceptions/export?tab=${t}`);
 });

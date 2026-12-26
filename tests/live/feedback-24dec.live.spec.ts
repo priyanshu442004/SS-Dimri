@@ -120,7 +120,10 @@ test("a month shows only the returns due in it, though the late task carries a l
     await shot(p, `month-${m}`);
     expect((await p.request.get(`/app/trackers/export?tab=gst&item=${item}&month=${m}`)).status()).toBe(200);
   }
+  // Without a choice the tracker opens on this month (26 Dec 2026); "All months" shows both.
   await p.goto(`/app/trackers?tab=gst&item=${item}`);
+  await expect(rows(p)).toHaveCount(1);
+  await p.goto(`/app/trackers?tab=gst&item=${item}&month=all`);
   await expect(rows(p)).toHaveCount(2);
 });
 

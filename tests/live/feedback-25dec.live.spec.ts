@@ -296,7 +296,7 @@ test("a leave request follows the client to its senior, only they see it, and it
   await pages.mohan.goto("/app/attendance?tab=leave");
   await expect(pages.mohan.getByText("Family function")).toHaveCount(0);
   await pages.mohan.goto("/app/attendance?tab=requests");
-  await expect(pages.mohan.getByText(/With other seniors/)).toBeVisible();
+  await expect(pages.mohan.getByText(/With other seniors/)).toHaveCount(0); // not shown at all since 26 Dec 2026
   await pages.tara.goto("/app/attendance?tab=leave");
   await expect(pages.tara.getByText("Family function")).toBeVisible();
   await shot(pages.tara, "leave-to-decide");
