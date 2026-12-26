@@ -14,7 +14,7 @@ const staff = `view21-sita-${run}@e2e.invalid`;
 const SHOTS = "test-results/visual/view21";
 const PAGES = ["/app/admin", "/app/clients", "/app/clients/groups", "/app/clients/approvals", "/app/employees", "/app/access", "/app/tasks", "/app/timesheet", "/app/timesheet?tab=tracker", "/app/exceptions", "/app/allocations", "/app/allocations/report",
   "/app/attendance", "/app/attendance?tab=schedules", "/app/payroll", "/app/payroll?tab=salaries", "/app/payroll?tab=advances", "/app/trackers", "/app/trackers?tab=utility", "/app/trackers?tab=utility&sub=payments", "/app/timesheet?tab=midday", "/app/tasks?scope=order", "/app/attendance?tab=visits", "/app/assets", "/app/careers", "/app/services", "/app/compliances", "/app/compliances/due",
-  "/app/reminders", "/app/observations", "/app/reports/clients", "/app/dues", "/app/pending", "/app/rules", "/app/rules/edit", "/app/resignation", "/app/settings", "/app/notifications", "/app/notifications?tab=requests", "/app/penalties", "/app/profile", "/new/dashboard2"];
+  "/app/reminders", "/app/observations", "/app/reports/clients", "/app/dues", "/app/pending", "/app/rules", "/app/rules/edit", "/app/resignation", "/app/settings", "/app/data-checks", "/app/data-checks?tab=removed", "/app/data-checks?tab=names", "/app/tasks?scope=unallocated", "/app/notifications", "/app/notifications?tab=requests", "/app/penalties", "/app/profile", "/new/dashboard2"];
 
 test.describe.configure({ mode: "serial" });
 loadEnvConfig(process.cwd());

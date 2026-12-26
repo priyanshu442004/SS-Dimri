@@ -73,7 +73,7 @@ export default async function ClientDetailPage({ params, searchParams }: PagePro
       />
       {sp.registered && <div className="mb-4"><Notice tone="ok">Client registered and sent for approval. You can complete the remaining details now or later.</Notice></div>}
       {edit && c.status === "ACTIVE" && !hasPlace && (
-        <div className="mb-4"><Notice tone="warn">No location is set for this client, so attendance and check-ins here cannot be checked. <Link href={tab === "overview" ? "#locations" : `${base}#locations`} className="font-medium underline">Add the location</Link></Notice></div>
+        <div className="mb-4"><Notice tone="warn">No location is set for this client, so attendance and check-ins here cannot be checked.{!ctx.viewOnly && <> <Link href={tab === "overview" ? "#locations" : `${base}#locations`} className="font-medium underline">Add the location</Link></>}</Notice></div>
       )}
       <TabNav
         current={tab}

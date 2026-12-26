@@ -182,26 +182,33 @@ test("4. junior's dashboard: due-date calendar, its tabs and a day's list", asyn
 });
 
 test("5. the junior works the steps; the final reviewer approves; the filing is done", async ({ browser }) => {
-  const page = pages.junior;
+  const page = (pages.junior ??= await signedIn(browser, "junior", mail("junior"), owner.password));
   const [t] = await q<{ id: string }>(`SELECT e.task_id id FROM compliance_entries e JOIN compliance_items i ON i.id = e.compliance_item_id WHERE e.client_id = $1 AND i.code = 'GSTR3B'`, [alphaId]);
   await page.goto(`/app/tasks/${t.id}`);
   await expect(page.getByText("Compliance filing")).toBeVisible();
   await expect(page.getByText(/Work steps · GST – returns with payment/)).toBeVisible();
-  await page.getByLabel("Step reached").selectOption("3");
-  await page.getByLabel("Evidence / note").fill("Tax summary shared");
-  await page.getByRole("button", { name: "Update step" }).click();
-  await toast(page, /Step updated/);
-  await expect(page.getByText("3 of 9 · 33%")).toBeVisible();
-  await page.getByRole("button", { name: "Start / resume work" }).click();
-  await toast(page, /Task updated/);
-  await page.getByRole("button", { name: "Submit for review" }).click();
-  await toast(page, /Sent for review/);
-  await shot(page, "05-task-steps");
+  const [{ status }] = await q<{ status: string }>(`SELECT status FROM tasks WHERE id = $1`, [t.id]);
+  if (!["PENDING_REVIEW", "COMPLETED"].includes(status)) {
+    await page.getByLabel("Step reached").selectOption("3");
+    await page.getByLabel("Evidence / note").fill("Tax summary shared");
+    await page.getByRole("button", { name: "Update step" }).click();
+    await toast(page, /Step updated/);
+    await expect(page.getByText("3 of 9 · 33%")).toBeVisible();
+    await page.getByRole("button", { name: "Start / resume work" }).click();
+    await toast(page, /Task updated/);
+    await page.getByRole("button", { name: "Submit for review" }).click();
+    await toast(page, /Sent for review/);
+    await shot(page, "05-task-steps");
+  }
 
-  pages.senior = await signedIn(browser, "senior", mail("senior"), owner.password);
-  await pages.senior.goto(`/app/tasks/${t.id}`);
-  await pages.senior.getByRole("button", { name: "Approve (checker)" }).click();
-  await toast(pages.senior, /Task updated/);
+  if (status !== "COMPLETED") {
+    pages.senior = await signedIn(browser, "senior", mail("senior"), owner.password);
+    await pages.senior.goto(`/app/tasks/${t.id}`);
+    // Approving needs the ARN (26 Dec 2026).
+    await pages.senior.getByLabel(/^ARN/).first().fill("AA0712260012345");
+    await pages.senior.getByRole("button", { name: "Approve (checker)" }).click();
+  }
+  await expect.poll(async () => (await q<{ status: string }>(`SELECT status FROM tasks WHERE id = $1`, [t.id]))[0].status, { timeout: 25_000 }).toBe("COMPLETED");
   const [e] = await q<{ action_taken: boolean; stage_no: number }>(`SELECT e.action_taken, t.stage_no FROM compliance_entries e JOIN tasks t ON t.id = e.task_id WHERE t.id = $1`, [t.id]);
   expect(e).toEqual({ action_taken: true, stage_no: 9 });
 });

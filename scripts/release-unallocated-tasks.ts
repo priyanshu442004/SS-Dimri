@@ -26,7 +26,8 @@ async function main() {
   mkdirSync("backups", { recursive: true });
   const file = `backups/unallocated-tasks-${new Date().toISOString().replace(/[:.]/g, "-")}.json`;
   const keep = (t: (typeof reviewed)[number]) => ({ id: t.id, status: t.status, maker: t.makerEmployeeId, checker: t.checkerEmployeeId, reviewer: t.reviewerEmployeeId, assignments: t.assignments, entry: t.complianceEntry });
-  writeFileSync(file, JSON.stringify({ waiting: waiting.map(keep), reviewed: reviewed.map(keep) }, null, 1));
+  const planLines = await prisma.dailyPlanItem.findMany({ where: { taskId: { in: waiting.map((t) => t.id) }, startedAt: null, workedMinutes: 0, status: null, plan: { planDate: { gte: today }, eodSubmittedAt: null } } });
+  writeFileSync(file, JSON.stringify({ waiting: waiting.map(keep), reviewed: reviewed.map(keep), planLines }, null, 1));
   const ids = waiting.map((t) => t.id), back = reviewed.map((t) => t.id), all = [...ids, ...back];
   await prisma.$transaction([
     prisma.task.updateMany({ where: { id: { in: all } }, data: { status: "PENDING", makerEmployeeId: null, checkerEmployeeId: null, reviewerEmployeeId: null } }),

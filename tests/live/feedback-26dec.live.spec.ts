@@ -477,3 +477,17 @@ test("phones and speed – the changed pages fit and open quickly", async () => 
     await p.setViewportSize({ width: 1440, height: 900 });
   }
 });
+
+test("98 – Add services: the additional nature of service stands on top and is added to the client", async () => {
+  const p = pages.owner, name = `Trademark Work ${run}`;
+  await p.goto(`/app/clients/${client.beta}?tab=services`);
+  const box = p.getByLabel("Additional nature of service (not in the list below)");
+  await box.scrollIntoViewIfNeeded();
+  await shot(p, "98-services");
+  if (!(await q(`SELECT 1 FROM services WHERE organization_id = $1 AND lower(name) = lower($2)`, [org, name])).length) {
+    await box.fill(name);
+    await p.getByRole("button", { name: "Add services" }).last().click();
+    await expect(p.getByText(new RegExp(name, "i")).first()).toBeVisible();
+  }
+  expect((await q(`SELECT 1 FROM client_services cs JOIN services s ON s.id = cs.service_id WHERE cs.client_id = $1 AND lower(s.name) = lower($2)`, [client.beta, name])).length).toBe(1);
+});
